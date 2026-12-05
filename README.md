@@ -3,6 +3,8 @@
 多门店、多设备共用数据的收银与库存管理系统：后台管理、门店工作台（收银 + 订单）、顾客扫码点单。
 2026-11 从零重写。
 
+> 🚀 **Building with Grok** — 正在用 Grok 开发这个项目。Currently building this project with Grok.
+
 | 部分 | 技术 | 目录 |
 | --- | --- | --- |
 | 后端 API | Python 3.13 / FastAPI / SQLAlchemy（试用 SQLite，上线 PostgreSQL） | `backend/` |
