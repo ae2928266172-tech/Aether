@@ -627,6 +627,7 @@ class CheckoutLock(Base):
     __tablename__ = "checkout_locks"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     attempt: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    retired: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class ChannelBill(Base):

@@ -276,3 +276,17 @@ def test_closed_code_late_payment_refunded_without_second_sale(admin, world, gws
         db.commit()
         assert txn.order_id is None and txn.refunded == 2000 and db.query(PayRefundTxn).count() == 1
     assert cups(admin, world) == 98
+
+
+def test_recover_does_not_create_second_trade(world, gws):
+    w = world
+    api = w["clerk"]
+    data = {"checkout_id": "basket", "request_id": "lost", "store_id": w["s1"]["id"]}
+    t = start(w, **data, auth_code=WX_OK)
+    assert api.post("/api/pay/pos/recover", data)["order"]["id"] == t["order"]["id"]
+    assert len(gws["wechat"].trades) == 1
+    data.update(checkout_id="cart2", request_id="late")
+    assert api.post("/api/pay/pos/recover", data)["status"] == "closed"
+    api.post("/api/pay/pos/start", dict(data, auth_code=WX_OK,
+        lines=[{"sku_id": w["small"]["id"], "qty": 2}]), expect=409)
+    assert len(gws["wechat"].trades) == 1

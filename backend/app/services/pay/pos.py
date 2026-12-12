@@ -23,12 +23,18 @@ def quote_amount(db: Session, user: User, lines: list[dict], discount_rate, paya
     return o.payable_amount
 
 
+def checkout_lock(db, key):
+    from ..inventory import _insert
+    db.execute(_insert(db)(CheckoutLock).values(id=key).on_conflict_do_nothing(index_elements=["id"]))
+    return db.get(CheckoutLock, key, with_for_update=True)
+
+
 def guard(db: Session, key: str | None, attempt: str | None = None):
     if not key:
         return
-    from ..inventory import _insert
-    db.execute(_insert(db)(CheckoutLock).values(id=key).on_conflict_do_nothing(index_elements=["id"]))
-    row = db.get(CheckoutLock, key, with_for_update=True)
+    row = checkout_lock(db, key)
+    if attempt and attempt in (row.retired or []):
+        raise HTTPException(409, "该次收款已撤销，请重新发起")
     if attempt and row.attempt != attempt and db.scalar(select(Order.id).where(Order.request_id == key)):
         raise HTTPException(409, "本次结算已经开单，请核对原单")
     if row.attempt and row.attempt != attempt:

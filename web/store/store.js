@@ -133,7 +133,11 @@ const PayDialog = {
           <div class="change"><span>找零</span><b class="money">¥{{change}}</b></div>
         </template>
         <div v-else-if="online" class="olpay">
-          <template v-if="!ol.txn">
+          <template v-if="ol.unknown">
+            <div class="ol-err">{{ol.msg}}</div>
+            <el-button size="large" type="primary" :loading="ol.busy" @click="recover">查询原交易</el-button>
+          </template>
+          <template v-else-if="!ol.txn">
             <div class="ol-t">扫顾客付款码</div>
             <el-input ref="codeRef" v-model="ol.code" data-no-osk size="large" placeholder="用扫码枪扫顾客手机上的付款码" @keydown.enter.prevent.stop="startOnline('code')" />
             <div class="ol-or">或</div>
@@ -144,6 +148,7 @@ const PayDialog = {
             <img v-if="ol.qr" :src="ol.qr" class="ol-qr" alt="收款码">
             <div class="ol-t">{{ol.qr ? '请顾客用' + methods[ol.txn.provider] + '扫码付款' : '等待顾客在手机上确认付款'}}</div>
             <div class="ol-s"><span class="spin"></span>¥{{yuan(ol.txn.amount)}}　正在等待付款结果</div>
+            <div v-if="ol.msg" class="ol-err">{{ol.msg}}</div>
             <el-button size="large" @click="cancelOnline">不收了</el-button>
             <el-button v-if="chan[ol.txn.provider] && chan[ol.txn.provider].mode === 'mock'" size="large" text @click="mockPay">模拟顾客付款</el-button>
           </template>
@@ -166,10 +171,10 @@ const PayDialog = {
     if (props.storeId !== undefined) api.get('/api/pay/channels').then(r => { chan.value = r; }).catch(() => {});
     const online = computed(() => !!props.onOnline && ['wechat', 'alipay'].includes(method.value)
       && Object.values(chan.value).some(c => c.mode !== 'off' && c.scenes.includes('micropay')));
-    const ol = reactive({ txn: null, code: '', qr: '', msg: '', busy: false });
-    const locked = computed(() => !!ol.txn || ol.busy || busy.value);
+    const ol = reactive({ unknown: false, txn: null, code: '', qr: '', msg: '', busy: false });
+    const locked = computed(() => !!ol.txn || ol.unknown || ol.busy || busy.value);
     let attempt = '', polling = 0;
-    const olReset = () => { attempt = ''; polling++; Object.assign(ol, { txn: null, code: '', qr: '', msg: '', busy: false }); };
+    const olReset = () => { attempt = ''; polling++; Object.assign(ol, { unknown: false, txn: null, code: '', qr: '', msg: '', busy: false }); };
     const focusCode = () => setTimeout(() => { if (codeRef.value) codeRef.value.focus(); }, 30);
     const olDone = async (t) => {
       polling++;
@@ -192,6 +197,23 @@ const PayDialog = {
       }
       if (my === polling && ol.txn) ol.msg = '顾客一直没有付款，可以点“不收了”';
     };
+    const resumeTxn = async t => {
+      ol.unknown=false;
+      if (t.status !== 'pending') return olDone(t);
+      ol.txn=t;
+      poll(++polling);
+      if (t.code_url) {
+        const qr=qrcode(0,'M'); qr.addData(t.code_url); qr.make(); ol.qr=qr.createDataURL(6,8);
+      }
+    };
+    const recover = async () => {
+      if (!attempt || ol.busy) return;
+      ol.busy=true;
+      try {
+        await resumeTxn(await api.post('/api/pay/pos/recover', {store_id:props.storeId, request_id:attempt, checkout_id:props.checkoutId}));
+      } catch(e) { ol.msg='结果未知，请联网查原交易，勿重复收款。'+e.message; }
+      finally { ol.busy=false; }
+    };
     const startOnline = async (kind) => {
       if (locked.value) return;
       const code = String(ol.code || '').trim();
@@ -202,15 +224,16 @@ const PayDialog = {
         if (!attempt) attempt = rid();
         const t = await api.post('/api/pay/pos/start', { store_id: props.storeId, lines: props.lines, discount_rate: q.discount_rate, payable: q.payable_amount, remark: props.remark || '',
           auth_code: kind === 'code' ? code : '', provider: kind === 'qr' ? method.value : '', request_id: attempt, checkout_id: props.checkoutId });
-        if (t.status !== 'pending') return olDone(t);
-        ol.txn = t;
-        if (t.code_url) { const qr = qrcode(0, 'M'); qr.addData(t.code_url); qr.make(); ol.qr = qr.createDataURL(6, 8); }
-        poll(++polling);
-      } catch (e) { ol.msg = e.message || String(e); ol.code = ''; focusCode(); }
+        await resumeTxn(t);
+      } catch (e) {
+        ol.code='';
+        ol.unknown=!!attempt && !ol.txn;
+        ol.msg=(ol.unknown ? '请先查原交易，勿重复收款。' : '') + e.message;
+      }
       finally { ol.busy = false; }
     };
     const cancelOnline = async () => {
-      if (ol.busy || busy.value) return false;
+      if (ol.busy || ol.unknown || busy.value) return false;
       if (!ol.txn) return true;
       ol.busy = true;
       polling++;
@@ -324,7 +347,7 @@ const PayDialog = {
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
     return { q, qErr, rate, rateInput, payableInput, method, received, busy, canDiscount, canAdjust, limitText, quote, reset, roundDown, change, quick, submit, yuan, methods: METHODS,
       receivedRef, rateRef, payableRef, focusReceived, quoting, field, pickField, applyRate, PAD, padPress,
-      locked, chan, online, ol, codeRef, startOnline, cancelOnline, mockPay, closeDlg };
+      locked, recover, chan, online, ol, codeRef, startOnline, cancelOnline, mockPay, closeDlg };
   },
 };
 
