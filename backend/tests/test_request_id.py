@@ -162,3 +162,12 @@ def test_document_replay_compares_batches_costs_and_dates(admin, world):
     assert admin.post(url, {**doc, "lines": doc["lines"][::-1]})["id"] == first["id"]
     for change in ({"unit_cost": 100}, {"batch_no": "C"}, {"expiry_date": "2030-01-02"}):
         admin.post(url, {**doc, "lines": [{**line, **change}, doc["lines"][1]]}, expect=409)
+
+
+def test_checkout_retry_requires_original_payments_and_discount(admin, world):
+    doc = sale(world, "small", rid="cash-first")
+    url = "/api/pos/checkout"
+    first = admin.post(url, doc)
+    admin.post(url, {**doc, "payments": [{"method": "wechat", "amount": 1000}]}, expect=409)
+    admin.post(url, {**doc, "discount_rate": 90}, expect=409)
+    assert admin.post(url, doc)["id"] == first["id"]

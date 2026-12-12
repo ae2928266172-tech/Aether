@@ -334,7 +334,9 @@ def pos_checkout(db: Session, user: User, store: Store, lines: list[dict], payme
     exist = _by_request(db, Order, request_id)
     if exist:
         same_request(exist.source == "pos" and exist.store_id == store.id and exist.created_by == user.id
-                     and _qty_map((i.sku_id, i.qty) for i in exist.items)
+                     and exist.remark == remark
+                     and collect_replay_ok(db, exist, user, payments, discount_rate, payable)
+                     and _qty_map((i.sku_id, i.qty) for i in exist.items if i.exchange_id is None)
                      == _qty_map((ln["sku_id"], ln["qty"]) for ln in lines))
         return exist
     order = Order(no=order_no(db, "pos"), source="pos", store_id=store.id, status="completed", remark=remark,
