@@ -248,6 +248,7 @@ def store_stock(sid: int, keyword: str = "", db: Session = Depends(get_db), user
 
 
 class DocLineIn(BaseModel):
+    expected_qty: float | None = None
     stock_item_id: int
     qty: float
     unit_cost: int | None = None  # 单价（分），入库填进价；不填按库存品成本

@@ -1,0 +1,116 @@
+/* Lenso UI 共享视觉令牌与 Liquid Glass 材质配方
+ * 提炼自 LioRael/lenso-ui（iOS / iPadOS 27 浅色语义色板、Grouped 分组几何、Small/Medium 液态玻璃浮层配方）
+ * 严格兼容 Electron 22 / Chromium 108（不使用 color-mix / @starting-style / 原生 CSS 嵌套 / rgb(from ...)） */
+:root {
+  color-scheme: light;
+
+  /* 字体与基础排版 */
+  --lenso-font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+
+  /* Apple iOS/iPadOS 27 语义背景与分组层级（light-standard-base） */
+  --lenso-background-primary: #FFFFFF;
+  --lenso-background-secondary: #F2F2F7;
+  --lenso-background-grouped-primary: #F2F2F7;
+  --lenso-background-grouped-secondary: #FFFFFF;
+  --lenso-background-grouped-tertiary: #F2F2F7;
+  --lenso-background-inverse: #161618;
+  --lenso-label-on-inverse: #FFFFFF;
+
+  /* 四级文字角色 */
+  --lenso-label-primary: #000000;
+  --lenso-label-secondary: rgba(60, 60, 67, 0.62);
+  --lenso-label-tertiary: rgba(60, 60, 67, 0.36);
+  --lenso-label-quaternary: rgba(60, 60, 67, 0.18);
+  --lenso-label-placeholder: rgba(60, 60, 67, 0.34);
+
+  /* 中性填充阶梯 */
+  --lenso-fill-primary: rgba(120, 120, 120, 0.20);
+  --lenso-fill-secondary: rgba(120, 120, 128, 0.16);
+  --lenso-fill-tertiary: rgba(118, 118, 128, 0.12);
+  --lenso-fill-quaternary: rgba(116, 116, 128, 0.08);
+
+  /* 发丝分隔线 */
+  --lenso-separator: rgba(0, 0, 0, 0.10);
+  --lenso-separator-soft: rgba(0, 0, 0, 0.06);
+  --lenso-separator-opaque: #C6C6C8;
+
+  /* 苹果系统色与无障碍文字适配色（>= 4.5:1 对比度） */
+  --lenso-system-blue: #0088FF;
+  --lenso-system-cyan: #00C0E8;
+  --lenso-system-green: #34C759;
+  --lenso-system-orange: #FF8D28;
+  --lenso-system-red: #FF383C;
+  --lenso-system-gray: #8E8E93;
+  --lenso-system-gray-2: #AEAEB2;
+  --lenso-system-gray-3: #C7C7CC;
+  --lenso-system-gray-4: #D1D1D6;
+  --lenso-system-gray-5: #E5E5EA;
+  --lenso-system-gray-6: #F2F2F7;
+
+  /* 主强调色与状态语义角色 */
+  --lenso-tint: #0088FF;
+  --lenso-tint-hover: #0074DC;
+  --lenso-tint-text: #006ECF;
+  --lenso-tint-soft: rgba(0, 136, 255, 0.11);
+  --lenso-tint-soft-hover: rgba(0, 136, 255, 0.17);
+  --lenso-label-on-tint: #FFFFFF;
+
+  --lenso-status-success-fill: #34C759;
+  --lenso-status-success-text: #217F39;
+  --lenso-status-success-soft: rgba(52, 199, 89, 0.12);
+
+  --lenso-status-warning-fill: #FF8D28;
+  --lenso-status-warning-text: #A75C1A;
+  --lenso-status-warning-soft: rgba(255, 141, 40, 0.13);
+
+  --lenso-status-error-fill: #FF383C;
+  --lenso-status-error-text: #D22E31;
+  --lenso-status-error-soft: rgba(255, 56, 60, 0.11);
+
+  /* 圆角体系（Lenso Grouped 24px/20px + Capsule 9999px） */
+  --lenso-shape-sheet: 26px;
+  --lenso-shape-group: 22px;
+  --lenso-shape-content: 20px;
+  --lenso-shape-card: 16px;
+  --lenso-shape-field: 14px;
+  --lenso-shape-pill: 9999px;
+
+  /* 表面投影与发丝轮廓（普通内容层使用纯白实体 + 极轻轮廓） */
+  --lenso-surface-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --lenso-field-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.03);
+  --lenso-segment-shadow: 0 1px 3px rgba(0, 0, 0, 0.09), 0 0.5px 1px rgba(0, 0, 0, 0.04), inset 0 0.5px 0 rgba(255, 255, 255, 0.92);
+  --lenso-thumb-shadow: 0 3px 8px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+
+  /* Liquid Glass 液态玻璃浮层配方（仅用于浮动导航、浮动工具胶囊、弹层与悬浮操作栏） */
+  --lenso-glass-chrome-bg: rgba(242, 242, 247, 0.78);
+  --lenso-glass-chrome-blur: blur(20px) saturate(1.4);
+
+  --lenso-glass-small-bg: rgba(255, 255, 255, 0.72);
+  --lenso-glass-small-bg-hover: rgba(255, 255, 255, 0.90);
+  --lenso-glass-small-blur: blur(16px) saturate(1.45);
+  --lenso-glass-small-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90), inset 0 -0.5px 0 rgba(0, 0, 0, 0.05), 0 8px 20px rgba(0, 0, 0, 0.07), 0 0 0 0.5px rgba(0, 0, 0, 0.09);
+
+  --lenso-glass-panel-bg: rgba(255, 255, 255, 0.88);
+  --lenso-glass-panel-blur: blur(24px) saturate(1.4);
+  --lenso-glass-panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 16px 48px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.11);
+
+  --lenso-glass-prominent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 6px 18px rgba(0, 136, 255, 0.24), 0 1px 2px rgba(0, 136, 255, 0.16);
+
+  /* 动效曲线（与 Lenso control-ease / drawer 对齐） */
+  --lenso-motion-control-ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --lenso-motion-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --lenso-motion-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* 系统“降低透明度”无障碍适配：自动退化为高对比实色表面 */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --lenso-glass-chrome-bg: #F2F2F7;
+    --lenso-glass-chrome-blur: none;
+    --lenso-glass-small-bg: #FFFFFF;
+    --lenso-glass-small-bg-hover: #F2F2F7;
+    --lenso-glass-small-blur: none;
+    --lenso-glass-panel-bg: #FFFFFF;
+    --lenso-glass-panel-blur: none;
+  }
+}

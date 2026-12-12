@@ -368,6 +368,13 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
     # 库存品（或一张 A→B、一张 B→A 的调拨）时，不会各锁一半互相等成死锁
     lock_balances(db, [(sid, lid) for sid in {k[0] for k in merged}
                        for lid in (from_location_id, to_location_id) if lid is not None])
+    if kind == "adjust":
+        for line in lines:
+            if line.get("expected_qty") is None:
+                continue
+            balance = get_balance(db, to_location_id, line["stock_item_id"], lock=True)
+            if D(balance.qty) != D(line["expected_qty"]):
+                raise HTTPException(409, "盘点期间账面库存已变动，请刷新并复核后重新提交")
     for key, q in sorted(merged.items(), key=lambda kv: kv[0][0]):
         sid = key[0]
         if kind == "adjust":

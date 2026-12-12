@@ -1779,7 +1779,7 @@ const App = {
       <div class="topbar">
         <div v-if="tab === 'dashboard'" class="title hello">{{greet}}，{{user.display_name || user.username}}<small>{{dateText}}</small></div>
         <div v-else class="title">{{cur[1]}}</div>
-        <div class="who"><a class="pill" href="/web/store/"><span class="ico" v-html="icon('cart')"></span>门店工作台</a>
+        <div class="who"><a class="pill" href="/web/m/">手机管理</a> <a class="pill" href="/web/store/"><span class="ico" v-html="icon('cart')"></span>门店工作台</a>
           <el-dropdown @command="c => c === 'pw' ? changePw() : logout()">
             <span class="me"><span class="avatar">{{(user.display_name || user.username).slice(0,1)}}</span><span><small>{{user.role_name}}</small>{{user.display_name || user.username}}</span></span>
             <template #dropdown><el-dropdown-menu><el-dropdown-item disabled>{{user.role_name}}</el-dropdown-item><el-dropdown-item command="pw">修改密码</el-dropdown-item><el-dropdown-item command="out" divided>退出登录</el-dropdown-item></el-dropdown-menu></template>

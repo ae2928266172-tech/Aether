@@ -84,3 +84,14 @@ def test_store_adjust_ignores_unit_cost(admin, world, client):
     d = world["clerk"].post(f"/api/stores/{s1['id']}/stock-adjust",
                             {"lines": [{"stock_item_id": cup["id"], "qty": 99, "unit_cost": 99999}]})
     assert d["lines"][0]["unit_cost"] == 50 and d["lines"][0]["amount"] == -50
+
+
+def test_mobile_count_detects_change_and_preserves_zero(admin, world):
+    loc = world["s1"]["location_id"]
+    line = {"stock_item_id":world["cup"]["id"], "qty":0, "expected_qty":99}
+    body = {"kind":"adjust","to_location_id":loc, "lines":[line], "request_id":"mobile-count"}
+    admin.post("/api/stock-docs",body,expect=409)
+    line["expected_qty"] = 100
+    doc = admin.post("/api/stock-docs",body)
+    assert doc["lines"][0]["diff"] == -100
+    assert admin.post("/api/stock-docs",body)["id"] == doc["id"]
