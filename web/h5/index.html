@@ -210,7 +210,7 @@
   <div v-else-if="area" class="app">
     <div class="head">
       <div class="tt"><h1>{{area.store_name}}</h1><div class="area"><i></i>{{area.area_label}} · {{area.area_name}}</div></div>
-      <button class="mine" @click="showOrders">我的订单</button>
+      <a v-if="area.store_phone" class="mine" :href="'tel:'+area.store_phone">联系门店</a><button class="mine" @click="showOrders">我的订单</button>
     </div>
     <div class="main">
       <div class="cats" v-show="!kw">
@@ -254,6 +254,13 @@
       </div>
     </div>
     <transition name="pop"><button v-if="showTop" class="totop" :class="{nobar: !count}" aria-label="回到顶部" @click="toTop"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button></transition>
+    <div v-if="promptText" style="position:fixed;inset:0;background:#0006;z-index:80;display:flex;align-items:end" @click.self="answer(false)">
+      <div role="dialog" aria-modal="true" style="width:100%;padding:24px 20px max(24px,env(safe-area-inset-bottom));background:white;border-radius:20px 20px 0 0">
+        <h3>{{promptText}}</h3><div style="display:flex;gap:14px;margin-top:18px">
+          <button class="btn block" @click="answer(false)">返回</button><button class="btn block" @click="answer(true)">确定</button>
+        </div>
+      </div>
+    </div>
     <transition name="tip"><div v-if="tip" class="tip">{{tip}}</div></transition>
     <div class="cartbar" :class="{off: !count}">
       <div class="bag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg><i v-if="count" :key="count" class="bump">{{count}}</i></div>
@@ -283,6 +290,7 @@
         <div class="group">
           <div class="field"><label>{{area.location_label}}<em v-if="area.location_required">*</em></label><input v-model="loc" :placeholder="area.location_required ? '必填' : '选填'"></div>
           <div class="field"><label>联系电话</label><input v-model="phone" type="tel" inputmode="tel" maxlength="20" placeholder="选填"></div>
+          <div style="display:flex;justify-content:space-between;padding:12px 0"><label><input type="checkbox" v-model="remember"> 在本机记住本区域床号和电话</label><button class="link" @click="forget">清除</button></div>
           <div class="field"><label>备注</label><textarea v-model="remark" rows="1" placeholder="选填"></textarea></div>
         </div>
         <div v-if="cartMed" class="medwarn">购买和使用前请仔细阅读产品说明书或者在医务人员的指导下购买和使用</div>
@@ -300,7 +308,7 @@
       </div>
     </div></div></transition>
     <transition name="sheet"><div v-if="ordersOpen" class="mask" @click.self="ordersOpen=false"><div class="sheet" v-drag-close="() => ordersOpen = false">
-      <div class="grab"><h3>我的订单</h3><button class="x" aria-label="关闭" @click="ordersOpen=false"><svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
+      <div class="grab"><h3>我的订单</h3><a v-if="area.store_phone" class="mine" :href="'tel:'+area.store_phone">联系门店</a><button class="x" aria-label="关闭" @click="ordersOpen=false"><svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
       <div class="body">
         <div v-if="!orders.length" class="empty-t">还没有订单</div>
         <div v-for="o in orders" :key="o.id" class="ord">
@@ -315,7 +323,7 @@
 </div>
 <script>window.APP_KIND = 'customer';</script>
 <script src="../vendor/vue.global.prod.js"></script>
-<script src="../common/api.js?v=20"></script>
+<script src="../common/api.js?v=21"></script>
 <script>
 const { createApp, ref, reactive, computed, onMounted, nextTick, watch } = Vue;
 const { api, yuan, rid } = Shouyin;
@@ -337,6 +345,12 @@ const app = createApp({
     const count = computed(() => lines.value.reduce((a, l) => a + l.qty, 0));
     const total = computed(() => lines.value.reduce((a, l) => a + l.qty * l.price, 0));
     // 起订量、限购量按这个商品各规格合计算（由区域规则决定）
+    const promptText = ref(''), remember = ref(false);
+    let resolver;
+    const ask = text => new Promise(resolve => { if(resolver) resolver(false); resolver=resolve; promptText.value=text; });
+    const answer = value => { promptText.value=''; resolver?.(value); resolver=null; };
+    const memoryKey = () => 'shouyin_contact_' + area.value.area_id;
+    const forget = () => { loc.value=''; phone.value=''; remember.value=false; try { localStorage.removeItem(memoryKey()); } catch (_) {} };
     const tip = ref(''); let tipTimer = null;
     const toast = (m) => { tip.value = m; clearTimeout(tipTimer); tipTimer = setTimeout(() => tip.value = '', 2200); };
     const pTotal = (p) => p.skus.reduce((a, s) => a + (qty[s.id] || 0), 0);
@@ -382,7 +396,7 @@ const app = createApp({
       for (let i = 0; i < tries; i++) {
         const o = await api.post('/api/customer/orders/' + id + '/check');
         if (o.pay_status === 'paid') { payOrder.value = null; toast('付款成功，门店会尽快处理'); showOrders(); return true; }
-        if (o.status === 'cancelled') { payOrder.value = null; alert('订单已取消'); showOrders(); return false; }
+        if (o.status === 'cancelled') { payOrder.value = null; toast('订单已取消'); showOrders(); return false; }
         await new Promise(r => setTimeout(r, 1500));
       }
       toast('还没收到付款结果，稍后可在“我的订单”里查看'); return false;
@@ -393,13 +407,13 @@ const app = createApp({
       try {
         const r = await api.post('/api/customer/orders/' + o.id + '/pay', { provider: p, return_url: '/web/h5/?area=' + encodeURIComponent(code) + '&paid=' + o.id });
         if (r.paid) return await checkPaid(o.id, 1);
-        if (r.mock) { if (confirm('模拟通道：确定模拟付款 ¥' + yuan(o.payable_amount) + '？')) { await api.post('/api/customer/orders/' + o.id + '/mock-pay'); await checkPaid(o.id); } return; }
+        if (r.mock) { if (await ask('模拟通道：确定模拟付款 ¥' + yuan(o.payable_amount) + '？')) { await api.post('/api/customer/orders/' + o.id + '/mock-pay'); await checkPaid(o.id); } return; }
         if (p === 'alipay') { location.href = r.url; return; }
         const call = () => WeixinJSBridge.invoke('getBrandWCPayRequest', r.jsapi, (res) => {
-          if (res.err_msg === 'get_brand_wcpay_request:ok') checkPaid(o.id, 5); else if (res.err_msg !== 'get_brand_wcpay_request:cancel') alert('付款没有完成：' + res.err_msg);
+          if (res.err_msg === 'get_brand_wcpay_request:ok') checkPaid(o.id, 5); else if (res.err_msg !== 'get_brand_wcpay_request:cancel') toast('付款没有完成：' + res.err_msg);
         });
         if (typeof WeixinJSBridge === 'undefined') document.addEventListener('WeixinJSBridgeReady', call, { once: true }); else call();
-      } catch (e) { alert(e.message); } finally { paying.value = ''; }
+      } catch (e) { toast(e.message); } finally { paying.value = ''; }
     };
     const ensureLogin = async () => {
       if (api.token()) return;
@@ -409,20 +423,24 @@ const app = createApp({
     };
     window.onUnauthorized = () => { api.setToken(''); };
     const submit = async () => {
-      const limErr = checkLimits(); if (limErr) return alert(limErr);
-      if (phone.value.trim() && !/^[\d\s-]{7,20}$/.test(phone.value.trim())) return alert('联系电话格式不对，请只填数字');
-      if (area.value.location_required && !loc.value.trim()) return alert('请填写' + area.value.location_label);
+      const limErr = checkLimits(); if (limErr) return toast(limErr);
+      if (phone.value.trim() && !/^[\d\s-]{7,20}$/.test(phone.value.trim())) return toast('联系电话格式不对，请只填数字');
+      if (area.value.location_required && !loc.value.trim()) return toast('请填写' + area.value.location_label);
       busy.value = true;
       try {
         await ensureLogin();
         const o = await api.post('/api/customer/orders', { area_code: code, lines: lines.value.map(l => ({ sku_id: l.sku_id, qty: l.qty })), location_note: loc.value, contact_phone: phone.value, remark: remark.value, request_id: reqId });
+        try {
+          if(remember.value) localStorage.setItem(memoryKey(),JSON.stringify({loc:loc.value,phone:phone.value}));
+          else localStorage.removeItem(memoryKey());
+        } catch (_) {}
         reqId = rid(); Object.keys(qty).forEach(k => delete qty[k]); sheet.value = false;
         if (o.status === 'awaiting_pay') { openPay(o); return; }
-        alert('下单成功，门店会尽快处理'); showOrders();
-      } catch (e) { alert(e.message); } finally { busy.value = false; }
+        toast('下单成功，门店会尽快处理'); showOrders();
+      } catch (e) { toast(e.message); } finally { busy.value = false; }
     };
-    const showOrders = async () => { try { await ensureLogin(); orders.value = await api.get('/api/customer/orders'); ordersOpen.value = true; } catch (e) { alert(e.message); } };
-    const cancel = async (o) => { if (!confirm('确定取消这个订单？')) return; try { await api.post('/api/customer/orders/' + o.id + '/cancel'); showOrders(); } catch (e) { alert(e.message); } };
+    const showOrders = async () => { try { await ensureLogin(); orders.value = await api.get('/api/customer/orders'); ordersOpen.value = true; } catch (e) { toast(e.message); } };
+    const cancel = async (o) => { if (!await ask('确定取消这个订单？')) return; try { await api.post('/api/customer/orders/' + o.id + '/cancel'); showOrders(); } catch (e) { toast(e.message); } };
     // 商品按一级分类分段（一个商品挂多个分类时每段都显示）；左侧分类跟着滚动高亮，点分类滚到对应段
     const sections = computed(() => {
       const out = topCats.value.map(c => ({ id: c.id, name: c.name, items: products.value.filter(p => inCat(p, c.id)) }));
@@ -468,6 +486,10 @@ const app = createApp({
       const h = location.hash.match(/token=([^&]+)/);
       if (h) { api.setToken(decodeURIComponent(h[1])); try { localStorage.setItem('shouyin_wx', '1'); } catch (e) {} history.replaceState(null, '', location.pathname + location.search); }
       try { area.value = await api.get('/api/customer/area/' + encodeURIComponent(code));
+        try {
+          const saved = JSON.parse(localStorage.getItem(memoryKey()));
+          if(saved){ remember.value=true; loc.value=saved.loc || ''; phone.value=saved.phone || ''; }
+        } catch (_) {}
         // 微信里付款要用服务号下的身份：没授权过就先静默授权一次（不弹窗）
         let wxDone = false; try { wxDone = localStorage.getItem('shouyin_wx') === '1'; } catch (e) {}
         if (inWx && area.value.pay && area.value.pay.wx_oauth && !(wxDone && api.token())) {
@@ -477,7 +499,7 @@ const app = createApp({
         if (paidId && api.token()) { history.replaceState(null, '', location.pathname + '?area=' + encodeURIComponent(code)); checkPaid(paidId).catch(() => {}); } const m = await api.get('/api/customer/menu/' + encodeURIComponent(code)); cats.value = m.categories; products.value = m.products; nextTick(() => { active.value = sections.value[0] && sections.value[0].id; }); document.title = area.value.store_name; }
       catch (e) { error.value = e.message; }
     });
-    return { indStyle, sections, active, activeName, secCount, jump, spy, listEl, showTop, toTop, kw, searchOpen, kwEl, openSearch, found, spec, pimg, hasMed, cartMed, payOn, payOrder, paying, left, mmss, payWays, openPay, closePay, doPay, minPrice, pTotal, tip, limText, area, error, cats, cat, topCats, shown, qty, inc, dec, lines, count, total, sheet, loc, phone, remark, busy, submit, ordersOpen, orders, showOrders, cancel, yuan };
+    return { promptText, answer, remember, forget, indStyle, sections, active, activeName, secCount, jump, spy, listEl, showTop, toTop, kw, searchOpen, kwEl, openSearch, found, spec, pimg, hasMed, cartMed, payOn, payOrder, paying, left, mmss, payWays, openPay, closePay, doPay, minPrice, pTotal, tip, limText, area, error, cats, cat, topCats, shown, qty, inc, dec, lines, count, total, sheet, loc, phone, remark, busy, submit, ordersOpen, orders, showOrders, cancel, yuan };
   },
 });
 // 底部弹层：按住顶部抓手往下拉，手指在哪弹层就在哪（1:1 跟手）；松手时按速度预测落点，过半或快速下滑就关闭，否则弹回

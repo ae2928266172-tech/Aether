@@ -160,3 +160,20 @@ def test_detail_pagination_and_doc_paging(admin, world):
     assert r["total"] == 3 and len(r["rows"]) == 1 and r["sums"]["qty"] == 3 and r["sums"]["paid"] == 3000
     docs = admin.get("/api/stock-docs", page=1, size=1)
     assert len(docs) == 1
+
+
+def test_staff_renewal_respects_revocation(client, admin):
+    from app.security import make_token
+    from app.db import SessionLocal
+    from app.models import User
+    uid = admin.get("/api/auth/me")["id"]
+    with SessionLocal() as db:
+        old = make_token(str(uid), "staff", db.get(User, uid).token_version, hours=1)
+    def me(t):
+        return client.get("/api/auth/me", headers={"Authorization":"Bearer " + t})
+    new = me(old).headers["X-New-Token"]
+    assert me(new).status_code == 200 and "X-New-Token" not in me(new).headers
+    with SessionLocal() as db:
+        db.get(User, uid).token_version += 1
+        db.commit()
+    assert me(old).status_code == me(new).status_code == 401
