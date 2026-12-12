@@ -117,3 +117,18 @@ def test_alipay_download(monkeypatch):
 
     monkeypatch.setattr(bills, "read_bytes", lambda client, url: b"csv")
     assert bills.download(Ali(), "2026-12-04") == b"csv"
+
+
+def test_consignment_and_owned_are_separate(admin, world):
+    w = world
+    url = "/api/finance/month/" + now().strftime("%Y-%m")
+    w["clerk"].post("/api/pos/checkout", {"store_id": w["s1"]["id"],
+        "lines": [{"sku_id": w["small"]["id"], "qty": 1}], "payments": [{"method": "cash", "amount": 1000}]})
+    path = url + "/prices/" + str(w["cup"]["id"])
+    admin.put(path, {"supplier_id": w["sup"]["id"], "price": 0, "mode": "owned"})
+    report = admin.get(url, supplier_id=w["sup"]["id"])
+    assert report["rows"][0]["qty"] == 1 and report["rows"][0]["mode"] == "自购"
+    assert report["suppliers"][0]["owned"] == 1 and report["missing"] == report["priced_total"] == 0
+    assert report["docs"][0]["no"]
+    admin.put(path, {"supplier_id": w["sup"]["id"], "price": 25})
+    assert admin.get(url)["suppliers"][0]["due"] == 25

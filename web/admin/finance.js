@@ -38,14 +38,15 @@ const FinancePage = (monthly) => ({
         <el-table :data="visible" stripe :key="tab" empty-text="当前条件没有记录">
           <el-table-column v-for="[key,label,width] in views[tab][1]" :key="key" :label="label" :min-width="width||105" show-overflow-tooltip>
             <template #default="{row}">
-              <el-button v-if="key==='price' && row.supplier_id && row.sid" link type="primary" @click="price(row)">{{row.price==null?'填写单价':cash(row.price)}}</el-button>
+              <el-button v-if="key==='mode' && row.supplier_id && row.sid" link type="primary" @click="owned(row)">{{row.mode==='自购'?'自购':row.mode+' · 设自购'}}</el-button>
+              <el-button v-else-if="key==='price' && row.supplier_id && row.sid" link type="primary" @click="price(row)">{{row.mode==='自购'?'改为代销':row.price==null?'填写单价':cash(row.price)}}</el-button>
               <el-button v-else-if="key==='memo'" link type="primary" @click="annotate(row)">记录处理</el-button>
               <span v-else :style="warn(key,row[key])?{color:'#b54708',fontWeight:600}:{}">{{format(key,row[key])}}</span>
             </template>
           </el-table-column>
         </el-table>
         <el-pagination v-model:current-page="page" :total="data[tab].length" :page-size="50" layout="total, prev, pager, next" style="margin-top:16px"/>
-        <p class="muted" v-if="monthly">退供、调出按负数列示。库存差异为销售净出库减结算数量，含未付款占用和不回库退货的影响。单价按月、供应商和库存品共用。</p>
+        <p class="muted" v-if="monthly">退供、调出按负数列示。库存差异为销售净出库减结算数量，含未付款占用和不回库退货的影响。填价即设为代销，按月、供应商和库存品共用。自购只核数量，未定价不计入结算额。</p>
         <p class="muted" v-else>按营业日核对。账单未取得时不判断为一致。人工记账请核实实际收付，异常记录请先查原交易。</p>
       </template>
     </section>`,
@@ -53,7 +54,9 @@ const FinancePage = (monthly) => ({
     const period = ref(monthly ? today().slice(0,7) : daysAgo(1)), supplier = ref(null), channel = ref('wechat');
     const busy = ref(false), message = ref(''), data = ref(null), page = ref(1), tab = ref(monthly?'rows':'issues');
     const views = monthly ? {
-      rows: ['销量与结算', [['supplier','供应商',145],['product','商品',150],['sku','规格'],['net','净销量'],['qty','结算数量'],['unit','单位'],['price','结算单价'],['due','结算额'],['note','待核对'],['sold','销售'],['returned','退货'],['ex_out','换出'],['ex_in','换回'],['factor','扣减量'],['stock','库存品'],['orders','原单号',230]]],
+      rows: ['销量与结算', [['supplier','供应商',145],['product','商品',150],['sku','规格'],['net','净销量'],['qty','结算数量'],['unit','单位'],['mode','结算方式',135],['price','结算单价'],['due','结算额'],['note','待核对'],['sold','销售'],['returned','退货'],['ex_out','换出'],['ex_in','换回'],['factor','扣减量'],['stock','库存品'],['orders','原单号',230]]],
+      suppliers: ['供应商汇总', [['supplier','供应商',170],['owned','自购规格数'],['consigned','代销规格数'],['missing','待确认规格数'],['due','已定价结算额']]],
+      docs: ['库存单据', [['supplier','供应商',145],['stock','库存品',150],['no','单号',215],['time','时间',180],['action','业务'],['qty','变动'],['unit','单位'],['location','地点ID']]],
       stock: ['库存核对', [['supplier','供应商',145],['stock','库存品',150],['unit','单位'],['opening','期初'],['in','入库'],['returned_supplier','退供'],['out','其他出库'],['transfer_in','调入'],['transfer_out','调出'],['adjust','盘点'],['net_move','销售净出库'],['net_sold','结算数量'],['delta','数量差异'],['closing','结余'],['mixed','多供应商']]]
     } : {
       issues: ['异常核查', [['store_id','门店'],['no','单号',235],['reason','待核对原因',230],['amount','金额或差额'],['provider','渠道'],['memo','操作'],['note','处理记录',260]]],
@@ -91,10 +94,19 @@ const FinancePage = (monthly) => ({
         await load();
       } catch(e){ if(e?.message) err(e); }
     }
+    async function owned(r) {
+      if(r.mode==='自购') return;
+      const month=period.value;
+      try {
+        await ElMessageBox.confirm(month+' · '+r.supplier+' · '+r.stock+' 的所有规格标为自购，保留数量，不再计入应付。','确认自购');
+        await api.put('/api/finance/month/'+month+'/prices/'+r.sid,{mode:'owned',price:0,supplier_id:r.supplier_id});
+        await load();
+      } catch(e){ if(e?.message) err(e); }
+    }
     async function price(r) {
       const month=period.value;
       try {
-        const {value}=await ElMessageBox.prompt(month+' · '+r.supplier+' · '+r.stock+'（元/'+r.unit+'）','设置本月结算单价',
+        const {value}=await ElMessageBox.prompt(month+' · '+r.supplier+' · '+r.stock+'（元/'+r.unit+'）','设置本月代销结算单价',
           {inputValue:r.price==null?'':yuan(r.price), inputValidator:v=>money(v)!==null||'请输入非负金额，最多两位小数'});
         await api.put('/api/finance/month/'+month+'/prices/'+r.sid,{price:money(value),supplier_id:r.supplier_id});
         await load();
@@ -114,7 +126,7 @@ const FinancePage = (monthly) => ({
       finally { if(input) input.value=''; busy.value=false; }
     }
     onMounted(load);
-    return { monthly,period,supplier,channel,data,tab,page,busy,views,visible,message,format,warn,cash,method,yuan,load,sync,price,annotate,
+    return { monthly,period,supplier,channel,data,tab,page,busy,views,visible,message,format,warn,cash,method,yuan,load,sync,price,owned,annotate,
       download:()=>api.download(...query()).catch(err) };
   }
 });
