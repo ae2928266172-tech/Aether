@@ -57,7 +57,7 @@
     ['F9', '开钱箱'], ['Ctrl+Delete', '清空'], ['Esc', '清空搜索'],
   ];
   const PAY_KEYS = [['F1', '现金'], ['F2', '微信'], ['F3', '支付宝'], ['F4', '其他'], ['Enter', '确认收款'], ['Esc', '取消']];
-  const TAB_KEYS = [['Alt+1', '收银'], ['Alt+2', '订单'], ['Alt+3', '交班'], ['Alt+4', '库存'], ['Alt+5', '要货']];
+  const TAB_KEYS = [['Alt+1', '收银'], ['Alt+2', '订单'], ['Alt+3', '交班']];
 
   return { createScanDetector, combo, printable, POS_KEYS, PAY_KEYS, TAB_KEYS };
 });

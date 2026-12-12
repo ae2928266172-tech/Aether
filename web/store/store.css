@@ -482,3 +482,7 @@ body:not(.show-keys) kbd, body:not(.show-keys) .keys, body:not(.show-keys) .keyh
 .olpay .el-button + .el-button { margin-left: 0; }
 .olpay .spin { width: 14px; height: 14px; border: 2px solid var(--primary); border-right-color: transparent; border-radius: 50%; animation: olspin .8s linear infinite; }
 @keyframes olspin { to { transform: rotate(360deg); } }
+
+.touch-dialog .el-button { min-height:44px; min-width:44px; margin:3px; padding:0 12px; font-size:16px; }
+.touch-dialog .el-dialog__body { max-height:66dvh; overflow:auto; }
+.touch-dialog .el-switch { min-height:44px; }

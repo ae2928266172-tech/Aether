@@ -741,13 +741,20 @@ const Orders = {
       </template>
     </div>
     <pay-dialog v-model="payDlg" :user="user" :lines="curLines" title="订单收款" @pay="collect" />
-    <el-dialog v-model="mDlg" title="修改订单" width="640px" top="6vh">
+    <el-dialog v-model="why.show" title="取消订单" width="min(580px,96vw)" class="touch-dialog">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <el-button v-for="k in ['顾客不要了','病房没人','缺货','重复下单','其他']" :key="k" :type="why.choice===k?'primary':''" @click="why.choice=why.choice===k?'':k">{{k}}</el-button>
+      </div>
+      <el-input v-if="why.choice==='其他'" v-model="why.text" placeholder="输入原因（可选）" style="margin-top:14px"/>
+      <template #footer><el-button @click="why.show=false">返回</el-button><el-button type="danger" :loading="why.busy" @click="cancelNow">确认取消订单</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="mDlg" title="修改订单" class="touch-dialog" width="min(900px,96vw)" top="6vh">
       <el-table :data="mLines" border size="small">
         <el-table-column label="商品"><template #default="{row}">{{row.name}}</template></el-table-column>
         <el-table-column label="规格" width="190"><template #default="{row}">
-          <el-select v-if="row.skus.length > 1" v-model="row.sku_id" size="small" style="width:170px"><el-option v-for="k in row.skus" :key="k.id" :label="k.name + '　¥' + yuan(k.price)" :value="k.id" /></el-select>
+          <div v-if="row.skus.length > 1"><el-button v-for="k in row.skus" :key="k.id" :type="row.sku_id===k.id?'primary':''" @click="row.sku_id=k.id">{{k.name}} ¥{{yuan(k.price)}}</el-button></div>
           <span v-else>{{row.skus.length ? (row.skus[0].name === '默认' ? '—' : row.skus[0].name) : row.sku_name}}</span></template></el-table-column>
-        <el-table-column label="数量" width="140"><template #default="{row}"><el-input-number v-model="row.qty" :min="0" size="small" style="width:116px" /></template></el-table-column>
+        <el-table-column label="数量" width="170"><template #default="{row}"><el-button aria-label="减少" @click="row.qty=Math.max(0,row.qty-1)">−</el-button> {{row.qty}} <el-button aria-label="增加" @click="row.qty=row.qty+1">＋</el-button></template></el-table-column>
         <el-table-column label="小计" width="80" align="right"><template #default="{row}">{{yuan(mPrice(row) * row.qty)}}</template></el-table-column>
       </el-table>
       <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
@@ -836,18 +843,18 @@ const Orders = {
       </template>
     </el-dialog>
     <pick-dialog v-model="xPickDlg" :product="xProduct" :matches="xMatches" class="x-picker" @pick="xAddLine" />
-    <el-dialog v-model="rDlg" title="退货退款" width="560px">
+    <el-dialog v-model="rDlg" title="退货退款" width="min(820px,96vw)" class="touch-dialog">
       <el-table :data="rLines" border size="small">
         <el-table-column prop="name" label="商品" />
         <el-table-column label="可退" width="60"><template #default="{row}">{{row.max}}</template></el-table-column>
-        <el-table-column label="退几件" width="150"><template #default="{row}"><el-input-number v-model="row.qty" :min="0" :max="row.max" size="small" /></template></el-table-column>
+        <el-table-column label="退几件" width="170"><template #default="{row}"><el-button aria-label="减少" @click="row.qty=Math.max(0,row.qty-1)">−</el-button> {{row.qty}} <el-button aria-label="增加" @click="row.qty=Math.min(row.max,row.qty+1)">＋</el-button></template></el-table-column>
       </el-table>
       <el-form label-width="100px" style="margin-top:12px">
-        <el-form-item label="退款方式"><el-select v-model="rf.method" style="width:140px"><el-option v-for="(t,k) in methods" :key="k" :label="t" :value="k" /></el-select></el-form-item>
-        <el-form-item label="退回库存"><el-switch v-model="rf.restock" /></el-form-item>
+        <el-form-item label="退款方式"><el-button v-for="(t,k) in methods" :key="k" :type="rf.method===k?'primary':''" @click="rf.method=k">{{t}}</el-button></el-form-item>
+        <el-form-item label="退回库存"><el-switch size="large" v-model="rf.restock" />　损坏品请关闭</el-form-item>
         <el-form-item label="原因"><el-input v-model="rf.reason" /></el-form-item>
       </el-form>
-      <template #footer><el-button link type="primary" style="float:left" @click="refundAll">全部退</el-button><el-button @click="rDlg=false">取消</el-button><el-button type="warning" :loading="rBusy" @click="doRefund">确认退款</el-button></template>
+      <template #footer><el-button size="large" style="float:left" @click="refundAll">全部退</el-button><el-button @click="rDlg=false">取消</el-button><el-button type="warning" :loading="rBusy" @click="doRefund">确认退款</el-button></template>
     </el-dialog>
   </div>`,
   setup(props) {
@@ -889,9 +896,15 @@ const Orders = {
       try { await api.post('/api/orders/' + cur.value.id + '/collect', { payments: p.payments, discount_rate: p.discount_rate, payable: p.payable, request_id: collectRid || undefined }); payDlg.value = false; await refresh(); ElMessage.success('已收款'); }
       catch (e) { err(e); } finally { collecting = false; }
     };
-    const cancel = async () => {
-      let reason; try { ({ value: reason } = await ElMessageBox.prompt('取消原因（可不填）', '取消订单', { inputValue: '' })); } catch (e) { return; }
-      try { await api.post('/api/orders/' + cur.value.id + '/cancel', { reason: reason || '' }); await refresh(); ElMessage.success('已取消，库存已退回'); } catch (e) { err(e); }
+    const why = reactive({show:false, choice:'', text:'', id:null, busy:false});
+    const cancel = () => Object.assign(why,{show:true, choice:'', text:'', id:cur.value.id});
+    const cancelNow = async () => {
+      if (why.busy) return;
+      why.busy=true;
+      try {
+        await api.post('/api/orders/'+why.id+'/cancel',{reason:why.choice==='其他'?why.text.trim():why.choice});
+        why.show=false; await refresh(); ElMessage.success('已取消订单');
+      } catch(e){err(e);} finally {why.busy=false;}
     };
     const openRefund = () => {
       rLines.value = cur.value.items.map(i => ({ id: i.id, name: i.product_name + (i.sku_name !== '默认' ? '（' + i.sku_name + '）' : ''), max: i.qty - i.refunded_qty, qty: 0 })).filter(l => l.max > 0);
@@ -1160,7 +1173,7 @@ const Orders = {
     const refundAll = () => rLines.value.forEach(l => { l.qty = l.max; });
     const print = async () => { try { await printOrder(cur.value.id, cur.value.print_count > 0); } catch (e) { err(e); } try { await refresh(); } catch (e) {} };
     onMounted(load);
-    return { status, source, day, kw, rows, counts, statusTabs, cur, payDlg, rDlg, rLines, rf, can, tagType, load, open, act, curLines, collect, cancel, openRefund, doRefund, refundAll, rBusy, showPending, showUnpaid,
+    return { status, source, day, kw, rows, counts, statusTabs, cur, payDlg, rDlg, rLines, rf, can, tagType, load, open, act, curLines, collect, why, cancelNow, cancel, openRefund, doRefund, refundAll, rBusy, showPending, showUnpaid,
       xDlg, xBack, xNew, xAlternatives, xSearch, xKw, xOptions, xSearchPanel, xPickDlg, xProduct, xMatches, xBusy, xScanning, xQ, xErr, x, xBody, xOriginal,
       xAmountOpen, xAmountDraft, xPad, PAD, xToggleAmount, xAmountKey, xReasons, xReasonInput, xReasonPanel, xReasonText, xReasonKeys, xPickReason, xReasonKey,
       priceText, xToggleSearch, xConfirmSearch, xSearchKey, xPickProduct, openExchange, xAddLine, xSetNewQty, doExchange, printExchange, xSum, xRefund,
@@ -1260,111 +1273,9 @@ const Shift = {
   },
 };
 
-// ---------------- 本店库存 ----------------
-const Stock = {
-  props: ['storeId', 'canEdit', 'sync'],
-  template: `
-  <div class="ws-body shiftpage"><section class="spane grow">
-    <div class="sp-head"><h2>本店库存 <span class="muted">{{rows.length}} 个库存品</span></h2>
-      <div class="sp-btns"><el-button size="large" @click="load">刷新</el-button><el-button v-if="canEdit && !adjusting" size="large" type="primary" @click="startAdjust">盘点</el-button></div></div>
-    <div class="otool">
-      <el-input v-model="kw" size="large" placeholder="搜索名称" clearable style="flex:1 1 280px" @keyup.enter="load" @clear="load" />
-      <div class="chips"><button type="button" class="chip" :class="{on: !onlyLow}" @click="onlyLow = false">全部</button><button type="button" class="chip" :class="{on: onlyLow}" @click="onlyLow = true">该补货了 · {{lowCount}}</button></div>
-    </div>
-    <el-table :data="shownRows">
-      <el-table-column label="库存品" min-width="200"><template #default="{row}"><b>{{row.name}}</b></template></el-table-column>
-      <el-table-column prop="unit" label="单位" width="80" />
-      <el-table-column label="库存" width="100" align="right"><template #default="{row}"><b :style="{color: row.qty <= 0 ? '#CB2634' : (row.low ? '#86501A' : '')}">{{row.qty}}</b></template></el-table-column>
-      <el-table-column label="最早到期" width="130"><template #default="{row}">{{row.earliest_expiry || '—'}}</template></el-table-column>
-      <el-table-column label="状态" width="110"><template #default="{row}"><el-tag v-if="row.qty <= 0" type="danger" round>缺货</el-tag><el-tag v-else-if="row.low" type="warning" round>该补货了</el-tag></template></el-table-column>
-      <el-table-column v-if="adjusting" label="实盘数" width="150"><template #default="{row}"><el-input v-model="row.real" inputmode="decimal" size="large" placeholder="不盘" /></template></el-table-column>
-    </el-table>
-    <div v-if="adjusting" class="sp-foot"><button type="button" class="bigbtn" @click="adjusting=false">取消</button><button type="button" class="bigbtn pri" @click="submit">提交盘点</button></div>
-    
-  </section></div>`,
-  setup(props) {
-    const kw = ref(''), rows = ref([]), adjusting = ref(false), onlyLow = ref(false); let reqId = '';
-    const lowCount = computed(() => rows.value.filter(r => r.low || r.qty <= 0).length);
-    const shownRows = computed(() => onlyLow.value ? rows.value.filter(r => r.low || r.qty <= 0) : rows.value);
-    const load = async () => { try { rows.value = (await api.get('/api/stores/' + props.storeId + '/stock', { keyword: kw.value })).map(r => ({ ...r, real: '' })); } catch (e) { err(e); } };
-    const startAdjust = () => { reqId = rid(); adjusting.value = true; };
-    const submit = async () => {
-      const lines = rows.value.filter(r => r.real !== '').map(r => ({ stock_item_id: r.stock_item_id, qty: parseFloat(r.real) }));
-      if (!lines.length) return ElMessage.warning('请填写实盘数');
-      try { await api.post('/api/stores/' + props.storeId + '/stock-adjust', { lines, request_id: reqId }); adjusting.value = false; ElMessage.success('已盘点'); load(); } catch (e) { err(e); }
-    };
-    onMounted(load);
-    watch(() => props.sync, load);
-    return { kw, rows, adjusting, onlyLow, lowCount, shownRows, load, startAdjust, submit };
-  },
-};
-
-// ---------------- 要货申请 ----------------
-const Requisitions = {
-  props: ['storeId', 'stockVisible', 'sync'],
-  template: `
-  <div class="ws-body shiftpage"><section class="spane grow">
-      <div class="sp-head"><h2>向仓库要货</h2><div class="sp-btns"><el-button size="large" @click="load">刷新</el-button><el-button size="large" type="primary" @click="openNew">新建要货单</el-button></div></div>
-      <div class="chips"><button v-for="t in [['', '全部'], ['pending', '待处理'], ['done', '已调拨'], ['rejected', '已驳回']]" :key="t[0]" type="button" class="chip" :class="{on: status === t[0]}" @click="status = t[0]; load()">{{t[1]}}</button></div>
-      <el-table :data="rows">
-        <el-table-column type="expand"><template #default="{row}"><div style="padding:4px 16px 10px 48px">
-          <el-table :data="row.lines" size="small" border>
-            <el-table-column prop="name" label="库存品" /><el-table-column prop="unit" label="单位" width="70" />
-            <el-table-column prop="qty" label="要" width="80" align="right" />
-            <el-table-column label="实发" width="80" align="right"><template #default="{row: l}">{{ l.sent_qty == null ? '—' : l.sent_qty }}</template></el-table-column>
-          </el-table></div></template></el-table-column>
-        <el-table-column label="要货单" min-width="190"><template #default="{row}"><div>{{row.no}}</div><div class="muted">{{row.created_at}} · {{row.created_by_name}}</div></template></el-table-column>
-        <el-table-column label="内容" min-width="220"><template #default="{row}">{{ row.lines.filter(l => +l.qty > 0).map(l => l.name + '×' + l.qty).join('、') }}<div v-if="row.remark" class="muted">备注：{{row.remark}}</div></template></el-table-column>
-        <el-table-column label="状态" width="210"><template #default="{row}">
-          <el-tag :type="{pending: 'warning', done: 'success', rejected: 'danger', cancelled: 'info'}[row.status]" size="small">{{row.status_text}}</el-tag>
-          <div v-if="row.status === 'done'" class="muted">{{row.handled_at}} 调拨 {{row.transfer_doc_no}}</div>
-          <div v-if="row.handle_note" class="muted">{{ row.status === 'rejected' ? '驳回原因：' : '仓库备注：' }}{{row.handle_note}}</div></template></el-table-column>
-        <el-table-column width="100"><template #default="{row}"><el-button v-if="row.status === 'pending'" size="large" type="danger" plain @click="cancel(row)">撤回</el-button></template></el-table-column>
-      </el-table>
-    </section>
-    <el-dialog v-model="dlg" title="新建要货单" width="640px" top="5vh">
-      <div class="otool" style="margin-bottom:10px"><el-input v-model="kw" size="large" placeholder="搜索库存品" clearable style="width:220px" /><el-input v-model="remark" size="large" placeholder="备注（选填）" style="flex:1" /></div>
-      <el-table :data="shown" max-height="460">
-        <el-table-column prop="name" label="库存品" /><el-table-column prop="unit" label="单位" width="70" />
-        <el-table-column v-if="stockVisible" label="本店现有" width="90" align="right"><template #default="{row}">{{ have[row.id] ?? 0 }}</template></el-table-column>
-        <el-table-column label="要几个" width="130"><template #default="{row}"><el-input v-model="row.qty" inputmode="decimal" /></template></el-table-column>
-      </el-table>
-      <template #footer><el-button size="large" @click="dlg=false">取消</el-button><el-button size="large" type="primary" :loading="saving" @click="submit">提交给仓库</el-button></template>
-    </el-dialog>
-  </div>`,
-  setup(props) {
-    const rows = ref([]), status = ref(''), dlg = ref(false), items = ref([]), kw = ref(''), remark = ref(''), saving = ref(false), have = ref({});
-    let reqId = '';
-    const load = async () => { try { rows.value = (await api.get('/api/requisitions', { store_id: props.storeId, status: status.value })).items; } catch (e) { err(e); } };
-    const shown = computed(() => kw.value ? items.value.filter(i => i.name.includes(kw.value)) : items.value);
-    const openNew = async () => {
-      reqId = rid(); remark.value = ''; kw.value = '';
-      try { items.value = (await api.get('/api/stock-items')).filter(i => i.active).map(i => ({ id: i.id, name: i.name, unit: i.unit, qty: '' })); } catch (e) { return err(e); }
-      if (props.stockVisible) { try { have.value = Object.fromEntries((await api.get('/api/stores/' + props.storeId + '/stock')).map(r => [r.stock_item_id, r.qty])); } catch (e) {} }
-      dlg.value = true;
-    };
-    const submit = async () => {
-      const bad = items.value.find(i => String(i.qty).trim() !== '' && !/^\d+(\.\d{1,3})?$/.test(String(i.qty).trim()));
-      if (bad) return ElMessage.warning(bad.name + ' 的数量请填数字');
-      const lines = items.value.filter(i => parseFloat(i.qty) > 0).map(i => ({ stock_item_id: i.id, qty: parseFloat(i.qty) }));
-      if (!lines.length) return ElMessage.warning('请填写要货数量');
-      saving.value = true;
-      try { await api.post('/api/stores/' + props.storeId + '/requisitions', { lines, remark: remark.value, request_id: reqId }); dlg.value = false; ElMessage.success('已提交给仓库'); load(); }
-      catch (e) { err(e); } finally { saving.value = false; }
-    };
-    const cancel = async (row) => {
-      try { await ElMessageBox.confirm('撤回要货单 ' + row.no + '？', '撤回', { type: 'warning' }); } catch (e) { return; }
-      try { await api.post('/api/requisitions/' + row.id + '/cancel'); load(); } catch (e) { err(e); }
-    };
-    onMounted(load);
-    watch(() => props.sync, load);
-    return { rows, status, dlg, kw, remark, saving, have, shown, load, openNew, submit, cancel };
-  },
-};
-
 // ---------------- 主框架 ----------------
 const App = {
-  components: { Pos, Orders, Shift, Stock, Requisitions },
+  components: { Pos, Orders, Shift },
   template: `
   <div v-if="!user" class="login-wrap">
     <div class="login-hero">
@@ -1392,8 +1303,6 @@ const App = {
         <div v-if="can('pos')" class="tab" :class="{on: tab==='pos'}" @click="tab='pos'"><span class="ico" v-html="icon('cart')"></span>收银</div>
         <div v-if="can('orders') || can('pos')" class="tab" :class="{on: tab==='orders'}" @click="tab='orders'"><span class="ico" v-html="icon('list')"></span>订单<span v-if="pending" class="badge">{{pending}}</span></div>
         <div v-if="can('pos')" class="tab" :class="{on: tab==='shift'}" @click="tab='shift'"><span class="ico" v-html="icon('clock')"></span>交班</div>
-        <div v-if="stockVisible" class="tab" :class="{on: tab==='stock'}" @click="tab='stock'"><span class="ico" v-html="icon('box')"></span>库存</div>
-        <div v-if="can('requisition')" class="tab" :class="{on: tab==='req'}" @click="tab='req'"><span class="ico" v-html="icon('truck')"></span>要货</div>
       </div>
       <span class="grow"></span>
       <div class="tools">
@@ -1435,9 +1344,15 @@ const App = {
       <pos v-if="tab==='pos'" :key="'p'+storeId" :user="user" :store-id="storeId" :settings="settings" :agent="cur.print_mode === 'agent'" :sync="syncN" />
       <orders v-if="tab==='orders'" :key="'o'+storeId" :user="user" :store="cur" :store-id="storeId" :settings="settings" :pending-count="pending" :tick="tick" :agent="cur.print_mode === 'agent'" />
       <shift v-if="tab==='shift'" :key="'s'+storeId" :store-id="storeId" :user="user" :sync="syncN" />
-      <stock v-if="tab==='stock'" :key="'k'+storeId" :store-id="storeId" :can-edit="stockEditable" :sync="syncN" />
-      <requisitions v-if="tab==='req'" :key="'r'+storeId" :store-id="storeId" :stock-visible="stockVisible" :sync="syncN" />
     </template>
+    <el-dialog v-model="pw.show" title="修改密码" width="min(460px,96vw)" @closed="pw.old=pw.next=pw.again=''">
+      <el-form label-position="top" size="large">
+        <el-form-item label="当前密码"><el-input type="password" v-model="pw.old" /></el-form-item>
+        <el-form-item label="新密码"><el-input type="password" v-model="pw.next" /></el-form-item>
+        <el-form-item label="再次输入新密码" :error="pw.again && pw.again!==pw.next?'两次密码不一致':''"><el-input type="password" v-model="pw.again"/></el-form-item>
+      </el-form>
+      <template #footer><el-button size="large" @click="pw.show=false">取消</el-button><el-button type="primary" size="large" :loading="pw.busy" @click="savePw">确认修改</el-button></template>
+    </el-dialog>
     <div v-if="toasts.length" class="toast-stack">
       <div v-for="t in toasts" :key="t.id" class="new-toast" role="alert">
         <span class="nt-ico"><span class="ico" v-html="icon('bell')"></span></span>
@@ -1463,8 +1378,6 @@ const App = {
     const can = (p) => user.value && user.value.permissions.includes(p);
     const cur = computed(() => stores.value.find(s => s.id === storeId.value) || {});
     const storeName = computed(() => cur.value.name || '门店工作台');
-    const stockVisible = computed(() => can('inventory') || (can('stock_view') && cur.value.staff_can_view_stock));
-    const stockEditable = computed(() => can('inventory') || (can('stock_edit') && cur.value.staff_can_edit_stock));
     let lastId = 0, timer = null, printing = Promise.resolve(), polling = false, primed = false, pollStore = null;
     // 会话号：session 在登录、切店、退出、登录失效时加一，在途的轮询发现变了就作废，不再弹提醒。
     // authSes 只在登录、退出、登录失效时加一：已排队的小票切店后照常打完，退出后不再用旧登录打印
@@ -1594,26 +1507,25 @@ const App = {
       api.setToken(''); user.value = null; clearInterval(timer); session++; authSes++; hideToast();
     };
     // 自己改密码：旧密码 + 两次新密码。忘记密码找管理员在后台“账号与权限”里重置
-    const changePw = async () => {
-      let o, n, n2;
-      const box = (msg, step) => ElMessageBox.prompt(msg, '修改密码（' + step + '/3）', { inputType: 'password', confirmButtonText: '下一步', cancelButtonText: '取消' });
+    const pw = reactive({show:false, busy:false, old:'', next:'', again:''});
+    const changePw = () => { pw.show=true; };
+    const savePw = async () => {
+      if (!pw.old || pw.next.length < 6 || pw.next !== pw.again) return ElMessage.warning('请核对当前密码和两次新密码，新密码至少 6 位');
+      if (pw.busy) return;
+      pw.busy=true;
       try {
-        ({ value: o } = await box('当前密码', 1));
-        ({ value: n } = await box('新密码（至少 6 位）', 2));
-        ({ value: n2 } = await box('再输一次新密码', 3));
-      } catch (e) { return; }
-      if (!n || n.length < 6) return ElMessage.error('新密码至少 6 位');
-      if (n !== n2) return ElMessage.error('两次输入的新密码不一样，没有修改');
-      try { const r = await api.post('/api/auth/password', { old_password: o || '', new_password: n }); api.setToken(r.token); ElMessage.success('密码已修改，下次用新密码登录'); } catch (e) { err(e); }
+        const r = await api.post('/api/auth/password',{old_password:pw.old, new_password:pw.next});
+        api.setToken(r.token); pw.show=false; ElMessage.success('密码已修改');
+      } catch(e){err(e);} finally {pw.busy=false;}
     };
     window.onUnauthorized = () => { user.value = null; clearInterval(timer); session++; authSes++; hideToast(); };
-    // Alt+1~5 切换收银 / 订单 / 交班 / 库存 / 要货
-    const tabOk = { pos: () => can('pos'), orders: () => can('orders') || can('pos'), shift: () => can('pos'), stock: () => stockVisible.value, req: () => can('requisition') };
+    // Alt+1~3 切换收银 / 订单 / 交班
+    const tabOk = { pos: () => can('pos'), orders: () => can('orders') || can('pos'), shift: () => can('pos') };
     const onKey = (e) => {
       if (!user.value || msgBoxOpen()) return;
-      const m = /^Alt\+([1-5])$/.exec(ShouyinKeys.combo(e));
+      const m = /^Alt\+([1-3])$/.exec(ShouyinKeys.combo(e));
       if (!m) return;
-      const t = ['pos', 'orders', 'shift', 'stock', 'req'][m[1] - 1];
+      const t = ['pos', 'orders', 'shift'][m[1] - 1];
       e.preventDefault();
       if (tabOk[t]()) tab.value = t;
     };
@@ -1623,7 +1535,7 @@ const App = {
     const deskDrawer = () => openDrawer(false);
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await afterLogin(); } catch (e) {} } });
     onUnmounted(() => { clearInterval(timer); clearInterval(clockTimer); window.removeEventListener('keydown', onKey); });
-    return { icon, user, lf, busy, stores, storeId, storeName, cur, tab, pending, tick, clock, settings, can, stockVisible, stockEditable, login, logout, changePw, switchStore, sync, syncN, syncing, meOpen, toasts, toastSub, toastTitle, otherStore, closeToast, goOrders,
+    return { icon, user, lf, busy, stores, storeId, storeName, cur, tab, pending, tick, clock, settings, can, pw, savePw, login, logout, changePw, switchStore, sync, syncN, syncing, meOpen, toasts, toastSub, toastTitle, otherStore, closeToast, goOrders,
       desk: deskInfo, openDeskSettings, deskTest, deskDrawer, tabKeys: K.TAB_KEYS, toggleOsk };
   },
 };
