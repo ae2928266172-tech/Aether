@@ -102,8 +102,11 @@ def parse(raw, provider, day):
             key = (r.get("商户退款单号") or r.get("商户退款订单号") or r.get("商户退款请求号")) if refund else r.get("商户订单号")
             if not key or key == "0" or len(key) > 100:
                 raise ValueError
-            amount = (r.get("申请退款金额") or r.get("退款金额")) if refund else None
-            amount = Decimal(amount or r.get("订单金额") or r.get("订单金额（元）") or r.get("订单金额(元)")
+            # 微信退款行的订单金额是原销售额，不能作为退款额。支付宝明细允许负的订单金额。
+            value = (r.get("申请退款金额") or r.get("退款金额")) if refund else None
+            if refund and provider == "wechat" and not value:
+                raise ValueError("微信退款行缺少退款金额")
+            amount = Decimal(value or r.get("订单金额") or r.get("订单金额（元）") or r.get("订单金额(元)")
                              or r.get("交易金额") or "") * 100
             if not amount.is_finite() or abs(amount) > 10**12 or amount != int(amount) or (not refund and amount < 0):
                 raise ValueError

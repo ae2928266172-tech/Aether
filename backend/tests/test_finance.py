@@ -165,3 +165,17 @@ def test_month_after_supplier_change_preserves_both_views(admin, world):
     sheet = list(load_workbook(io.BytesIO(buf)).active.values)
     idx = next(i for i, r in enumerate(sheet) if r[0] == "库存核对")
     assert sheet[idx+1][11:14] == (4, 6, 0)
+
+
+def test_wechat_refund_never_uses_order_amount(admin):
+    day = now().date()
+    url = f"/api/finance/bills/wechat/{day}/import"
+    header = "交易时间,商户订单号,交易状态,订单金额,商户退款单号,申请退款金额,退款金额,退款状态\n"
+    def upload(value, status):
+        line = f"{day} 12:00:00,T1,REFUND,20.00,R1,{value},SUCCESS"
+        admin.req("POST", url, status, files={"file": ("bill.csv", (header+line).encode())})
+    upload("3.00,2.90", 200)
+    upload(",", 400)
+    assert admin.get("/api/finance/daily", day=day)["rows"][0]["channel"] == 300
+    upload(",2.90", 200)
+    assert admin.get("/api/finance/daily", day=day)["rows"][0]["channel"] == 290
