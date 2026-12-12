@@ -197,6 +197,14 @@ class AlipayGateway(Gateway):
             return RefundResult("processing", message="支付宝繁忙，稍后再查")
         return RefundResult("failed", message=self._err(resp))
 
+    def query_refund(self, out_no, refund_no, amount):
+        d = self._call("alipay.trade.fastpay.refund.query", {"out_trade_no": out_no, "out_request_no": refund_no})
+        if (d.get("code") != "10000" or d.get("out_trade_no") != out_no
+                or d.get("out_request_no") != refund_no or fen(d.get("refund_amount")) != amount):
+            raise PayError("支付宝退款查询未匹配到本笔退款")
+        state = "success" if d.get("refund_status") == "REFUND_SUCCESS" else "processing"
+        return RefundResult(state, d.get("trade_no", ""), d.get("refund_status", ""))
+
     def parse_notify(self, headers, body):
         from urllib.parse import parse_qsl
         params = dict(parse_qsl(body.decode("utf-8"), keep_blank_values=True))

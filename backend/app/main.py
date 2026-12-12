@@ -27,6 +27,12 @@ def expire_unpaid_once():
         return online.expire(db)
 
 
+def check_refunds_once():
+    from .services.pay.service import check_pending
+    with dbmod.SessionLocal() as db:
+        check_pending(db)
+
+
 async def expire_unpaid_loop():
     """每分钟取消一次超时未付款的扫码订单（回补库存）。"""
     import asyncio
@@ -43,9 +49,20 @@ async def expire_unpaid_loop():
 async def lifespan(app: FastAPI):
     import asyncio
     init_db(dbmod.engine, dbmod.SessionLocal)
+    async def refund_loop():
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await asyncio.to_thread(check_refunds_once)
+            except Exception:
+                import logging
+                logging.getLogger("shouyin").exception("退款轮询失败")
+
+    refunds = asyncio.create_task(refund_loop())
     task = asyncio.create_task(expire_unpaid_loop())
     yield
     task.cancel()
+    refunds.cancel()
 
 
 app = FastAPI(title="收银系统 API", version="0.1.0", lifespan=lifespan)

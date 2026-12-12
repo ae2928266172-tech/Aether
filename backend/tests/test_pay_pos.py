@@ -188,3 +188,26 @@ def test_paid_checkout_cannot_switch(admin, world, gws):
         "lines": [{"sku_id": w["small"]["id"], "qty": 2}],
         "payments": [{"method": "cash", "amount": 2000}], "request_id": "cart"}, expect=409)
     assert cups(admin, w) == 98
+
+
+def test_pending_refund_posts_cashflow_once(admin, world, gws):
+    from app.models import Payment
+    from app.services.pay.service import check_refund
+    o = start(world, auth_code=WX_OK)["order"]
+    gws["wechat"].refund = lambda *a: pay.RefundResult("processing")
+    body = {"lines": [{"order_item_id": o["items"][0]["id"], "qty": 2}], "request_id": "slow"}
+    url = f"/api/orders/{o['id']}/refund"
+    for _ in range(2):
+        r = world["clerk"].post(url, body)
+        assert r["order"]["pay_status"] == "refunding" and r["order"]["refunded_amount"] == 0
+        assert r["refund"]["settlement"] == "processing"
+    with dbmod.SessionLocal() as db:
+        rid = db.query(PayRefundTxn).one().id
+        assert db.query(Payment).filter_by(kind="refund").count() == 0
+        gws["wechat"].query_refund = lambda *a: pay.RefundResult("success", "done")
+        for _ in range(2):
+            check_refund(db, rid)
+            db.commit()
+        assert db.query(Payment).filter_by(kind="refund").one().amount == 2000
+    assert world["clerk"].get(f"/api/orders/{o['id']}")["pay_status"] == "refunded"
+    assert cups(admin, world) == 100

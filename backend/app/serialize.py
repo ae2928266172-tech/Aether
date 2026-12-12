@@ -113,5 +113,5 @@ def order_out(o: Order, detail: bool = True) -> dict:
 
 def refund_out(r: Refund) -> dict:
     return {"id": r.id, "no": r.no, "order_id": r.order_id, "amount": r.amount, "restock": r.restock,
-            "kind": r.kind or "refund", "reason": r.reason, "created_at": dt(r.created_at),
+            "settlement": r.settlement, "kind": r.kind or "refund", "reason": r.reason, "created_at": dt(r.created_at),
             "lines": [{"order_item_id": ln.order_item_id, "qty": ln.qty, "amount": ln.amount} for ln in r.lines]}

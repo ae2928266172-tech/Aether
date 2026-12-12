@@ -25,7 +25,7 @@ from .printq import auto_enqueue
 
 PAY_METHODS = {"cash": "现金", "wechat": "微信", "alipay": "支付宝", "other": "其他"}
 STATUS_TEXT = {"awaiting_pay": "待付款", "pending": "待接单", "accepted": "已接单", "completed": "已完成", "cancelled": "已取消"}
-PAY_STATUS_TEXT = {"unpaid": "未收款", "paid": "已收款", "partial_refunded": "部分退款", "refunded": "已退款"}
+PAY_STATUS_TEXT = {"refunding": "退款处理中", "refund_failed": "退款异常待核对", "unpaid": "未收款", "paid": "已收款", "partial_refunded": "部分退款", "refunded": "已退款"}
 
 
 def _no(prefix: str) -> str:

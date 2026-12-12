@@ -477,6 +477,7 @@ class Payment(Base):
 
 class Refund(Base):
     __tablename__ = "refunds"
+    settlement: Mapped[str] = mapped_column(String(12), default="success")
     id: Mapped[int] = mapped_column(primary_key=True)
     no: Mapped[str] = mapped_column(String(32), unique=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
@@ -604,6 +605,7 @@ class PayTxn(Base):
 class PayRefundTxn(Base):
     """一笔原路退款。status：processing 退款中 / success 已到账 / failed 失败。"""
     __tablename__ = "pay_refund_txns"
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     out_refund_no: Mapped[str] = mapped_column(String(32), unique=True)
     txn_id: Mapped[int] = mapped_column(ForeignKey("pay_txns.id"), index=True)

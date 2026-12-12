@@ -78,6 +78,10 @@ class MockGateway(Gateway):
         refs[out_refund_no] = amount
         return RefundResult("success", refund_no="R" + out_refund_no)
 
+    def query_refund(self, out_no, refund_no, amount):
+        done = self.trades.get(out_no, {}).get("refunds", {}).get(refund_no) == amount
+        return RefundResult("success" if done else "processing", refund_no)
+
     def parse_notify(self, headers, body):
         import json
         d = json.loads(body or b"{}")

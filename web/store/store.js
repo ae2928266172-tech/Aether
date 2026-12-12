@@ -863,7 +863,7 @@ const Orders = {
     const showUnpaid = computed(() => (counts.value.unpaid || 0) > 0 || status.value === 'accepted');
     const load = async () => {
       const q = { store_id: props.storeId, source: source.value, begin: day.value, end: day.value, keyword: kw.value };
-      if (status.value === 'refund') q.pay_status = 'partial_refunded,refunded';
+      if (status.value === 'refund') q.pay_status = 'partial_refunded,refunded,refunding,refund_failed';
       else if (status.value) q.status = status.value;
       try { const r = await api.get('/api/orders', q); rows.value = r.items; counts.value = r.counts || {}; } catch (e) { return err(e); }
       // 右边详情：没选中时默认打开第一单（优先待接单）
@@ -1139,7 +1139,9 @@ const Orders = {
       if (rBusy.value) return;
       rBusy.value = true;
       try { const r = await api.post('/api/orders/' + cur.value.id + '/refund', { lines, method: rf.method, restock: rf.restock, reason: rf.reason, request_id: rf.rid });
-        rDlg.value = false; await refresh(); ElMessage.success('已退款 ¥' + yuan(r.refund.amount)); } catch (e) { err(e); } finally { rBusy.value = false; }
+        rDlg.value = false; await refresh();
+        if (r.refund.settlement !== 'success') ElMessage.warning('退款待确认，请勿重复退款');
+        else ElMessage.success('已退款 ¥' + yuan(r.refund.amount)); } catch (e) { err(e); } finally { rBusy.value = false; }
     };
     const refundAll = () => rLines.value.forEach(l => { l.qty = l.max; });
     const print = async () => { try { await printOrder(cur.value.id, cur.value.print_count > 0); } catch (e) { err(e); } try { await refresh(); } catch (e) {} };
