@@ -641,3 +641,19 @@ class MonthlyPrice(Base):
     __tablename__ = "monthly_prices"
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
     price: Mapped[int] = mapped_column(Integer)
+
+
+class DailyReview(Base):
+    __tablename__ = "daily_reviews"
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime)
+    summary: Mapped[dict] = mapped_column(JSON)
+
+
+class ReviewNote(Base):
+    __tablename__ = "review_notes"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    note: Mapped[str] = mapped_column(String(300))
+    operator: Mapped[str] = mapped_column(String(50))
+    updated: Mapped[datetime] = mapped_column(DateTime)

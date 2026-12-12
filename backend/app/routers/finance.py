@@ -1,5 +1,7 @@
 """按本地营业日核对渠道、收银流水与现金交班。"""
+import hashlib
 import logging
+from pydantic import BaseModel, Field
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 
@@ -9,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit
 from ..db import get_db, now, SessionLocal
-from ..models import ChannelBill, Order, Payment, PayRefundTxn, PayTxn, Shift, User
+from ..models import DailyReview, ReviewNote, ChannelBill, Order, Payment, PayRefundTxn, PayTxn, Shift, User
 from ..security import require
 from ..services import pay
 from ..services.pay import bills
@@ -58,11 +60,11 @@ def scheduled_sync():
     today = now()
     if today.hour < 10:
         return
-    for provider in pay.PROVIDERS:
-        if pay.mode(provider) != "live":
-            continue
-        for back in (1, 2, 3):
-            day = today.date() - timedelta(days=back)
+    for back in (1, 2, 3):
+        day = today.date() - timedelta(days=back)
+        for provider in pay.PROVIDERS:
+            if pay.mode(provider) != "live":
+                continue
             with SessionLocal() as db:
                 if db.get(ChannelBill, f"{day}-{provider}"):
                     continue
@@ -71,6 +73,33 @@ def scheduled_sync():
                     sync(db, day, provider)
                 except Exception:
                     logging.getLogger("shouyin").warning("%s %s 账单未取得，下轮重试", day, provider)
+
+        with SessionLocal() as db:
+            report = reconcile(day, db)
+            summary = {"issues": len(report["issues"]), "rows": len(report["rows"]),
+                       "missing": [c["provider"] for c in report["channels"]
+                                   if c["mode"] == "live" and c["count"] is None]}
+            values = {"checked_at": now(), "summary": summary}
+            db.execute(_insert(db)(DailyReview).values(day=day, **values).on_conflict_do_update(
+                index_elements=["day"], set_=values))
+            db.commit()
+
+
+class Note(BaseModel):
+    note: str = Field(min_length=1, max_length=300)
+
+
+@router.put("/daily/{day}/notes/{key}")
+def annotate(day: date, key: str, body: Note, db: Session = Depends(get_db), user: User = Depends(manager)):
+    issue = next((i for i in reconcile(day, db)["issues"] if i["key"] == key), None)
+    if not issue or not body.note.strip():
+        raise HTTPException(409, "请刷新核查记录并填写处理情况")
+    values = {"operator": user.display_name or user.username, "note": body.note.strip(), "updated": now()}
+    db.execute(_insert(db)(ReviewNote).values(key=key, day=day, **values).on_conflict_do_update(
+        index_elements=["key"], set_=values))
+    audit.record(db, user, "对账核查", f"{day} {issue['no']}", summary=issue["reason"] + " " + values["note"])
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/bills/{provider}/{day}")
@@ -89,8 +118,7 @@ def upload(provider: str, day: date, file: UploadFile, db: Session = Depends(get
     return {"ok": True}
 
 
-@router.get("/daily")
-def daily(day: date, export: bool = False, db: Session = Depends(get_db), _: User = Depends(manager)):
+def reconcile(day: date, db: Session, export: bool = False):
     start = datetime.combine(day, time.min)
     end = start + timedelta(days=1)
     def during(col):
@@ -109,11 +137,12 @@ def daily(day: date, export: bool = False, db: Session = Depends(get_db), _: Use
     for s in db.scalars(select(Shift).where(during(Shift.ended_at), Shift.cash_diff != 0)):
         issues.append({"no": f"交班 {s.id}", "store_id": s.store_id, "reason": "实点现金与应有不符", "amount": s.cash_diff})
     local = {}
-    for t in db.scalars(select(PayTxn).where(during(PayTxn.paid_at) |
+    txns = select(PayTxn, Order.no, Order.store_id).outerjoin(Order, Order.id == PayTxn.order_id)
+    orders = {}
+    for t, order_no, sid in db.execute(txns.where(during(PayTxn.paid_at) |
             ((PayTxn.status == "pending") & during(PayTxn.created_at)))):
-        sid = (t.context or {}).get("store_id")
-        if t.order_id:
-            sid = db.scalar(select(Order.store_id).where(Order.id == t.order_id))
+        sid = sid or (t.context or {}).get("store_id")
+        orders[(t.provider, "pay", t.out_no)] = order_no
         if t.status == "paid":
             local[(t.provider, "pay", t.out_no)] = (t.amount, sid)
             if not t.order_id and t.refunded < t.amount:
@@ -122,12 +151,13 @@ def daily(day: date, export: bool = False, db: Session = Depends(get_db), _: Use
                 issues.append({"no": t.out_no, "store_id": sid, "reason": "收款流水不一致", "amount": t.amount})
         else:
             issues.append({"no": t.out_no, "store_id": sid, "reason": "付款结果待查", "amount": t.amount})
-    for rt, t in db.execute(select(PayRefundTxn, PayTxn).join(PayTxn, PayTxn.id == PayRefundTxn.txn_id)
+    for rt, t, order_no, sid in db.execute(select(PayRefundTxn, PayTxn, Order.no, Order.store_id)
+            .select_from(PayRefundTxn).join(PayTxn, PayTxn.id == PayRefundTxn.txn_id)
+            .outerjoin(Order, Order.id == PayTxn.order_id)
             .where(during(PayRefundTxn.finished_at) |
                    (PayRefundTxn.finished_at.is_(None) & during(PayRefundTxn.created_at)))):
-        sid = (t.context or {}).get("store_id")
-        if t.order_id:
-            sid = db.scalar(select(Order.store_id).where(Order.id == t.order_id))
+        sid = sid or (t.context or {}).get("store_id")
+        orders[(t.provider, "refund", rt.out_refund_no)] = order_no
         if rt.status == "success":
             local[(t.provider, "refund", rt.out_refund_no)] = (rt.amount, sid)
             if rt.refund_id:
@@ -149,22 +179,35 @@ def daily(day: date, export: bool = False, db: Session = Depends(get_db), _: Use
             values = actual.get((kind, no), [])
             status = ("未取得账单" if not bill else "渠道重复" if len(values) > 1 else
                       "仅渠道" if amount is None else "仅系统" if not values else "金额不符" if amount != values[0] else "一致")
-            rows.append({"provider": provider, "no": no, "kind": kind, "amount": amount, "store_id": sid,
+            rows.append({"order_no": orders.get((provider, kind, no)), "provider": provider, "no": no, "kind": kind, "amount": amount, "store_id": sid,
                          "channel": sum(values) if values else None, "status": status})
         channels.append({"provider": provider, "source": bill.source if bill else "未取得",
                          "count": len(bill.entries) if bill else None, "mode": pay.mode(provider),
                          "net": sum((1 if k == "pay" else -1) * sum(v) for (k, no), v in actual.items()) if bill else None})
     for r in rows:
         if r["status"] != "一致":
-            issues.append({"no": r["no"], "store_id": r["store_id"], "reason": r["status"],
+            issues.append({"provider": r["provider"], "no": r["no"], "store_id": r["store_id"], "reason": r["status"],
                            "amount": (r["amount"] or 0) - (r["channel"] or 0) if r["status"] != "未取得账单" else None})
+    notes = {n.key: n for n in db.scalars(select(ReviewNote).where(ReviewNote.day == day))}
+    for issue in issues:
+        key = hashlib.sha256(f"{day}|{sorted(issue.items())}".encode()).hexdigest()
+        note = notes.get(key)
+        issue.update(key=key, note=f"{note.operator} · {note.updated} · {note.note}" if note else "")
     if export:
         def money(v):
             return None if v is None else v / 100
-        data = [[r["store_id"], r["provider"], r["kind"], r["no"], money(r["amount"]), money(r["channel"]), r["status"]]
+        data = [[r["store_id"], r["provider"], r["kind"], r["no"], money(r["amount"]), money(r["channel"]), r["status"], r["order_no"]]
                 for r in rows]
-        data += [[r["store_id"], "", "核查", r["no"], money(r["amount"]), None, r["reason"]] for r in issues]
+        data += [[r["store_id"], r.get("provider", ""), "核查", r["no"], money(r["amount"]), None, r["reason"], "", r["note"]] for r in issues]
         data += [[sid, method, "门店净额", "", money(v), None, ""] for (sid, method), v in totals.items()]
-        return _xlsx("日对账", ["门店ID", "渠道", "类型", "单号", "系统金额/差额", "账单金额", "核对结果"], data, f"日对账_{day}")
+        return _xlsx("日对账", ["门店ID", "渠道", "类型", "单号", "系统金额/差额", "账单金额", "核对结果", "原单号", "处理记录"], data, f"日对账_{day}")
     return {"rows": rows, "channels": channels, "issues": issues, "day": day,
             "totals": [{"store_id": sid, "method": method, "amount": v} for (sid, method), v in totals.items()]}
+
+
+@router.get("/daily")
+def daily(day: date, export: bool = False, db: Session = Depends(get_db), _: User = Depends(manager)):
+    result = reconcile(day, db, export)
+    if not export and (last := db.get(DailyReview, day)):
+        result["last_auto"] = dict(last.summary, checked_at=str(last.checked_at))
+    return result

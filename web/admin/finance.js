@@ -30,6 +30,8 @@ const FinancePage = (monthly) => ({
           </div>
           <div><div class="muted">待核对</div><h2>{{data.issues.length}} 项</h2></div>
         </div>
+        <p v-if="data.last_auto" class="muted">上次自动核对 {{data.last_auto.checked_at}} · 当时 {{data.last_auto.issues}} 项异常
+          <span v-if="data.last_auto.missing.length"> · 账单未取得 {{data.last_auto.missing.map(method).join('、')}}</span> · 下表为实时核对</p>
         <el-tabs v-model="tab" @tab-change="page=1">
           <el-tab-pane v-for="(spec,k) in views" :key="k" :name="k" :label="spec[0]"/>
         </el-tabs>
@@ -37,6 +39,7 @@ const FinancePage = (monthly) => ({
           <el-table-column v-for="[key,label,width] in views[tab][1]" :key="key" :label="label" :min-width="width||105" show-overflow-tooltip>
             <template #default="{row}">
               <el-button v-if="key==='price' && row.supplier_id && row.sid" link type="primary" @click="price(row)">{{row.price==null?'填写单价':cash(row.price)}}</el-button>
+              <el-button v-else-if="key==='memo'" link type="primary" @click="annotate(row)">记录处理</el-button>
               <span v-else :style="warn(key,row[key])?{color:'#b54708',fontWeight:600}:{}">{{format(key,row[key])}}</span>
             </template>
           </el-table-column>
@@ -53,8 +56,8 @@ const FinancePage = (monthly) => ({
       rows: ['销量与结算', [['supplier','供应商',145],['product','商品',150],['sku','规格'],['net','净销量'],['qty','结算数量'],['unit','单位'],['price','结算单价'],['due','结算额'],['note','待核对'],['sold','销售'],['returned','退货'],['ex_out','换出'],['ex_in','换回'],['factor','扣减量'],['stock','库存品'],['orders','原单号',230]]],
       stock: ['库存核对', [['supplier','供应商',145],['stock','库存品',150],['unit','单位'],['opening','期初'],['in','入库'],['returned_supplier','退供'],['out','其他出库'],['transfer_in','调入'],['transfer_out','调出'],['adjust','盘点'],['net_move','销售净出库'],['net_sold','结算数量'],['delta','数量差异'],['closing','结余'],['mixed','多供应商']]]
     } : {
-      issues: ['异常核查', [['store_id','门店'],['no','单号',235],['reason','待核对原因',230],['amount','金额或差额']]],
-      rows: ['渠道明细', [['store_id','门店'],['provider','渠道'],['kind','类型'],['no','单号',225],['amount','系统'],['channel','账单'],['status','核对结果']]],
+      issues: ['异常核查', [['store_id','门店'],['no','单号',235],['reason','待核对原因',230],['amount','金额或差额'],['provider','渠道'],['memo','操作'],['note','处理记录',260]]],
+      rows: ['渠道明细', [['store_id','门店'],['provider','渠道'],['kind','类型'],['no','单号',225],['order_no','原单号',205],['amount','系统'],['channel','账单'],['status','核对结果']]],
       totals: ['门店汇总', [['store_id','门店'],['method','收款方式'],['amount','收款减退款']]]
     };
     const visible = computed(() => (data.value?.[tab.value] || []).slice((page.value-1)*50,page.value*50));
@@ -79,6 +82,15 @@ const FinancePage = (monthly) => ({
       catch(e){ if(n===serial) message.value=e.message; }
       finally { if(n===serial) busy.value=false; }
     }
+    async function annotate(r) {
+      const day=period.value;
+      try {
+        const {value}=await ElMessageBox.prompt(r.no+' · '+r.reason+'。此记录仅供核查，不会更改收付款。','记录处理',
+          {inputType:'textarea', inputValidator:v=>!!v?.trim() && v.length<=300 || '请填写 1 至 300 字'});
+        await api.put('/api/finance/daily/'+day+'/notes/'+r.key,{note:value});
+        await load();
+      } catch(e){ if(e?.message) err(e); }
+    }
     async function price(r) {
       const month=period.value;
       try {
@@ -102,7 +114,7 @@ const FinancePage = (monthly) => ({
       finally { if(input) input.value=''; busy.value=false; }
     }
     onMounted(load);
-    return { monthly,period,supplier,channel,data,tab,page,busy,views,visible,message,format,warn,cash,method,yuan,load,sync,price,
+    return { monthly,period,supplier,channel,data,tab,page,busy,views,visible,message,format,warn,cash,method,yuan,load,sync,price,annotate,
       download:()=>api.download(...query()).catch(err) };
   }
 });

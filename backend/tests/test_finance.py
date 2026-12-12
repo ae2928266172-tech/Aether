@@ -23,6 +23,11 @@ def test_daily_import_flags_difference_and_duplicate(admin, world, gws):
         assert admin.get(report)["rows"][0]["status"] == expected
     admin.req("POST", url, 400, files={"file": ("bad.csv", b"broken")})
     assert admin.get(report)["rows"][0]["status"] == "渠道重复"
+    issue = admin.get(report)["issues"][0]
+    note_url = f"/api/finance/daily/{day}/notes/{issue['key']}"
+    world["clerk"].put(note_url, {"note": "复核"}, expect=403)
+    admin.put(note_url, {"note": "已查到重复行"})
+    assert "已查到重复行" in admin.get(report)["issues"][0]["note"]
     assert admin.get(report + "&export=true").content.startswith(b"PK")
 
 
@@ -71,3 +76,44 @@ def test_month_uses_net_sales_and_stock_factor(admin, world):
     stock = next(s for s in result["stock"] if s["sid"] == w["cup"]["id"])
     assert stock["closing"] == 996 and stock["delta"] == 0 and stock["transfer"] == 0
     assert admin.get(url, export=True).content.startswith(b"PK")
+
+
+def test_scheduled_download_and_retry(admin, monkeypatch, gws):
+    from datetime import datetime
+    from app import startup_check
+    from app.routers import finance
+    calls = []
+    monkeypatch.setenv("BILL_AUTO_SYNC", "1")
+    monkeypatch.setattr(startup_check, "is_production", lambda: True)
+    monkeypatch.setattr(finance, "now", lambda: datetime(2026, 12, 5, 10, 15))
+    monkeypatch.setattr(finance.pay, "mode", lambda p: "live")
+
+    def download(gw, day):
+        calls.append((gw.provider, str(day)))
+        if gw.provider == "alipay" and len(calls) <= 6:
+            raise PayError("未生成")
+        if gw.provider == "alipay":
+            return f"完成时间,商户订单号,业务类型,订单金额\n{day},A,交易,5.00".encode()
+        return f"交易时间,商户订单号,交易状态,订单金额\n{day},W,SUCCESS,2.00".encode()
+
+    monkeypatch.setattr(bills, "download", download)
+    url = "/api/finance/daily?day=2026-12-04"
+    finance.scheduled_sync()
+    assert len(calls) == 6 and admin.get(url)["last_auto"]["missing"] == ["alipay"]
+    finance.scheduled_sync()
+    finance.scheduled_sync()
+    assert len(calls) == 9 and admin.get(url)["last_auto"]["issues"] == 2
+    assert admin.get(url)["last_auto"]["missing"] == []
+
+
+def test_alipay_download(monkeypatch):
+    class Ali:
+        provider = "alipay"
+
+        def _call(self, method, params):
+            assert method == "alipay.data.dataservice.bill.downloadurl.query"
+            assert params == {"bill_type": "trade", "bill_date": "2026-12-04"}
+            return {"code": "10000", "bill_download_url": "https://download.alipay.com/test"}
+
+    monkeypatch.setattr(bills, "read_bytes", lambda client, url: b"csv")
+    assert bills.download(Ali(), "2026-12-04") == b"csv"
