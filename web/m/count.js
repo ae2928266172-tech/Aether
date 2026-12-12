@@ -20,6 +20,13 @@ const MobileCount = {
         <button class="m-btn block" @click="accumulate">累计至实盘</button>
       </div>
       <p class="m-sub">已盘 {{counted.length}} 项 · 未盘 {{stock.length-counted.length}} 项。重复扫码会累加，空白不调整，填 0 表示盘零。</p>
+      <details v-if="uncounted.length">
+        <summary>查看未盘清单（{{uncounted.length}} 项）</summary>
+        <div v-for="r in uncounted" :key="r.stock_item_id" class="m-line">
+          <span>{{r.name}} · 账面 {{r.qty}} {{r.unit}}</span>
+          <button class="m-btn" :disabled="busy" @click="r.real=0">盘零</button>
+        </div>
+      </details>
       <div v-for="r in counted" :key="r.stock_item_id" style="border-top:1px solid var(--line-soft);padding:12px 0">
         <b>{{r.name}}</b>
         <div class="m-sub">账面 {{r.qty}} {{r.unit}} · 差异 {{round(r.real-r.qty)}} · 可售 {{r.available_qty}}</div>
@@ -35,6 +42,7 @@ const MobileCount = {
     const locations=ref([]),location=ref(null),stock=ref([]),busy=ref(false),barcode=ref(''),choices=ref([]),sku=ref(null);
     const message=ref(''),reason=ref(''),qty=ref(1),scanning=ref(false),video=ref(null),camera=!!(window.BarcodeDetector && navigator.mediaDevices);
     const counted=computed(()=>stock.value.filter(r=>r.real!=null && String(r.real).trim()!==''));
+    const uncounted=computed(()=>stock.value.filter(r=>r.real==null || String(r.real).trim()===''));
     const round=x=>Math.round(x*1000)/1000;
     const converted=computed(()=>round(Number(qty.value)*Number(sku.value?.deduct_qty)));
     let requestId=Shouyin.rid(),stream=null;
@@ -85,9 +93,9 @@ const MobileCount = {
       const lines=counted.value.map(r=>({stock_item_id:r.stock_item_id,qty:Number(r.real),expected_qty:r.qty}));
       if(busy.value||!lines.length) return;
       if(lines.some(l=>!Number.isFinite(l.qty)||l.qty<0||l.qty!==round(l.qty))) {message.value='实盘数须为非负数，最多三位小数';return;}
-      const diff=lines.filter(l=>l.qty!==l.expected_qty).length;
+      const diff=lines.filter(l=>l.qty!==l.expected_qty).length, zero=lines.filter(l=>l.qty===0).length;
       if(diff && !reason.value.trim()){message.value='请填写差异原因';return;}
-      if(!window.confirm('盘点 '+lines.length+' 项，其中差异 '+diff+' 项。确认更新库存？')) return;
+      if(!window.confirm('盘点 '+lines.length+' 项，盘零 '+zero+' 项，未盘 '+uncounted.value.length+' 项，差异 '+diff+' 项。确认更新库存？')) return;
       busy.value=true;
       try {
         const doc=await api.post('/api/stock-docs',{kind:'adjust',to_location_id:location.value,request_id:requestId,remark:reason.value,lines});
@@ -95,6 +103,6 @@ const MobileCount = {
       }catch(e){message.value=e.message;}finally{busy.value=false;}
     }
     onMounted(load);Vue.onUnmounted(stop);
-    return {locations,location,stock,busy,barcode,choices,sku,message,reason,qty,counted,converted,round,load,select,lookup,accumulate,submit,scanning,video,camera,startCamera,stop};
+    return {locations,location,stock,busy,barcode,choices,sku,message,reason,qty,counted,uncounted,converted,round,load,select,lookup,accumulate,submit,scanning,video,camera,startCamera,stop};
   }
 };

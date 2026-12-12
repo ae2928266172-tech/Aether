@@ -493,6 +493,7 @@ def ledger(db: Session, location_id: int, begin: date, end: date, keyword: str =
         period[sid][kind] = D(q)
     current = dict(db.execute(select(StockBalance.stock_item_id, StockBalance.qty)
                               .where(StockBalance.location_id == location_id)).all())
+    expired = expired_at(db, location_id)
     rows = []
     for it in items:
         op = D(opening.get(it.id) or 0)
@@ -509,6 +510,8 @@ def ledger(db: Session, location_id: int, begin: date, end: date, keyword: str =
             total += v
         row["closing"] = total
         row["current"] = D(current.get(it.id) or 0)
-        row["low"] = is_low(row["current"], it.alert_qty)
+        row["expired_qty"] = expired.get(it.id, Decimal(0))
+        row["available_qty"] = row["current"] - row["expired_qty"]
+        row["low"] = is_low(row["available_qty"], it.alert_qty)
         rows.append(row)
     return rows

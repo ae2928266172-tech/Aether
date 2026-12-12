@@ -392,8 +392,8 @@ def stock_ledger(location_id: int, begin: date | None = None, end: date | None =
     rows = inv.ledger(db, location_id, b, e, keyword)
     if export:
         loc = db.get(Location, location_id)
-        cols = ["opening", *inv.LEDGER_COLUMNS, "closing", "current"]
-        header = ["库存品", "编码", "单位", "期初", *inv.LEDGER_COLUMNS.values(), "结余", "当前库存", "预警量", "低于预警"]
+        cols = ["opening", *inv.LEDGER_COLUMNS, "closing", "current", "expired_qty", "available_qty"]
+        header = ["库存品", "编码", "单位", "期初", *inv.LEDGER_COLUMNS.values(), "结余", "当前库存", "过期数量", "可售数量", "预警量", "低于预警"]
         out = [[r["name"], r["code"], r["unit"], *[num(r[c]) for c in cols],
                 None if r["alert_qty"] is None else num(r["alert_qty"]), "是" if r["low"] else ""] for r in rows]
         return _xlsx("库存台账", header, out, f"库存台账_{loc.name if loc else location_id}_{b}_{e}")

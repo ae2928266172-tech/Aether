@@ -504,7 +504,7 @@ const Inventory = {
   <template v-if="view === 'inventory'">
     <div class="stats">
       <div class="stat"><div class="k">库存品</div><div class="v">{{rows.length}}</div></div>
-      <div class="stat"><div class="k">库存为 0 或负数</div><div class="v" :style="lowCount ? 'color:var(--danger)' : ''">{{lowCount}}</div></div>
+      <div class="stat"><div class="k">可售库存为 0 或负数</div><div class="v" :style="lowCount ? 'color:var(--danger)' : ''">{{lowCount}}</div></div>
       <div class="stat clickable" :class="{on: onlyLow}" :title="onlyLow ? '点击看全部' : '点击只看这些'" @click="onlyLow = !onlyLow"><div class="k">低于预警量</div><div class="v" :style="alertCount ? 'color:var(--warn)' : ''">{{alertCount}}</div></div>
     </div>
     <div class="panel">
@@ -518,7 +518,11 @@ const Inventory = {
       <el-table-column label="库存品" min-width="150"><template #default="{row}"><div class="c-main">{{row.name}}<el-tag v-if="row.low" type="danger" size="small" style="margin-left:6px">低于预警 {{row.alert_qty}}</el-tag><el-tag v-if="nearExp(row.earliest_expiry)" type="warning" size="small" style="margin-left:6px">{{ expText(row.earliest_expiry) }}</el-tag></div><div class="c-sub">{{row.unit}}<span v-if="row.earliest_expiry"> · 最早到期 {{row.earliest_expiry}}</span></div></template></el-table-column>
       <el-table-column label="预警量" min-width="90" align="right"><template #default="{row}">{{ row.alert_qty == null ? '–' : fmtN(row.alert_qty) }}</template></el-table-column>
       <el-table-column label="当前库存" min-width="110" align="right"><template #default="{row}">
+        <span v-if="row.expired_qty" class="c-sub">过期 {{fmtN(row.expired_qty)}} · </span>
         <b class="money" :style="row.current <= 0 ? 'color:var(--danger)' : ''">{{fmtN(row.current)}}</b></template></el-table-column>
+      <el-table-column label="可售库存" min-width="100" align="right"><template #default="{row}">
+        <b :style="row.available_qty <= 0 ? 'color:var(--danger)' : ''">{{fmtN(row.available_qty)}}</b>
+      </template></el-table-column>
     </el-table>
     </div>
   </template>
@@ -793,7 +797,7 @@ const Inventory = {
     };
     const fmtN = (v) => +(+v || 0).toFixed(3);
     const sumOf = (k) => shownRows.value.reduce((a, r) => a + (+r[k] || 0), 0);
-    const lowCount = computed(() => rows.value.filter(r => r.current <= 0).length);
+    const lowCount = computed(() => rows.value.filter(r => r.available_qty <= 0).length);
     const onlyLow = ref(false);
     const alertCount = computed(() => rows.value.filter(r => r.low).length);
     // 搜索在本地即时筛选，不用再点查询
