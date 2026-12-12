@@ -214,6 +214,26 @@ def _allocate(items: list[OrderItem], total: int):
         i.paid_share = v
 
 
+def snapshot_batches(db: Session, move, lines):
+    """按原订单行顺序分配实际扣减批次，缺口和无批号数量不虚构批次。"""
+    from .inventory import move_allocs
+    batches = [[b, -q] for b, q in move_allocs(db, [move.id]) if q < 0]
+    for item in lines:
+        if item.stock_item_id != move.stock_item_id:
+            continue
+        left = item.deduct_qty * item.qty
+        used = []
+        for part in batches:
+            qty = min(left, part[1])
+            if qty > 0:
+                used.append({"batch_no": part[0].batch_no, "qty": format(qty.normalize(), "f"),
+                             "expiry": str(part[0].expiry_date or "")})
+                part[1] -= qty
+                left -= qty
+        if used:
+            item.medical_info = {**(item.medical_info or {}), "batches": used}
+
+
 def deduct_stock(db: Session, order: Order, allow_negative: bool, user: User | None):
     if order.stock_deducted:
         return
@@ -223,8 +243,9 @@ def deduct_stock(db: Session, order: Order, allow_negative: bool, user: User | N
         if i.stock_item_id:
             need[i.stock_item_id] += Decimal(i.deduct_qty) * i.qty
     for sid, q in sorted(need.items()):  # 按库存品排序加锁：多台同时卖相同几样时不会互相等成死锁
-        change_stock(db, location_id=loc, stock_item_id=sid, qty=-q, kind="sale", order_id=order.id,
+        move = change_stock(db, location_id=loc, stock_item_id=sid, qty=-q, kind="sale", order_id=order.id,
                      allow_negative=allow_negative, user_id=user.id if user else None)
+        snapshot_batches(db, move, order.items)
     order.stock_deducted = True
 
 
@@ -670,8 +691,9 @@ def exchange(db: Session, order: Order, user: User, returns: list[dict], items: 
     rules = get_setting(db, "rules")
     allow = rules["online_allow_negative"] if order.source == "online" else rules["pos_allow_negative"]
     for sid, q in sorted(new_need.items()):
-        change_stock(db, location_id=store_loc, stock_item_id=sid, qty=-q, kind="exchange_out", order_id=order.id,
+        move = change_stock(db, location_id=store_loc, stock_item_id=sid, qty=-q, kind="exchange_out", order_id=order.id,
                      allow_negative=allow, user_id=user.id)
+        snapshot_batches(db, move, new)
     at = now()
     for i in new:
         i.order_id, i.added_at, i.exchange_id = order.id, at, ex.id

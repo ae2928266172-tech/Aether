@@ -465,3 +465,31 @@ def stock_moves(location_id: int, stock_item_id: int, begin: date | None = None,
         out.append({"id": m.id, "kind": m.kind, "kind_text": inv.LEDGER_COLUMNS[m.kind], "qty": num(m.qty),
                     "balance_after": num(m.balance_after), "ref": ref, "created_at": dt(m.created_at)})
     return out
+
+
+@router.get("/batch-trace")
+def batch_trace(batch_no: str, stock_item_id: int | None = None, export: bool = False,
+                db: Session = Depends(get_db), _: User = Depends(require("inventory"))):
+    from ..models import BatchMove, StockBatch, Order
+    if not batch_no.strip():
+        raise HTTPException(400, "请填写完整批号")
+    q = select(StockBatch).where(StockBatch.batch_no == batch_no.strip())
+    if stock_item_id:
+        q = q.where(StockBatch.stock_item_id == stock_item_id)
+    batches = {b.id: b for b in db.scalars(q)}
+    ctx = _doc_ctx(db)
+    balances = [_batch_out(b, ctx["names"], ctx["locs"], now().date()) for b in batches.values()]
+    moves = []
+    for bm, mv, doc, order in db.execute(select(BatchMove, StockMove, StockDoc.no, Order.no)
+            .join(StockMove, StockMove.id == BatchMove.move_id)
+            .outerjoin(StockDoc, StockMove.doc_id == StockDoc.id).outerjoin(Order, StockMove.order_id == Order.id)
+            .where(BatchMove.batch_id.in_(batches.keys())).order_by(StockMove.id)):
+        b = batches[bm.batch_id]
+        moves.append({"time": dt(mv.created_at), "location": ctx["locs"][b.location_id],
+                      "name": ctx["names"][b.stock_item_id][0], "batch": b.batch_no,
+                      "kind": inv.LEDGER_COLUMNS.get(mv.kind, mv.kind), "qty": num(bm.qty),
+                      "no": doc or order, "note": mv.note})
+    if export:
+        return _xlsx("批号追溯", ["时间","地点","商品","批号","业务","变动","单号","备注"],
+                     [list(r.values()) for r in moves], "批号追溯")
+    return {"balances": balances, "moves": moves}

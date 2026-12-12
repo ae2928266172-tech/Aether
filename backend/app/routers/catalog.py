@@ -288,9 +288,9 @@ def _export_products(products: list[Product]):
                          s["barcode"], yuan(s["price"]), yuan(s["cost"]), s["stock_item_name"] or "", s["deduct_qty"],
                          d["supplier_name"] or "", "是" if d["online_visible"] else "否",
                          "启用" if d["active"] and s["active"] else "停用", d["reg_cert_no"],
-                         d["production_license_no"], d["registrant"], d["production_address"]])
+                         d["production_license_no"], d["registrant"], d["production_address"], "是" if p.is_device else "否"])
     header = ["商品名称", "货号", "助记码", "分类", "单位", "规格", "条码", "售价", "成本", "库存品", "扣减量", "供应商",
-              "小程序可见", "状态", "注册证号 / 备案号", "生产许可证号", "注册人 / 备案人", "生产地址"]
+              "小程序可见", "状态", "注册证号 / 备案号", "生产许可证号", "注册人 / 备案人", "生产地址", "医疗器械"]
     return _xlsx("商品资料", header, rows, "商品资料")
 
 

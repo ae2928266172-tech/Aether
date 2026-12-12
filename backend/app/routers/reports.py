@@ -227,6 +227,12 @@ class _Row(NamedTuple):
     store_name: str
 
 
+def _trace_fields(item):
+    info = item.medical_info or {}
+    return {"reg_cert_no": info.get("reg_cert_no", ""),
+            "batch_no": "、".join(f"{b['batch_no']}×{b['qty']}" for b in info.get("batches", []) if b["batch_no"])}
+
+
 def _sales(db: Session, start, stop, store_id, keyword, sku_id=None, product_ids: set[int] | None = None):
     """商品销售明细：收款的销售行 + 退货行。product_ids 不为空时只看这些商品（按分类筛选用）。"""
     lines = []
@@ -246,7 +252,7 @@ def _sales(db: Session, start, stop, store_id, keyword, sku_id=None, product_ids
         q = q.where(OrderItem.product_name.contains(keyword) | OrderItem.sku_name.contains(keyword))
     for it, *o in db.execute(q):
         o = _Row(*o)
-        lines.append({"type": "sale", "type_text": "换货换出" if it.added_at else "销售", "time": it.added_at or o.paid_at, "order_id": o.id, "order_no": o.no,
+        lines.append({**_trace_fields(it), "type": "sale", "type_text": "换货换出" if it.added_at else "销售", "time": it.added_at or o.paid_at, "order_id": o.id, "order_no": o.no,
                       "store_id": o.store_id, "store_name": o.store_name, "source": o.source,
                       "area": (o.area_name + " " + o.location_note).strip(), "sku_id": it.sku_id,
                       "product_name": it.product_name, "sku_name": it.sku_name, "qty": it.qty,
@@ -266,7 +272,7 @@ def _sales(db: Session, start, stop, store_id, keyword, sku_id=None, product_ids
         q = q.where(OrderItem.product_name.contains(keyword) | OrderItem.sku_name.contains(keyword))
     for ln, rf_no, rf_kind, rf_at, it, *o in db.execute(q):
         o = _Row(*o)
-        lines.append({"type": "refund", "type_text": "换货退回" if rf_kind == "exchange" else "退货", "time": rf_at, "order_id": o.id, "order_no": o.no,
+        lines.append({**_trace_fields(it), "type": "refund", "type_text": "换货退回" if rf_kind == "exchange" else "退货", "time": rf_at, "order_id": o.id, "order_no": o.no,
                       "refund_no": rf_no, "store_id": o.store_id, "store_name": o.store_name, "source": o.source,
                       "area": (o.area_name + " " + o.location_note).strip(), "sku_id": it.sku_id,
                       "product_name": it.product_name, "sku_name": it.sku_name, "qty": -ln.qty,
@@ -378,10 +384,10 @@ def product_sales_detail(sku_id: int | None = None, begin: date | None = None, e
     lines = _sales(db, start, stop, store_id, keyword, sku_id, product_ids=pids)
     total = len(lines)
     if export:
-        header = ["时间", "类型", "单号", "退款单号", "门店", "区域/位置", "商品", "规格", "数量", "单价", "原价金额", "优惠", "实收"]
+        header = ["时间", "类型", "单号", "退款单号", "门店", "区域/位置", "商品", "规格", "数量", "单价", "原价金额", "优惠", "实收", "注册证号", "批号"]
         out = [[l["time"].strftime("%Y-%m-%d %H:%M:%S"), l["type_text"], l["order_no"], l.get("refund_no", ""),
                 l["store_name"], l["area"], l["product_name"], l["sku_name"], l["qty"], y(l["unit_price"]),
-                y(l["amount"]), y(l["discount"]), y(l["paid"])] for l in lines]
+                y(l["amount"]), y(l["discount"]), y(l["paid"]), l["reg_cert_no"], l["batch_no"]] for l in lines]
         return _xlsx("逐单明细", header, out, f"商品销售明细_{b}_{e}")
     # 导出给全部；页面上分页显示，合计按全部明细算
     sums = {"qty": sum(l["qty"] for l in lines), "amount": sum(l["amount"] for l in lines),

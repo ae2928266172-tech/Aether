@@ -133,3 +133,16 @@ def test_negative_sales_preserve_expired_batch_and_report_deficit(admin, world):
         "lines": [{"order_item_id": sale["items"][0]["id"], "qty": 11}]})
     assert stock_of(admin, loc, sid) == 120
     assert batch_qty(admin, loc, sid) == {("OLD", d(-1)): 20}
+
+
+def test_order_line_multi_batch_snapshot(admin, world):
+    loc, sid = world["s1"]["location_id"], world["pad"]["id"]
+    admin.post("/api/stock-docs", {"kind":"in", "to_location_id":loc, "lines":[
+        {"stock_item_id":sid, "qty":4, "batch_no":"X", "expiry_date":d(1)},
+        {"stock_item_id":sid, "qty":8, "batch_no":"Y", "expiry_date":d(2)}]})
+    o = world["clerk"].post("/api/pos/checkout", {"store_id":world["s1"]["id"],
+        "lines":[{"sku_id":world["padp"]["skus"][0]["id"],"qty":1}],
+        "payments":[{"method":"cash","amount":3000}]})
+    assert [(b["batch_no"], b["qty"]) for b in o["items"][0]["medical_info"]["batches"]] == [("X","4"),("Y","6")]
+    assert admin.get("/api/batch-trace",batch_no="X")["moves"][-1]["no"] == o["no"]
+    assert admin.get("/api/reports/product-sales/detail")["rows"][0]["batch_no"] == "X×4、Y×6"
