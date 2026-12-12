@@ -62,6 +62,8 @@ def checkout(body: CheckoutIn, db: Session = Depends(get_db), user: User = Depen
     store = db.get(Store, body.store_id)
     if not store or not store.active:
         raise HTTPException(400, "门店不存在或已停用")
+    from ..services.pay.pos import guard
+    guard(db, body.request_id)
     o = svc.once(db, lambda: svc.pos_checkout(
         db, user, db.get(Store, body.store_id), [l.model_dump() for l in body.lines], [p.model_dump() for p in body.payments],
         body.discount_rate, body.payable, body.remark, body.request_id))
@@ -118,7 +120,7 @@ def list_orders(store_id: int | None = None, status: str | None = None, source: 
             counts["completed"] += n
         if st == "cancelled":
             counts["cancelled"] += n
-        if ps in ("partial_refunded", "refunded"):
+        if ps in ("partial_refunded", "refunded", "refunding", "refund_failed"):
             counts["refund"] += n
     if status:
         q = q.where(Order.status.in_(status.split(",")))
@@ -141,7 +143,7 @@ def new_orders(store_id: int, after_id: int = 0, db: Session = Depends(get_db), 
     rows = db.scalars(select(Order).where(Order.store_id == store_id, Order.source == "online",
                                           Order.status != "awaiting_pay", vis > after_id).order_by(vis)).all()
     pending = db.scalar(select(func.count()).where(Order.store_id == store_id, Order.status == "pending"))
-    last = db.scalar(select(func.max(vis)).where(Order.store_id == store_id, Order.status != "awaiting_pay")) or 0
+    last = max((o.seq or o.id for o in rows), default=after_id)  # 只推进到实际读到的订单
     return {"orders": [order_out(o) for o in rows], "pending_count": pending, "last_id": max(last, after_id)}
 
 
@@ -157,6 +159,19 @@ def get_order(oid: int, db: Session = Depends(get_db), user: User = Depends(curr
     d["logs"] = [{"action": l.action, "detail": l.detail, "created_at": l.created_at.strftime("%Y-%m-%d %H:%M:%S")}
                  for l in db.scalars(select(OrderLog).where(OrderLog.order_id == o.id).order_by(OrderLog.id))]
     return d
+
+
+@router.post("/orders/{oid}/complete")
+def complete(oid: int, db: Session = Depends(get_db), user: User = Depends(require("orders"))):
+    order = _load(db, oid, user, lock=True)
+    if order.status == "completed":
+        return order_out(order)
+    if order.source != "online" or order.status != "accepted" or order.pay_status not in ("paid", "partial_refunded"):
+        raise HTTPException(409, "只能完成已接单且已付款的线上订单")
+    order.status, order.completed_at = "completed", now()
+    svc.log(db, order, "完成", "已交付", user)
+    db.commit()
+    return order_out(order)
 
 
 @router.post("/orders/{oid}/accept")
@@ -226,6 +241,7 @@ class ExItemIn(BaseModel):
 
 
 class ExchangeIn(BaseModel):
+    confirmed_diff: int | None = None
     returns: list[ExReturnIn]
     items: list[ExItemIn]
     new_amount: int | None = None  # 换出商品成交金额（分），不填按现价
@@ -264,13 +280,23 @@ def exchange_quote(oid: int, body: ExchangeIn, db: Session = Depends(get_db), us
 @router.post("/orders/{oid}/exchange")
 def exchange(oid: int, body: ExchangeIn, db: Session = Depends(get_db), user: User = Depends(require("orders"))):
     """售后换货：可跨商品、部分换、一换多；必须带 request_id，重复提交返回第一次的结果。"""
-    ex = svc.once(db, lambda: svc.exchange(
-        db, _load(db, oid, user, lock=True), user, [r.model_dump() for r in body.returns],
-        [i.model_dump() for i in body.items], body.condition, body.method, body.new_amount, body.reason,
-        body.request_id))
+    def run():
+        from ..models import Exchange
+        o = _load(db, oid, user, lock=True)
+        back, items = [r.model_dump() for r in body.returns], [i.model_dump() for i in body.items]
+        if not db.scalar(select(Exchange.id).where(Exchange.request_id == body.request_id)):
+            diff = svc.exchange_quote(db, o, user, back, items, body.new_amount)["diff"]
+            # 有在线原单时，不能让旧客户端误以为补差会自动扣款。
+            if diff and any(p.pay_txn_id for p in o.payments if p.kind == "pay"):
+                original = diff < 0 and any(p.pay_txn_id and p.method == body.method for p in o.payments if p.kind == "pay")
+                if not original and body.confirmed_diff != diff:
+                    raise HTTPException(409, "请核对实际收退的差价后确认，未自动收付")
+        return svc.exchange(db, o, user, back, items, body.condition, body.method, body.new_amount,
+                            body.reason, body.request_id)
+    ex = pay_service.after_sale(db, oid, user, body, run)
     o = _load(db, oid, user)
     db.refresh(o)
-    out = {"exchange": exchange_out(ex), "order": order_out(o)}
+    out = {"exchange": exchange_out(ex), "order": order_out(o), "settlement": db.get(Refund, ex.refund_id).settlement}
     if o.store.print_mode == "agent":
         out["receipt"] = {"queued": True, "order_no": o.no}
     elif ex.print_count == 0:  # 换货凭证：浏览器 / 桌面软件直接打印（重试的请求不再重复出票）
@@ -305,7 +331,7 @@ def refund(oid: int, body: RefundIn, db: Session = Depends(get_db), user: User =
                 select(PayRefundTxn.id).where(PayRefundTxn.refund_id == rf.id).limit(1)):
             pay_service.refund_order(db, o, method, rf.amount, body.reason, user, rf.id)
         return rf
-    rf = svc.once(db, run)
+    rf = pay_service.after_sale(db, oid, user, body, run)
     o = _load(db, oid, user)
     db.refresh(o)
     return {"refund": refund_out(rf), "order": order_out(o)}

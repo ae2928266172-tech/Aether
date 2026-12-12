@@ -227,8 +227,11 @@ def _balances(db: Session, location_id: int, keyword: str = ""):
     bal = dict(db.execute(select(StockBalance.stock_item_id, StockBalance.qty)
                           .where(StockBalance.location_id == location_id)).all())
     exp = inv.earliest_expiry(db, location_id)
+    expired = inv.expired_at(db, location_id)
     return [{"stock_item_id": i.id, "name": i.name, "code": i.code, "unit": i.unit, "qty": num(bal.get(i.id)),
-             "alert_qty": None if i.alert_qty is None else num(i.alert_qty), "low": inv.is_low(bal.get(i.id), i.alert_qty),
+             "expired_qty": num(expired.get(i.id, 0)), "available_qty": num(bal.get(i.id, 0) - expired.get(i.id, 0)),
+             "alert_qty": None if i.alert_qty is None else num(i.alert_qty),
+             "low": inv.is_low(bal.get(i.id, 0), i.alert_qty),
              "earliest_expiry": exp[i.id].isoformat() if i.id in exp else None}
             for i in db.scalars(q) if i.active or bal.get(i.id)]
 
@@ -245,6 +248,7 @@ def store_stock(sid: int, keyword: str = "", db: Session = Depends(get_db), user
 
 
 class DocLineIn(BaseModel):
+    expected_qty: float | None = None
     stock_item_id: int
     qty: float
     unit_cost: int | None = None  # 单价（分），入库填进价；不填按库存品成本
@@ -388,8 +392,8 @@ def stock_ledger(location_id: int, begin: date | None = None, end: date | None =
     rows = inv.ledger(db, location_id, b, e, keyword)
     if export:
         loc = db.get(Location, location_id)
-        cols = ["opening", *inv.LEDGER_COLUMNS, "closing", "current"]
-        header = ["库存品", "编码", "单位", "期初", *inv.LEDGER_COLUMNS.values(), "结余", "当前库存", "预警量", "低于预警"]
+        cols = ["opening", *inv.LEDGER_COLUMNS, "closing", "current", "expired_qty", "available_qty"]
+        header = ["库存品", "编码", "单位", "期初", *inv.LEDGER_COLUMNS.values(), "结余", "当前库存", "过期数量", "可售数量", "预警量", "低于预警"]
         out = [[r["name"], r["code"], r["unit"], *[num(r[c]) for c in cols],
                 None if r["alert_qty"] is None else num(r["alert_qty"]), "是" if r["low"] else ""] for r in rows]
         return _xlsx("库存台账", header, out, f"库存台账_{loc.name if loc else location_id}_{b}_{e}")
@@ -418,6 +422,60 @@ def stock_batches(location_id: int | None = None, stock_item_id: int | None = No
     ctx = _doc_ctx(db)
     today = now().date()
     return [_batch_out(b, ctx["names"], ctx["locs"], today) for b in inv.batches_at(db, location_id, stock_item_id)]
+
+
+def _expired_batch(db: Session, bid: int):
+    from ..models import StockBatch
+    b = db.get(StockBatch, bid)
+    if not b or inv.D(b.qty) <= 0:
+        raise HTTPException(404, "批次不存在或已没有剩余")
+    if not b.expiry_date or b.expiry_date >= now().date():
+        raise HTTPException(400, "只有已过期的批次才能这样处理")
+    return b
+
+
+@router.post("/stock-batches/{bid}/write-off")
+def write_off_batch(bid: int, db: Session = Depends(get_db), user: User = Depends(require("inventory"))):
+    """过期批次从库存扣除：自动开一张“报损”出库单，只扣这个批次，可在单据里作废冲回。"""
+    b = _expired_batch(db, bid)
+    d = inv.create_doc(db, kind="out", from_location_id=b.location_id, user_id=user.id, reason="报损",
+                       allow_negative=True, remark=f"过期报损：批号 {b.batch_no or '无'}，有效期至 {b.expiry_date}",
+                       lines=[{"stock_item_id": b.stock_item_id, "qty": inv.D(b.qty), "batch_id": b.id}])
+    db.commit()
+    return _doc_out(db, d)
+
+
+class RedateIn(BaseModel):
+    production_date: date | None = None
+    expiry_date: date
+
+
+@router.post("/stock-batches/{bid}/redate")
+def redate_batch(bid: int, body: RedateIn, db: Session = Depends(get_db), user: User = Depends(require("inventory"))):
+    """过期批次换新日期：数量不变，直接改生产日期和有效期至，记审计日志。"""
+    from ..models import StockBatch
+    b = _expired_batch(db, bid)
+    if body.expiry_date < now().date():
+        raise HTTPException(400, "新的有效期至不能早于今天")
+    if body.production_date and body.production_date > body.expiry_date:
+        raise HTTPException(400, "有效期至不能早于生产日期")
+    inv.get_balance(db, b.location_id, b.stock_item_id, lock=True)  # 和出入库排队，避免同时改这个批次
+    db.refresh(b)
+    before = {"生产日期": str(b.production_date or ""), "有效期至": str(b.expiry_date), "数量": str(num(b.qty))}
+    same = inv.find_batch(db, b.location_id, b.stock_item_id, b.batch_no, body.production_date, body.expiry_date)
+    if same and same.id != b.id:  # 已有同批号同日期的批次：数量并过去
+        same.qty = inv.D(same.qty) + inv.D(b.qty)
+        b.qty = inv.D(0)
+        target = same
+    else:
+        b.production_date, b.expiry_date = body.production_date, body.expiry_date
+        target = b
+    item = db.get(StockItem, b.stock_item_id)
+    after = {"生产日期": str(body.production_date or ""), "有效期至": str(body.expiry_date), "数量": str(num(target.qty))}
+    audit.record(db, user, "批次改日期", f"{item.name if item else b.stock_item_id} 批号 {b.batch_no or '无'}", before, after)
+    db.commit()
+    ctx = _doc_ctx(db)
+    return _batch_out(target, ctx["names"], ctx["locs"], now().date())
 
 
 @router.get("/expiry-alerts")
@@ -462,3 +520,31 @@ def stock_moves(location_id: int, stock_item_id: int, begin: date | None = None,
         out.append({"id": m.id, "kind": m.kind, "kind_text": inv.LEDGER_COLUMNS[m.kind], "qty": num(m.qty),
                     "balance_after": num(m.balance_after), "ref": ref, "created_at": dt(m.created_at)})
     return out
+
+
+@router.get("/batch-trace")
+def batch_trace(batch_no: str, stock_item_id: int | None = None, export: bool = False,
+                db: Session = Depends(get_db), _: User = Depends(require("inventory"))):
+    from ..models import BatchMove, StockBatch, Order
+    if not batch_no.strip():
+        raise HTTPException(400, "请填写完整批号")
+    q = select(StockBatch).where(StockBatch.batch_no == batch_no.strip())
+    if stock_item_id:
+        q = q.where(StockBatch.stock_item_id == stock_item_id)
+    batches = {b.id: b for b in db.scalars(q)}
+    ctx = _doc_ctx(db)
+    balances = [_batch_out(b, ctx["names"], ctx["locs"], now().date()) for b in batches.values()]
+    moves = []
+    for bm, mv, doc, order in db.execute(select(BatchMove, StockMove, StockDoc.no, Order.no)
+            .join(StockMove, StockMove.id == BatchMove.move_id)
+            .outerjoin(StockDoc, StockMove.doc_id == StockDoc.id).outerjoin(Order, StockMove.order_id == Order.id)
+            .where(BatchMove.batch_id.in_(batches.keys())).order_by(StockMove.id)):
+        b = batches[bm.batch_id]
+        moves.append({"time": dt(mv.created_at), "location": ctx["locs"][b.location_id],
+                      "name": ctx["names"][b.stock_item_id][0], "batch": b.batch_no,
+                      "kind": inv.LEDGER_COLUMNS.get(mv.kind, mv.kind), "qty": num(bm.qty),
+                      "no": doc or order, "note": mv.note})
+    if export:
+        return _xlsx("批号追溯", ["时间","地点","商品","批号","业务","变动","单号","备注"],
+                     [list(r.values()) for r in moves], "批号追溯")
+    return {"balances": balances, "moves": moves}

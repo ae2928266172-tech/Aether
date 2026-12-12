@@ -100,15 +100,16 @@ def change_stock(db: Session, *, location_id: int, stock_item_id: int, qty, kind
         b = find_batch(db, location_id, stock_item_id, batch.get("batch_no") or "",
                        batch.get("production_date"), batch.get("expiry_date"), create=True)
         _batch_record(db, mv, b, qty)
-    # 批次合计不能超过库存（例如无批次信息的冲回）：超出的部分按最早到期先扣掉
+    # 允许超卖时，可售数量可为负，过期批次仍须原样保留给报损。
+    # 冲回等非销售业务仍按实际库存校正批次。
     if qty < 0:
         db.flush()
         total = D(db.scalar(select(func.sum(StockBatch.qty)).where(
             StockBatch.location_id == location_id, StockBatch.stock_item_id == stock_item_id,
             StockBatch.qty > 0)) or 0)
-        extra = total - max(new_qty, Decimal(0))
+        extra = total - max(new_qty, expired)
         if extra > 0:
-            _consume_fifo(db, mv, extra)
+            _consume_fifo(db, mv, extra, skip_expired=selling)
     return mv
 
 
@@ -194,6 +195,12 @@ def return_alloc(db: Session, order_id: int, location_id: int, stock_item_id: in
     return out
 
 
+def expired_at(db: Session, location_id: int):
+    return dict(db.execute(select(StockBatch.stock_item_id, func.sum(StockBatch.qty)).where(
+        StockBatch.location_id == location_id, StockBatch.qty > 0,
+        StockBatch.expiry_date < now().date()).group_by(StockBatch.stock_item_id)).all())
+
+
 def earliest_expiry(db: Session, location_id: int) -> dict[int, date]:
     """每个库存品在这个地点还有剩余的批次里，最早的有效期。"""
     return dict(db.execute(select(StockBatch.stock_item_id, func.min(StockBatch.expiry_date)).where(
@@ -272,15 +279,31 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
         if exist:
             from .orders import same_request
 
-            def qmap(pairs):
-                m: dict[int, Decimal] = defaultdict(Decimal)
-                for k, q in pairs:
-                    m[int(k)] += D(q)
-                return m
+            # 入库按实际批号、生产和到期日期归并，和首次写单使用相同的金额舍入规则。
+            def key(sid, batch, production, expiry):
+                return (sid, (batch or "").strip(), production, expiry) if kind == "in" else (sid,)
+
+            saved = {key(l.stock_item_id, l.batch_no, l.production_date, l.expiry_date): l for l in exist.lines}
+            qty, cost = defaultdict(Decimal), defaultdict(int)
+            for ln in lines:
+                k = key(ln["stock_item_id"], ln.get("batch_no"), ln.get("production_date"), ln.get("expiry_date"))
+                q = D(ln["qty"])
+                if kind != "adjust" and q <= 0:
+                    continue
+                same_request(k in saved and (kind != "adjust" or k not in qty))
+                qty[k] += q
+                if ln.get("unit_cost") is not None:
+                    cost[k] += ln["unit_cost"] if kind == "adjust" else _amount(q, ln["unit_cost"])
+                elif kind != "adjust":
+                    cost[k] += _amount(q, saved[k].unit_cost)
+                else:
+                    cost[k] = saved[k].unit_cost
             same_request(exist.kind == kind and exist.created_by == user_id
                          and exist.from_location_id == from_location_id and exist.to_location_id == to_location_id
-                         and qmap((l.stock_item_id, l.qty) for l in exist.lines)
-                         == qmap((ln["stock_item_id"], ln["qty"]) for ln in lines))
+                         and exist.supplier_id == supplier_id and (exist.reason or "") == (reason or "")
+                         and (exist.remark or "") == (remark or "") and qty.keys() == saved.keys()
+                         and all(qty[k] == l.qty and cost[k] == (l.unit_cost if kind == "adjust" else l.amount)
+                                 for k, l in saved.items()))
             return exist
     if kind not in DOC_PREFIX:
         raise HTTPException(400, "单据类型错误")
@@ -320,6 +343,8 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
             cost = item.cost
         sid = ln["stock_item_id"]
         key = (sid,)
+        if kind == "out" and ln.get("batch_id"):
+            key = (sid, "batch", int(ln["batch_id"]))
         if kind == "in":
             bno, pd, ed = (ln.get("batch_no") or "").strip(), ln.get("production_date"), ln.get("expiry_date")
             if pd and ed and ed < pd:
@@ -345,6 +370,13 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
     # 库存品（或一张 A→B、一张 B→A 的调拨）时，不会各锁一半互相等成死锁
     lock_balances(db, [(sid, lid) for sid in {k[0] for k in merged}
                        for lid in (from_location_id, to_location_id) if lid is not None])
+    if kind == "adjust":
+        for line in lines:
+            if line.get("expected_qty") is None:
+                continue
+            balance = get_balance(db, to_location_id, line["stock_item_id"], lock=True)
+            if D(balance.qty) != D(line["expected_qty"]):
+                raise HTTPException(409, "盘点期间账面库存已变动，请刷新并复核后重新提交")
     for key, q in sorted(merged.items(), key=lambda kv: kv[0][0]):
         sid = key[0]
         if kind == "adjust":
@@ -364,8 +396,14 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
                          doc_id=doc.id, user_id=user_id,
                          batch={"batch_no": key[1], "production_date": key[2], "expiry_date": key[3]})
         elif kind == "out":
+            alloc = None
+            if len(key) == 3:  # 指定批次出库（过期报损）：只扣这个批次
+                b = db.get(StockBatch, key[2], populate_existing=True)
+                if not b or b.location_id != from_location_id or b.stock_item_id != sid or D(b.qty) < q:
+                    raise HTTPException(400, "批次不存在或剩余数量不足，请刷新后重试")
+                alloc = [(b, -q)]
             change_stock(db, location_id=from_location_id, stock_item_id=sid, qty=-q, kind="out",
-                         doc_id=doc.id, user_id=user_id, allow_negative=allow_negative)
+                         doc_id=doc.id, user_id=user_id, allow_negative=allow_negative, alloc=alloc)
         elif kind == "transfer":
             out = change_stock(db, location_id=from_location_id, stock_item_id=sid, qty=-q, kind="transfer_out",
                                doc_id=doc.id, user_id=user_id, allow_negative=allow_negative)
@@ -459,6 +497,7 @@ def ledger(db: Session, location_id: int, begin: date, end: date, keyword: str =
         period[sid][kind] = D(q)
     current = dict(db.execute(select(StockBalance.stock_item_id, StockBalance.qty)
                               .where(StockBalance.location_id == location_id)).all())
+    expired = expired_at(db, location_id)
     rows = []
     for it in items:
         op = D(opening.get(it.id) or 0)
@@ -475,6 +514,8 @@ def ledger(db: Session, location_id: int, begin: date, end: date, keyword: str =
             total += v
         row["closing"] = total
         row["current"] = D(current.get(it.id) or 0)
-        row["low"] = is_low(row["current"], it.alert_qty)
+        row["expired_qty"] = expired.get(it.id, Decimal(0))
+        row["available_qty"] = row["current"] - row["expired_qty"]
+        row["low"] = is_low(row["current"], it.alert_qty)  # 过期仍算库存，单独列出过期数量
         rows.append(row)
     return rows

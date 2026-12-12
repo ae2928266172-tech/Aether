@@ -20,7 +20,11 @@ const editable = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXT
 const msgBoxOpen = () => !!document.querySelector('.el-message-box');
 
 // 门店页自用的几个图标（公共图标表里没有的）
-const EXTRA_ICONS = { bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/>', chevronDown: '<path d="m6 9 6 6 6-6"/>' };
+const EXTRA_ICONS = {
+  bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h.01M12 13h.01M17 13h.01M8 16h8"/>',
+};
 const icon = (n) => EXTRA_ICONS[n] ? Shouyin.icon('').replace('</svg>', EXTRA_ICONS[n] + '</svg>') : Shouyin.icon(n);
 
 const METHODS = { cash: '现金', wechat: '微信', alipay: '支付宝', other: '其他' };
@@ -86,7 +90,6 @@ const PickDialog = {
       <template v-if="!matches" #header><span class="pick-title">{{product && product.name}}</span></template>
       <div class="pick-grid">
         <button v-for="({product: p, sku: s}, i) in options" :key="s.id" type="button" class="pick" @click="$emit('pick', p, s); $emit('update:modelValue', false)">
-          <kbd v-if="shortcuts && i < 9" class="no">{{i + 1}}</kbd>
           <div class="pimg" :style="bg(s.image || p.image)">{{(s.image || p.image) ? '' : (!matches && s.name !== '默认' ? s.name : p.name).slice(0, 1)}}</div>
           <div class="pn">{{matches ? p.name : s.name}}</div><div v-if="matches && s.name !== '默认'" class="ps">{{s.name}}</div>
           <div class="pp">¥{{yuan(s.price)}}</div>
@@ -105,16 +108,16 @@ const PickDialog = {
 // 优惠（打折 / 调低应收）+ 收款，收银和订单收款共用
 const PayDialog = {
   // storeId + onOnline：收银时传，微信 / 支付宝开通后走在线收款（付成功才开单），onOnline 收到开好的订单
-  props: ['modelValue', 'user', 'lines', 'title', 'onPay', 'storeId', 'onOnline', 'remark'],
+  props: ['modelValue', 'user', 'lines', 'title', 'onPay', 'storeId', 'onOnline', 'remark', 'checkoutId'],
   emits: ['update:modelValue'],
   template: `
-  <el-dialog :model-value="modelValue" @update:model-value="v => v ? $emit('update:modelValue', v) : closeDlg()" :title="title || '收款'" width="min(900px, 96vw)" class="paybox" @open="reset" @opened="focusReceived">
+  <el-dialog :model-value="modelValue" :before-close="closeDlg" :close-on-click-modal="false" :close-on-press-escape="!locked" :title="title || '收款'" width="min(900px, 96vw)" class="paybox" @open="reset" @opened="focusReceived">
     <div class="pay-grid">
-      <div class="pay-l">
+      <div class="pay-l" :inert="locked || undefined">
         <div class="total">
           <div class="k">本次应收</div>
           <div class="v money">¥{{yuan(q.payable_amount)}}</div>
-          <div class="s">商品金额 ¥{{yuan(q.original_amount)}}<span v-if="q.discount_amount">　优惠 −¥{{yuan(q.discount_amount)}}</span></div>
+          <div class="s">商品金额 ¥{{yuan(q.original_amount)}}<span v-if="q.discount_amount"> · 优惠 −¥{{yuan(q.discount_amount)}}</span></div>
         </div>
         <div v-if="canDiscount" class="opt"><div class="ol">打折</div>
           <div class="chips"><button v-for="r in [95,90,88,85,80]" :key="r" type="button" class="chip" :class="{on: rate===r}" @click="rate = rate===r ? null : r">{{r/10}} 折</button>
@@ -122,18 +125,24 @@ const PayDialog = {
         <div v-if="canAdjust" class="opt"><div class="ol">改应收</div>
           <div class="chips"><button type="button" class="chip" @click="roundDown(100)">抹零头</button><button type="button" class="chip" @click="roundDown(1000)">抹到十元</button>
             <span class="field sm" :class="{on: field==='payable'}" @click="pickField('payable')"><el-input ref="payableRef" v-model="payableInput" data-no-osk inputmode="decimal" placeholder="不改" @focus="field='payable'" @change="quote" /><i>元</i></span></div></div>
-        <div v-if="limitText" class="hint" style="margin-top:2px">{{limitText}}</div>
-        <div class="methods"><button v-for="(t,k,i) in methods" :key="k" type="button" class="m" :class="{on: method===k}" @click="method=k; field='received'">{{t}}<kbd>F{{i+1}}</kbd></button></div>
+        <div v-if="limitText" class="pay-note">{{limitText}}；只影响本单，不改商品价格</div>
+        <div class="opt"><div class="ol">收款方式</div>
+          <div class="methods"><button v-for="(t,k) in methods" :key="k" type="button" class="m" :class="{on: method===k}" :disabled="locked" @click="method=k; field='received'"><span>{{t}}</span></button></div>
+        </div>
       </div>
       <div class="pay-r">
         <template v-if="method==='cash'">
           <div class="field big" :class="{on: field==='received'}" @click="pickField('received')"><span class="fl">实收现金</span>
             <el-input ref="receivedRef" v-model="received" data-no-osk inputmode="decimal" :placeholder="yuan(q.payable_amount)" @focus="field='received'" /><i>元</i></div>
-          <div class="quickcash"><button v-for="v in quick" :key="v" type="button" class="chip" @click="received = v; field = 'received'">¥{{v}}</button></div>
+          <div class="quickcash"><button v-for="v in quick" :key="v" type="button" class="chip" :class="{on: received===v}" @click="received = v; field = 'received'">¥{{v}}</button></div>
           <div class="change"><span>找零</span><b class="money">¥{{change}}</b></div>
         </template>
         <div v-else-if="online" class="olpay">
-          <template v-if="!ol.txn">
+          <template v-if="ol.unknown">
+            <div class="ol-err">{{ol.msg}}</div>
+            <el-button size="large" type="primary" :loading="ol.busy" @click="recover">查询原交易</el-button>
+          </template>
+          <template v-else-if="!ol.txn">
             <div class="ol-t">扫顾客付款码</div>
             <el-input ref="codeRef" v-model="ol.code" data-no-osk size="large" placeholder="用扫码枪扫顾客手机上的付款码" @keydown.enter.prevent.stop="startOnline('code')" />
             <div class="ol-or">或</div>
@@ -144,6 +153,7 @@ const PayDialog = {
             <img v-if="ol.qr" :src="ol.qr" class="ol-qr" alt="收款码">
             <div class="ol-t">{{ol.qr ? '请顾客用' + methods[ol.txn.provider] + '扫码付款' : '等待顾客在手机上确认付款'}}</div>
             <div class="ol-s"><span class="spin"></span>¥{{yuan(ol.txn.amount)}}　正在等待付款结果</div>
+            <div v-if="ol.msg" class="ol-err">{{ol.msg}}</div>
             <el-button size="large" @click="cancelOnline">不收了</el-button>
             <el-button v-if="chan[ol.txn.provider] && chan[ol.txn.provider].mode === 'mock'" size="large" text @click="mockPay">模拟顾客付款</el-button>
           </template>
@@ -166,12 +176,14 @@ const PayDialog = {
     if (props.storeId !== undefined) api.get('/api/pay/channels').then(r => { chan.value = r; }).catch(() => {});
     const online = computed(() => !!props.onOnline && ['wechat', 'alipay'].includes(method.value)
       && Object.values(chan.value).some(c => c.mode !== 'off' && c.scenes.includes('micropay')));
-    const ol = reactive({ txn: null, code: '', qr: '', msg: '', busy: false });
-    let polling = 0;
-    const olReset = () => { polling++; Object.assign(ol, { txn: null, code: '', qr: '', msg: '', busy: false }); };
+    const ol = reactive({ unknown: false, txn: null, code: '', qr: '', msg: '', busy: false });
+    const locked = computed(() => !!ol.txn || ol.unknown || ol.busy || busy.value);
+    let attempt = '', polling = 0;
+    const olReset = () => { attempt = ''; polling++; Object.assign(ol, { unknown: false, txn: null, code: '', qr: '', msg: '', busy: false }); };
     const focusCode = () => setTimeout(() => { if (codeRef.value) codeRef.value.focus(); }, 30);
     const olDone = async (t) => {
       polling++;
+      attempt = '';
       if (t.status === 'paid') {
         if (!t.order) { ol.msg = t.message || '已收款但开单失败，请联系管理员'; ol.txn = null; return ElMessage.error({ message: ol.msg, duration: 0, showClose: true }); }
         const p = { payments: [{ method: t.provider, amount: t.amount }], change: 0, received: t.amount };
@@ -186,33 +198,55 @@ const PayDialog = {
       while (my === polling && ol.txn && Date.now() < until) {
         await new Promise(r => setTimeout(r, 2000));
         if (my !== polling || !ol.txn) return;
-        try { const t = await api.get('/api/pay/pos/txns/' + ol.txn.id); if (t.status !== 'pending') return olDone(t); } catch (e) { /* 网络抖一下接着查 */ }
+        try { const t = await api.get('/api/pay/pos/txns/' + ol.txn.id); if (my === polling && t.status !== 'pending') return olDone(t); } catch (e) { /* 网络抖一下接着查 */ }
       }
       if (my === polling && ol.txn) ol.msg = '顾客一直没有付款，可以点“不收了”';
     };
+    const resumeTxn = async t => {
+      ol.unknown=false;
+      if (t.status !== 'pending') return olDone(t);
+      ol.txn=t;
+      poll(++polling);
+      if (t.code_url) {
+        const qr=qrcode(0,'M'); qr.addData(t.code_url); qr.make(); ol.qr=qr.createDataURL(6,8);
+      }
+    };
+    const recover = async () => {
+      if (!attempt || ol.busy) return;
+      ol.busy=true;
+      try {
+        await resumeTxn(await api.post('/api/pay/pos/recover', {store_id:props.storeId, request_id:attempt, checkout_id:props.checkoutId}));
+      } catch(e) { ol.msg='结果未知，请联网查原交易，勿重复收款。'+e.message; }
+      finally { ol.busy=false; }
+    };
     const startOnline = async (kind) => {
-      if (ol.busy || ol.txn) return;
+      if (locked.value) return;
       const code = String(ol.code || '').trim();
       if (kind === 'code' && !code) return focusCode();
       ol.busy = true; ol.msg = '';
       try {
         if (!(await settle())) { ol.msg = qErr.value || '金额还没算好，请稍等'; return; }
+        if (!attempt) attempt = rid();
         const t = await api.post('/api/pay/pos/start', { store_id: props.storeId, lines: props.lines, discount_rate: q.discount_rate, payable: q.payable_amount, remark: props.remark || '',
-          auth_code: kind === 'code' ? code : '', provider: kind === 'qr' ? method.value : '', request_id: rid() });
-        if (t.status !== 'pending') return olDone(t);
-        ol.txn = t;
-        if (t.code_url) { const qr = qrcode(0, 'M'); qr.addData(t.code_url); qr.make(); ol.qr = qr.createDataURL(6, 8); }
-        poll(++polling);
-      } catch (e) { ol.msg = e.message || String(e); ol.code = ''; focusCode(); }
+          auth_code: kind === 'code' ? code : '', provider: kind === 'qr' ? method.value : '', request_id: attempt, checkout_id: props.checkoutId });
+        await resumeTxn(t);
+      } catch (e) {
+        ol.code='';
+        ol.unknown=!!attempt && !ol.txn;
+        ol.msg=(ol.unknown ? '请先查原交易，勿重复收款。' : '') + e.message;
+      }
       finally { ol.busy = false; }
     };
     const cancelOnline = async () => {
+      if (ol.busy || ol.unknown || busy.value) return false;
       if (!ol.txn) return true;
+      ol.busy = true;
+      polling++;
       try {
         const t = await api.post('/api/pay/pos/txns/' + ol.txn.id + '/close');
         if (t.status === 'paid') { await olDone(t); return false; }
         olReset(); focusCode(); return true;
-      } catch (e) { err(e); return false; }
+      } catch (e) { err(e); poll(++polling); return false; } finally { ol.busy = false; }
     };
     const mockPay = () => api.post('/api/pay/mock/' + ol.txn.out_no + '/pay').catch(err);
     const closeDlg = async () => { if (await cancelOnline()) { olReset(); emit('update:modelValue', false); } };
@@ -283,7 +317,7 @@ const PayDialog = {
     const change = computed(() => { const r = Shouyin.parseMoney(received.value); return r !== null && r >= q.payable_amount ? yuan(r - q.payable_amount) : '0.00'; });
     const quick = computed(() => { const p = q.payable_amount / 100; return [...new Set([p, Math.ceil(p / 10) * 10, Math.ceil(p / 50) * 50, Math.ceil(p / 100) * 100])].map(v => v.toFixed(2)).slice(0, 4); });
     const submit = async () => {
-      if (busy.value) return;
+      if (locked.value || online.value) return;
       busy.value = true;
       try { await doSubmit(); } finally { busy.value = false; }
     };
@@ -305,7 +339,7 @@ const PayDialog = {
       if (!props.modelValue || e.isComposing || msgBoxOpen()) return;
       const c = K.combo(e);
       const m = { F1: 'cash', F2: 'wechat', F3: 'alipay', F4: 'other' }[c];
-      if (m) { e.preventDefault(); if (ol.txn) return; method.value = m; focusReceived(); return; }
+      if (m) { e.preventDefault(); if (locked.value) return; method.value = m; focusReceived(); return; }
       if (c === 'Escape' && ol.txn) { e.preventDefault(); e.stopPropagation(); cancelOnline(); return; }
       if (c === 'Enter' && online.value) return;
       if (c === 'Enter') {
@@ -318,7 +352,7 @@ const PayDialog = {
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
     return { q, qErr, rate, rateInput, payableInput, method, received, busy, canDiscount, canAdjust, limitText, quote, reset, roundDown, change, quick, submit, yuan, methods: METHODS,
       receivedRef, rateRef, payableRef, focusReceived, quoting, field, pickField, applyRate, PAD, padPress,
-      chan, online, ol, codeRef, startOnline, cancelOnline, mockPay, closeDlg };
+      locked, recover, chan, online, ol, codeRef, startOnline, cancelOnline, mockPay, closeDlg };
   },
 };
 
@@ -328,75 +362,86 @@ const Pos = {
   components: { PayDialog, PosKeyboard, PickDialog },
   template: `
   <div class="ws-body pos">
-    <div class="pos-left">
-      <div class="cats">
-        <button type="button" class="rc" :class="{on: !cat}" @click="cat=null">全部</button>
-        <button v-for="c in topCats" :key="c.id" type="button" class="rc" :class="{on: cat===c.id}" @click="cat=c.id">{{c.name}}</button>
-      </div>
-      <div class="grid">
-        <el-empty v-if="scanText.trim() && !shown.length" :image-size="70" :description="'没有找到“' + scanText.trim() + '”'" style="grid-column:1/-1" />
-        <div v-for="p in visible" :key="p.id" class="card" :class="{in: inCart(p)}" @click="tap(p)">
-          <span v-if="inCart(p)" class="cnt">{{inCart(p)}}</span>
-          <div class="img"><img v-if="p.image" :src="thumb(p.image, 200)" loading="lazy" decoding="async" alt="" draggable="false"><template v-else>{{p.name.slice(0,1)}}</template></div>
-          <div class="n">{{p.name}}</div>
-          <div class="sub">{{p.skus.length > 1 ? p.skus.length + ' 个规格' : (p.skus[0].name !== '默认' ? p.skus[0].name : p.unit)}}</div>
-          <div class="p">¥{{priceText(p)}}</div>
+    <div class="pos-main">
+      <section class="pos-left" aria-label="商品">
+        <div class="scan-bar">
+          <div class="scan" data-no-osk>
+            <el-input ref="scan" v-model="scanText" size="large" placeholder="扫条码，或输入名称 / 拼音首字母（如 ydfd 找引流管腹带）" clearable>
+              <template #prefix><span class="ico" v-html="icon('scan')"></span></template>
+              <template v-if="scanText.trim()" #suffix><span class="scan-cnt">找到 {{shown.length}} 件</span></template>
+            </el-input>
+          </div>
+          <button v-if="settings.osk !== 'off'" type="button" class="kb-btn" :class="{on: kbOpen}" :aria-expanded="kbOpen" @click="kbOpen = !kbOpen">
+            <span class="ico" v-html="icon('keyboard')"></span>{{kbOpen ? '收起键盘' : '拼音找货'}}
+          </button>
         </div>
-        <div v-if="visible.length < shown.length" ref="more" class="more">加载更多……</div>
-      </div>
-      <div class="dock">
-        <div class="dock-l">
-          <div class="scan" data-no-osk><el-input ref="scan" v-model="scanText" size="large" placeholder="扫条码，或输入名称 / 拼音首字母（如 zb 找纸杯）" clearable>
-            <template #prefix><span class="ico" v-html="icon('scan')"></span></template></el-input></div>
-          <div v-if="scanText.trim()" class="dock-tip">找到 <b>{{shown.length}}</b> 个商品，点商品加入（搜索词会保留，可接着点别的规格，再按字母就重新输入）；输入完整条码后点“确认”</div>
-          <div v-else class="dock-tip">扫码枪直接扫，不用先点这里<br>也可以用右边键盘输入拼音首字母，如 <b>ZB</b> 找纸杯</div>
-          <div class="keys"><span v-for="k in posKeys" :key="k[0]"><kbd>{{k[0]}}</kbd>{{k[1]}}</span></div>
+        <div class="cats" role="tablist" aria-label="分类">
+          <button type="button" class="rc" :class="{on: !cat}" @click="cat=null">全部</button>
+          <button v-for="c in topCats" :key="c.id" type="button" class="rc" :class="{on: cat===c.id}" @click="cat=c.id">{{c.name}}</button>
         </div>
-        <pos-keyboard v-if="settings.osk !== 'off'" @press="kbPress" />
-      </div>
-    </div>
-    <div class="pos-right">
-      <div class="cart-head"><b>当前订单</b><span class="muted">{{cart.length ? cart.length + ' 种 · ' + count + ' 件' : ''}}</span></div>
-      <div class="cart">
-        <el-empty v-if="!cart.length" :image-size="90" description="点商品或扫码加入" />
-        <div v-for="(l,i) in cart" :key="l.sku_id" class="line" :class="{sel: i===sel}" @click="sel=i">
-          <div class="info"><div class="ln">{{l.name}}</div><div class="muted">{{l.sku !== '默认' ? l.sku + ' · ' : ''}}¥{{yuan(l.price)}}</div>
-            <div class="amt money">¥{{yuan(l.price * l.qty)}}</div></div>
-          <div class="qty"><button type="button" tabindex="-1" @click.stop="dec(i)">−</button><input :ref="el => qtyEls[i] = el" v-model.number="l.qty" inputmode="numeric" @change="fix(i)" @focus="noteQty(l, i)" /><button type="button" tabindex="-1" @click.stop="l.qty++">＋</button></div>
-          <button type="button" tabindex="-1" class="del" title="删除" @click.stop="remove(i)"><span class="ico" v-html="icon('x')"></span></button>
+        <div class="grid">
+          <el-empty v-if="scanText.trim() && !shown.length" :image-size="72" :description="'没有找到“' + scanText.trim() + '”'" style="grid-column:1/-1" />
+          <div v-for="p in visible" :key="p.id" class="card" :class="{in: inCart(p)}" @click="tap(p)">
+            <span v-if="inCart(p)" class="cnt">{{inCart(p)}}</span>
+            <div class="img"><img v-if="p.image" :src="thumb(p.image, 200)" loading="lazy" decoding="async" alt="" draggable="false"><template v-else>{{p.name.slice(0,1)}}</template></div>
+            <div class="n">{{p.name}}</div>
+            <div class="sub">{{p.skus.length > 1 ? p.skus.length + ' 个规格' : (p.skus[0].name !== '默认' ? p.skus[0].name : p.unit)}}</div>
+            <div class="p">¥{{priceText(p)}}</div>
+          </div>
+          <div v-if="visible.length < shown.length" ref="more" class="more">加载更多……</div>
         </div>
-      </div>
-      <div class="fn">
-        <button type="button" class="fb" :disabled="!cart.length" @click="hold"><span class="ico" v-html="icon('pause')"></span>挂单<kbd>F3</kbd></button>
-        <button type="button" class="fb" :disabled="!held.length" @click="heldDlg=true"><span class="ico" v-html="icon('inbox')"></span>取单<em v-if="held.length" class="dot">{{held.length}}</em><kbd>F4</kbd></button>
-        <button type="button" class="fb" :class="{set: remark}" @click="openRemark"><span class="ico" v-html="icon('note')"></span>备注<kbd>F7</kbd></button>
-        <button type="button" class="fb" :disabled="!last.id" @click="reprint"><span class="ico" v-html="icon('printer')"></span>补打小票<kbd>F8</kbd></button>
-        <button type="button" class="fb" @click="drawer"><span class="ico" v-html="icon('cash')"></span>开钱箱<kbd>F9</kbd></button>
-        <button type="button" class="fb danger" :disabled="!cart.length" @click="clear"><span class="ico" v-html="icon('trash')"></span>清空</button>
-      </div>
-      <div class="sum">
-        <div v-if="remark" class="rmk" @click="openRemark">备注：{{remark}}</div>
-        <div class="row"><span>合计</span><span class="big money">¥{{yuan(total)}}</span></div>
-        <button type="button" class="paybtn" :disabled="!cart.length" @click="payDlg=true">收款<kbd>F2</kbd></button>
-      </div>
+        <div v-if="kbOpen && settings.osk !== 'off'" class="dock">
+          <pos-keyboard @press="kbPress" />
+        </div>
+      </section>
+      <section class="pos-right" aria-label="当前订单">
+        <div class="cart-head">
+          <div class="ch-l"><b>当前订单</b><span v-if="cart.length" class="muted">{{cart.length}} 种 · {{count}} 件</span></div>
+          <span class="cart-tag">门店收银</span>
+        </div>
+        <div class="cart">
+          <el-empty v-if="!cart.length" :image-size="80" description="点商品或扫码加入" />
+          <div v-for="(l,i) in cart" :key="l.sku_id" class="line" :class="{sel: i===sel}" @click="sel=i">
+            <div class="info"><div class="ln">{{l.name}}</div><div class="muted">{{l.sku !== '默认' ? l.sku + ' · ' : ''}}¥{{yuan(l.price)}}</div></div>
+            <div class="qty"><button type="button" tabindex="-1" aria-label="减少" @click.stop="dec(i)">−</button><input :ref="el => qtyEls[i] = el" v-model.number="l.qty" inputmode="numeric" @change="fix(i)" @focus="noteQty(l, i)" /><button type="button" tabindex="-1" aria-label="增加" @click.stop="l.qty++">＋</button></div>
+            <div class="amt money">¥{{yuan(l.price * l.qty)}}</div>
+            <button type="button" tabindex="-1" class="del" title="删除" aria-label="删除" @click.stop="remove(i)"><span class="ico" v-html="icon('x')"></span></button>
+          </div>
+        </div>
+        <div class="pos-foot">
+          <button v-if="remark" type="button" class="rmk" @click="openRemark"><span class="rmk-tag">备注</span><span class="rmk-txt">{{remark}}</span></button>
+          <div class="sum">
+            <div class="row"><span>合计<span v-if="cart.length" class="muted">共 {{count}} 件</span></span><span class="big money">¥{{yuan(total)}}</span></div>
+            <button type="button" class="paybtn" :disabled="!cart.length" @click="payDlg=true"><span>收款</span></button>
+          </div>
+          <div class="fn">
+            <button type="button" class="fb" :disabled="!cart.length" @click="hold"><span class="ico" v-html="icon('pause')"></span>挂单</button>
+            <button type="button" class="fb" :disabled="!held.length" @click="heldDlg=true"><span class="ico" v-html="icon('inbox')"></span>取单<em v-if="held.length" class="dot">{{held.length}}</em></button>
+            <button type="button" class="fb" :class="{set: remark}" @click="openRemark"><span class="ico" v-html="icon('note')"></span>备注</button>
+            <button type="button" class="fb" :disabled="!last.id" @click="reprint"><span class="ico" v-html="icon('printer')"></span>补打小票</button>
+            <button type="button" class="fb" @click="drawer"><span class="ico" v-html="icon('cash')"></span>开钱箱</button>
+            <button type="button" class="fb danger" :disabled="!cart.length" @click="clear"><span class="ico" v-html="icon('trash')"></span>清空</button>
+          </div>
+        </div>
+      </section>
     </div>
     <el-dialog v-model="remarkDlg" title="整单备注" width="520px" @opened="remarkRef && remarkRef.focus()">
-      <el-input ref="remarkRef" v-model="remark" size="large" maxlength="200" placeholder="例如：24 病区 12 床，下午送" clearable />
+      <el-input ref="remarkRef" v-model="remark" size="large" maxlength="200" placeholder="例如：二病区 12 床，下午送" clearable />
       <div class="chips"><button v-for="t in ['送到病房', '自取', '加急', '已电话确认']" :key="t" type="button" class="chip" @click="remark = remark ? remark + '，' + t : t">{{t}}</button></div>
       <template #footer><el-button size="large" @click="remark = ''; remarkDlg = false">清除备注</el-button><el-button size="large" type="primary" @click="remarkDlg = false">完成</el-button></template>
     </el-dialog>
-    <pay-dialog v-model="payDlg" :user="user" :lines="lines" :store-id="storeId" :remark="remark" @pay="pay" @online="paidOnline" />
+    <pay-dialog v-model="payDlg" :user="user" :lines="lines" :store-id="storeId" :remark="remark" @pay="pay" :checkout-id="checkoutId" @online="paidOnline" />
     <pick-dialog v-model="scanDlg" :matches="scanMatches" shortcuts @pick="add" />
     <el-dialog v-model="heldDlg" width="min(960px, 94vw)" class="held-dlg">
       <template #header><span class="pick-title">挂单</span><span class="muted pick-tip">共 {{held.length}} 单</span></template>
       <div class="held-grid">
         <div v-for="(h, j) in heldPage" :key="h.at" class="held-card">
-          <div class="hc-head"><kbd>{{j + 1}}</kbd><b>{{h.time}}</b><span class="muted">{{h.cart.reduce((a, l) => a + l.qty, 0)}} 件</span><span class="hc-amt">¥{{yuan(h.cart.reduce((a, l) => a + l.qty * l.price, 0))}}</span></div>
+          <div class="hc-head"><b>{{h.time}}</b><span class="muted">{{h.cart.reduce((a, l) => a + l.qty, 0)}} 件</span><span class="hc-amt">¥{{yuan(h.cart.reduce((a, l) => a + l.qty * l.price, 0))}}</span></div>
           <ul class="hc-lines">
             <li v-for="l in h.cart.slice(0, 4)" :key="l.sku_id"><span>{{l.name}}<em v-if="l.sku !== '默认'">（{{l.sku}}）</em></span><b>×{{l.qty}}</b></li>
             <li v-if="h.cart.length > 4" class="muted">另有 {{h.cart.length - 4}} 种商品</li>
           </ul>
-          <div v-if="h.remark" class="hc-remark">备注：{{h.remark}}</div>
+          <div v-if="h.remark" class="hc-remark"><span class="rmk-tag">备注</span><span>{{h.remark}}</span></div>
           <div class="hc-btns"><el-button size="large" @click="askDropHeld(h)">删除</el-button><el-button size="large" type="primary" @click="takeHeld(held.indexOf(h))">取回</el-button></div>
         </div>
       </div>
@@ -412,7 +457,7 @@ const Pos = {
     <el-dialog v-model="doneDlg" title="收款成功" width="440px" class="done-dlg">
       <div class="done"><div class="ok"><span class="ico" v-html="icon('check')"></span></div>
         <div class="k">应收 ¥{{yuan(last.payable_amount)}}<span v-if="lastReceived !== last.payable_amount">　实收 ¥{{yuan(lastReceived)}}</span></div><div v-if="lastChange" class="chg">找零 <b class="money">¥{{yuan(lastChange)}}</b></div></div>
-      <template #footer><div class="done-btns"><el-button size="large" @click="reprint">补打小票<kbd>F8</kbd></el-button><el-button size="large" type="primary" @click="doneDlg=false">继续收银<kbd>Enter</kbd></el-button></div></template>
+      <template #footer><div class="done-btns"><el-button size="large" @click="reprint">补打小票</el-button><el-button size="large" type="primary" @click="doneDlg=false">继续收银</el-button></div></template>
     </el-dialog>
   </div>`,
   setup(props) {
@@ -423,7 +468,7 @@ const Pos = {
     watch([cart, remark], () => { try { sessionStorage.setItem(cartKey, JSON.stringify({ cart: cart.value, remark: remark.value })); } catch (e) {} }, { deep: true });
     const scanDlg = ref(false), scanMatches = ref([]);
     const payDlg = ref(false), skuDlg = ref(false), skuProduct = ref(null), doneDlg = ref(false), last = ref({}), lastChange = ref(0), lastReceived = ref(0), scan = ref(null);
-    let reqId = rid();
+    const checkoutId = ref(rid());
     const topCats = computed(() => cats.value.filter(c => !c.parent_id && c.active));
     const shown = computed(() => {
       const t = scanText.value.trim();
@@ -551,7 +596,7 @@ const Pos = {
       let o;
       try {
         o = await api.post('/api/pos/checkout', { store_id: props.storeId, lines: lines.value, payments: p.payments, discount_rate: p.discount_rate,
-          payable: p.payable, remark: remark.value, request_id: reqId });
+          payable: p.payable, remark: remark.value, request_id: checkoutId.value });
       } catch (e) { return err(e); }
       return afterPaid(o, p);
     };
@@ -559,7 +604,7 @@ const Pos = {
     const paidOnline = (o, p) => afterPaid(o, p);
     const afterPaid = async (o, p) => {
       // 到这里收款已经成功。后面的提示音、打印出错都不能让店员误以为没收到钱
-      reqId = rid(); last.value = o; lastChange.value = p.change; lastReceived.value = p.received != null ? p.received : o.payable_amount; payDlg.value = false; resetCart();
+      checkoutId.value = rid(); last.value = o; lastChange.value = p.change; lastReceived.value = p.received != null ? p.received : o.payable_amount; payDlg.value = false; resetCart();
       // 收款成功只在顶部提示，不弹框、不用点；现金有找零时提示停留久一点（要补打小票点右侧“补打小票”或按 F8）
       ElMessage({ type: 'success', duration: p.change ? 6000 : 2500, showClose: !!p.change,
         message: '收款成功　应收 ¥' + yuan(o.payable_amount) + (lastReceived.value !== o.payable_amount ? '　实收 ¥' + yuan(lastReceived.value) : '') + (p.change ? '　找零 ¥' + yuan(p.change) : '') });
@@ -658,12 +703,14 @@ const Pos = {
     };
     // 弹框关掉后回到搜索框，接着扫
     watch([payDlg, skuDlg, scanDlg, heldDlg, doneDlg, remarkDlg, dropDlg], (now, before) => { if (now.every(v => !v) && before.some(v => v)) focusScan(); });
+    const kbOpen = ref(props.settings.osk === 'always');
+    watch(() => props.settings.osk, (v) => { if (v === 'always') kbOpen.value = true; else if (v === 'off') kbOpen.value = false; });
     onMounted(() => { load(); setTimeout(() => scan.value && scan.value.focus(), 300); window.addEventListener('keydown', onKey, true); });
     watch(() => props.sync, load);  // 顶部“同步”：重新拉商品、价格、分类，购物车里已加的不动
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
-    return { paidOnline, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
+    return { checkoutId, paidOnline, kbOpen, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
       scanDlg, scanMatches, priceText, add, pick, tap, onScan, held, heldDlg, hold, takeHeld, dropHeld, askDropHeld, dropDlg, dropTarget, heldPg, heldPages, heldPage, inCart, dec, fix, clear, count, total, lines, pay, reprint, yuan,
-      visible, more, thumb: Shouyin.thumb, sel, qtyEls, remarkRef, remarkDlg, openRemark, drawer, remove, icon: Shouyin.icon, posKeys: K.POS_KEYS, kbPress,
+      visible, more, thumb: Shouyin.thumb, sel, qtyEls, remarkRef, remarkDlg, openRemark, drawer, remove, icon, posKeys: K.POS_KEYS, kbPress,
       noteQty: (l, i) => { qtyBefore = l.qty; sel.value = i; } };
   },
 };
@@ -719,11 +766,12 @@ const Orders = {
           <span>应收 <b>¥{{yuan(cur.payable_amount)}}</b></span></div>
         <div v-if="cur.exchanges && cur.exchanges.length" class="od-x">
           <div class="muted" style="margin-bottom:6px">换货单</div>
-          <div v-for="e in cur.exchanges" :key="e.id" class="x-rec"><span>{{e.no}}　{{e.created_at.slice(5, 16)}}　<template v-if="e.diff > 0">补收 ¥{{yuan(e.diff)}}</template><template v-else-if="e.diff < 0">退还 ¥{{yuan(-e.diff)}}</template><template v-else>差价 0</template>　{{e.condition === 'good' ? '完好回库' : '进残次品库'}}</span>
+          <div v-for="e in cur.exchanges" :key="e.id" class="x-rec"><span>{{e.no}}　{{e.created_at.slice(5, 16)}}　<template v-if="e.diff > 0">补收 ¥{{yuan(e.diff)}}</template><template v-else-if="e.diff < 0">应退 ¥{{yuan(-e.diff)}}</template><template v-else>差价 0</template>　{{e.condition === 'good' ? '完好回库' : '进残次品库'}}</span>
             <el-button size="small" @click="printExchange(e)">补打凭证</el-button></div>
         </div>
         <el-timeline class="od-log"><el-timeline-item v-for="(l,i) in cur.logs" :key="i" :timestamp="l.created_at">{{l.action}} {{l.detail}}</el-timeline-item></el-timeline>
         <div class="od-btns">
+          <button v-if="cur.status==='accepted' && ['paid','partial_refunded'].includes(cur.pay_status) && can('orders')" type="button" class="bigbtn ok wide" @click="act('complete')">确认已交付</button>
           <button v-if="cur.status==='pending' && can('orders')" type="button" class="bigbtn ok wide" @click="act('accept')">接单</button>
           <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn pri" @click="payDlg=true">收款</button>
           <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn" @click="openModify">修改订单</button>
@@ -734,13 +782,20 @@ const Orders = {
       </template>
     </div>
     <pay-dialog v-model="payDlg" :user="user" :lines="curLines" title="订单收款" @pay="collect" />
-    <el-dialog v-model="mDlg" title="修改订单" width="640px" top="6vh">
+    <el-dialog v-model="why.show" title="取消订单" width="min(580px,96vw)" class="touch-dialog">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <el-button v-for="k in ['顾客不要了','病房没人','缺货','重复下单','其他']" :key="k" :type="why.choice===k?'primary':''" @click="why.choice=why.choice===k?'':k">{{k}}</el-button>
+      </div>
+      <el-input v-if="why.choice==='其他'" v-model="why.text" placeholder="输入原因（可选）" style="margin-top:14px"/>
+      <template #footer><el-button @click="why.show=false">返回</el-button><el-button type="danger" :loading="why.busy" @click="cancelNow">确认取消订单</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="mDlg" title="修改订单" class="touch-dialog" width="min(900px,96vw)" top="6vh">
       <el-table :data="mLines" border size="small">
         <el-table-column label="商品"><template #default="{row}">{{row.name}}</template></el-table-column>
         <el-table-column label="规格" width="190"><template #default="{row}">
-          <el-select v-if="row.skus.length > 1" v-model="row.sku_id" size="small" style="width:170px"><el-option v-for="k in row.skus" :key="k.id" :label="k.name + '　¥' + yuan(k.price)" :value="k.id" /></el-select>
+          <div v-if="row.skus.length > 1"><el-button v-for="k in row.skus" :key="k.id" :type="row.sku_id===k.id?'primary':''" @click="row.sku_id=k.id">{{k.name}} ¥{{yuan(k.price)}}</el-button></div>
           <span v-else>{{row.skus.length ? (row.skus[0].name === '默认' ? '—' : row.skus[0].name) : row.sku_name}}</span></template></el-table-column>
-        <el-table-column label="数量" width="140"><template #default="{row}"><el-input-number v-model="row.qty" :min="0" size="small" style="width:116px" /></template></el-table-column>
+        <el-table-column label="数量" width="170"><template #default="{row}"><el-button aria-label="减少" @click="row.qty=Math.max(0,row.qty-1)">−</el-button> {{row.qty}} <el-button aria-label="增加" @click="row.qty=row.qty+1">＋</el-button></template></el-table-column>
         <el-table-column label="小计" width="80" align="right"><template #default="{row}">{{yuan(mPrice(row) * row.qty)}}</template></el-table-column>
       </el-table>
       <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
@@ -829,18 +884,18 @@ const Orders = {
       </template>
     </el-dialog>
     <pick-dialog v-model="xPickDlg" :product="xProduct" :matches="xMatches" class="x-picker" @pick="xAddLine" />
-    <el-dialog v-model="rDlg" title="退货退款" width="560px">
+    <el-dialog v-model="rDlg" title="退货退款" width="min(820px,96vw)" class="touch-dialog">
       <el-table :data="rLines" border size="small">
         <el-table-column prop="name" label="商品" />
         <el-table-column label="可退" width="60"><template #default="{row}">{{row.max}}</template></el-table-column>
-        <el-table-column label="退几件" width="150"><template #default="{row}"><el-input-number v-model="row.qty" :min="0" :max="row.max" size="small" /></template></el-table-column>
+        <el-table-column label="退几件" width="170"><template #default="{row}"><el-button aria-label="减少" @click="row.qty=Math.max(0,row.qty-1)">−</el-button> {{row.qty}} <el-button aria-label="增加" @click="row.qty=Math.min(row.max,row.qty+1)">＋</el-button></template></el-table-column>
       </el-table>
       <el-form label-width="100px" style="margin-top:12px">
-        <el-form-item label="退款方式"><el-select v-model="rf.method" style="width:140px"><el-option v-for="(t,k) in methods" :key="k" :label="t" :value="k" /></el-select></el-form-item>
-        <el-form-item label="退回库存"><el-switch v-model="rf.restock" /></el-form-item>
+        <el-form-item label="退款方式"><el-button v-for="(t,k) in methods" :key="k" :type="rf.method===k?'primary':''" @click="rf.method=k">{{t}}</el-button></el-form-item>
+        <el-form-item label="退回库存"><el-switch size="large" v-model="rf.restock" />　损坏品请关闭</el-form-item>
         <el-form-item label="原因"><el-input v-model="rf.reason" /></el-form-item>
       </el-form>
-      <template #footer><el-button link type="primary" style="float:left" @click="refundAll">全部退</el-button><el-button @click="rDlg=false">取消</el-button><el-button type="warning" :loading="rBusy" @click="doRefund">确认退款</el-button></template>
+      <template #footer><el-button size="large" style="float:left" @click="refundAll">全部退</el-button><el-button @click="rDlg=false">取消</el-button><el-button type="warning" :loading="rBusy" @click="doRefund">确认退款</el-button></template>
     </el-dialog>
   </div>`,
   setup(props) {
@@ -857,20 +912,22 @@ const Orders = {
     const showUnpaid = computed(() => (counts.value.unpaid || 0) > 0 || status.value === 'accepted');
     const load = async () => {
       const q = { store_id: props.storeId, source: source.value, begin: day.value, end: day.value, keyword: kw.value };
-      if (status.value === 'refund') q.pay_status = 'partial_refunded,refunded';
+      if (status.value === 'refund') q.pay_status = 'partial_refunded,refunded,refunding,refund_failed';
+      else if (status.value === 'accepted') Object.assign(q, {status: 'accepted', pay_status: 'unpaid'});
+      else if (status.value === 'ready') Object.assign(q, {status: 'accepted', pay_status: 'paid,partial_refunded'});
       else if (status.value) q.status = status.value;
       try { const r = await api.get('/api/orders', q); rows.value = r.items; counts.value = r.counts || {}; } catch (e) { return err(e); }
       // 右边详情：没选中时默认打开第一单（优先待接单）
       if (!cur.value && rows.value.length) open(rows.value.find(o => o.status === 'pending') || rows.value[0]);
     };
     const statusTabs = computed(() => [['', '全部'], ...(showPending.value ? [['pending', '待接单', counts.value.pending]] : []),
-      ...(showUnpaid.value ? [['accepted', '已接单待收款', counts.value.unpaid]] : []), ['completed', '已完成'], ['cancelled', '已取消'], ['refund', '退款退货']]);
+      ...(showUnpaid.value ? [['accepted', '已接单待收款', counts.value.unpaid]] : []), ['ready', '已付待完成'], ['completed', '已完成'], ['cancelled', '已取消'], ['refund', '退款退货']]);
     watch(() => props.tick, load);
     watch(showPending, (v) => { if (!v && status.value === 'pending') { status.value = ''; load(); } });
     watch(showUnpaid, (v) => { if (!v && status.value === 'accepted') { status.value = ''; load(); } });
     const open = async (o) => { try { cur.value = await api.get('/api/orders/' + o.id); } catch (e) { err(e); } };
     const refresh = async () => { cur.value = await api.get('/api/orders/' + cur.value.id); load(); };
-    const act = async (a) => { try { await api.post('/api/orders/' + cur.value.id + '/' + a); await refresh(); ElMessage.success('已接单'); } catch (e) { err(e); } };
+    const act = async (a) => { try { await api.post('/api/orders/' + cur.value.id + '/' + a); await refresh(); ElMessage.success(a === 'complete' ? '已完成' : '已接单'); } catch (e) { err(e); } };
     const curLines = computed(() => cur.value ? cur.value.items.map(i => ({ sku_id: i.sku_id, qty: i.qty })) : []);
     let collecting = false, collectRid = '';
     watch(payDlg, (v) => { if (v) collectRid = rid(); });  // 每次打开收款框生成新请求号；网络重试沿用同一个
@@ -880,9 +937,15 @@ const Orders = {
       try { await api.post('/api/orders/' + cur.value.id + '/collect', { payments: p.payments, discount_rate: p.discount_rate, payable: p.payable, request_id: collectRid || undefined }); payDlg.value = false; await refresh(); ElMessage.success('已收款'); }
       catch (e) { err(e); } finally { collecting = false; }
     };
-    const cancel = async () => {
-      let reason; try { ({ value: reason } = await ElMessageBox.prompt('取消原因（可不填）', '取消订单', { inputValue: '' })); } catch (e) { return; }
-      try { await api.post('/api/orders/' + cur.value.id + '/cancel', { reason: reason || '' }); await refresh(); ElMessage.success('已取消，库存已退回'); } catch (e) { err(e); }
+    const why = reactive({show:false, choice:'', text:'', id:null, busy:false});
+    const cancel = () => Object.assign(why,{show:true, choice:'', text:'', id:cur.value.id});
+    const cancelNow = async () => {
+      if (why.busy) return;
+      why.busy=true;
+      try {
+        await api.post('/api/orders/'+why.id+'/cancel',{reason:why.choice==='其他'?why.text.trim():why.choice});
+        why.show=false; await refresh(); ElMessage.success('已取消订单');
+      } catch(e){err(e);} finally {why.busy=false;}
     };
     const openRefund = () => {
       rLines.value = cur.value.items.map(i => ({ id: i.id, name: i.product_name + (i.sku_name !== '默认' ? '（' + i.sku_name + '）' : ''), max: i.qty - i.refunded_qty, qty: 0 })).filter(l => l.max > 0);
@@ -1108,7 +1171,17 @@ const Orders = {
       xBusy.value = true;
       let r;
       try {
-        r = await api.post('/api/orders/' + xOrderId.value + '/exchange', { ...xBody.value, condition: x.condition, method: x.method,
+        const diff = xQ.value.diff, method = x.method;
+        const original = diff < 0 && cur.value.payments.some(p => p.kind === 'pay' && p.online && p.method === method);
+        if (diff && !original) {
+          try {
+            await ElMessageBox.confirm('本次换货不会自动扣款或退款。请确认已通过' + METHODS[method] +
+              (diff > 0 ? '实收' : '退还') + ' ¥' + yuan(Math.abs(diff)), '核对换货差额',
+              { confirmButtonText: '已核实', cancelButtonText: '返回', customClass: 'big-confirm' });
+          } catch (_) { return; }
+        }
+        if (xQ.value?.diff !== diff || x.method !== method) return;
+        r = await api.post('/api/orders/' + xOrderId.value + '/exchange', { ...xBody.value, condition: x.condition, method, confirmed_diff: diff,
           reason: x.reason === '其他' ? xReasonText.value.trim() : x.reason, request_id: x.rid, ...printOpts() });
       } catch (e) { return err(e); } finally { xBusy.value = false; }
       xDlg.value = false;
@@ -1118,7 +1191,8 @@ const Orders = {
       api.get('/api/orders/' + r.order.id).then(detail => { if (cur.value === updated) cur.value = detail; }).catch(() => {});
       load();
       const d = r.exchange.diff;
-      ElMessage.success('换货完成' + (d > 0 ? '，已补收 ¥' + yuan(d) : d < 0 ? '，已退还 ¥' + yuan(-d) : ''));
+      if (r.settlement !== 'success') ElMessage.warning('换货完成，原路退款待确认，请勿重复退款');
+      else ElMessage.success('换货完成' + (d > 0 ? '，已补收 ¥' + yuan(d) : d < 0 ? '，已退还 ¥' + yuan(-d) : ''));
       if (r.receipt) {
         try { await outPrint(r.receipt); }
         catch (e) { ElMessage.warning('换货已完成，但凭证打印失败，可在换货单中补打'); }
@@ -1133,12 +1207,14 @@ const Orders = {
       if (rBusy.value) return;
       rBusy.value = true;
       try { const r = await api.post('/api/orders/' + cur.value.id + '/refund', { lines, method: rf.method, restock: rf.restock, reason: rf.reason, request_id: rf.rid });
-        rDlg.value = false; await refresh(); ElMessage.success('已退款 ¥' + yuan(r.refund.amount)); } catch (e) { err(e); } finally { rBusy.value = false; }
+        rDlg.value = false; await refresh();
+        if (r.refund.settlement !== 'success') ElMessage.warning('退款待确认，请勿重复退款');
+        else ElMessage.success('已退款 ¥' + yuan(r.refund.amount)); } catch (e) { err(e); } finally { rBusy.value = false; }
     };
     const refundAll = () => rLines.value.forEach(l => { l.qty = l.max; });
     const print = async () => { try { await printOrder(cur.value.id, cur.value.print_count > 0); } catch (e) { err(e); } try { await refresh(); } catch (e) {} };
     onMounted(load);
-    return { status, source, day, kw, rows, counts, statusTabs, cur, payDlg, rDlg, rLines, rf, can, tagType, load, open, act, curLines, collect, cancel, openRefund, doRefund, refundAll, rBusy, showPending, showUnpaid,
+    return { status, source, day, kw, rows, counts, statusTabs, cur, payDlg, rDlg, rLines, rf, can, tagType, load, open, act, curLines, collect, why, cancelNow, cancel, openRefund, doRefund, refundAll, rBusy, showPending, showUnpaid,
       xDlg, xBack, xNew, xAlternatives, xSearch, xKw, xOptions, xSearchPanel, xPickDlg, xProduct, xMatches, xBusy, xScanning, xQ, xErr, x, xBody, xOriginal,
       xAmountOpen, xAmountDraft, xPad, PAD, xToggleAmount, xAmountKey, xReasons, xReasonInput, xReasonPanel, xReasonText, xReasonKeys, xPickReason, xReasonKey,
       priceText, xToggleSearch, xConfirmSearch, xSearchKey, xPickProduct, openExchange, xAddLine, xSetNewQty, doExchange, printExchange, xSum, xRefund,
@@ -1238,111 +1314,9 @@ const Shift = {
   },
 };
 
-// ---------------- 本店库存 ----------------
-const Stock = {
-  props: ['storeId', 'canEdit', 'sync'],
-  template: `
-  <div class="ws-body shiftpage"><section class="spane grow">
-    <div class="sp-head"><h2>本店库存 <span class="muted">{{rows.length}} 个库存品</span></h2>
-      <div class="sp-btns"><el-button size="large" @click="load">刷新</el-button><el-button v-if="canEdit && !adjusting" size="large" type="primary" @click="startAdjust">盘点</el-button></div></div>
-    <div class="otool">
-      <el-input v-model="kw" size="large" placeholder="搜索名称" clearable style="flex:1 1 280px" @keyup.enter="load" @clear="load" />
-      <div class="chips"><button type="button" class="chip" :class="{on: !onlyLow}" @click="onlyLow = false">全部</button><button type="button" class="chip" :class="{on: onlyLow}" @click="onlyLow = true">该补货了 · {{lowCount}}</button></div>
-    </div>
-    <el-table :data="shownRows">
-      <el-table-column label="库存品" min-width="200"><template #default="{row}"><b>{{row.name}}</b></template></el-table-column>
-      <el-table-column prop="unit" label="单位" width="80" />
-      <el-table-column label="库存" width="100" align="right"><template #default="{row}"><b :style="{color: row.qty <= 0 ? '#CB2634' : (row.low ? '#86501A' : '')}">{{row.qty}}</b></template></el-table-column>
-      <el-table-column label="最早到期" width="130"><template #default="{row}">{{row.earliest_expiry || '—'}}</template></el-table-column>
-      <el-table-column label="状态" width="110"><template #default="{row}"><el-tag v-if="row.qty <= 0" type="danger" round>缺货</el-tag><el-tag v-else-if="row.low" type="warning" round>该补货了</el-tag></template></el-table-column>
-      <el-table-column v-if="adjusting" label="实盘数" width="150"><template #default="{row}"><el-input v-model="row.real" inputmode="decimal" size="large" placeholder="不盘" /></template></el-table-column>
-    </el-table>
-    <div v-if="adjusting" class="sp-foot"><button type="button" class="bigbtn" @click="adjusting=false">取消</button><button type="button" class="bigbtn pri" @click="submit">提交盘点</button></div>
-    
-  </section></div>`,
-  setup(props) {
-    const kw = ref(''), rows = ref([]), adjusting = ref(false), onlyLow = ref(false); let reqId = '';
-    const lowCount = computed(() => rows.value.filter(r => r.low || r.qty <= 0).length);
-    const shownRows = computed(() => onlyLow.value ? rows.value.filter(r => r.low || r.qty <= 0) : rows.value);
-    const load = async () => { try { rows.value = (await api.get('/api/stores/' + props.storeId + '/stock', { keyword: kw.value })).map(r => ({ ...r, real: '' })); } catch (e) { err(e); } };
-    const startAdjust = () => { reqId = rid(); adjusting.value = true; };
-    const submit = async () => {
-      const lines = rows.value.filter(r => r.real !== '').map(r => ({ stock_item_id: r.stock_item_id, qty: parseFloat(r.real) }));
-      if (!lines.length) return ElMessage.warning('请填写实盘数');
-      try { await api.post('/api/stores/' + props.storeId + '/stock-adjust', { lines, request_id: reqId }); adjusting.value = false; ElMessage.success('已盘点'); load(); } catch (e) { err(e); }
-    };
-    onMounted(load);
-    watch(() => props.sync, load);
-    return { kw, rows, adjusting, onlyLow, lowCount, shownRows, load, startAdjust, submit };
-  },
-};
-
-// ---------------- 要货申请 ----------------
-const Requisitions = {
-  props: ['storeId', 'stockVisible', 'sync'],
-  template: `
-  <div class="ws-body shiftpage"><section class="spane grow">
-      <div class="sp-head"><h2>向仓库要货</h2><div class="sp-btns"><el-button size="large" @click="load">刷新</el-button><el-button size="large" type="primary" @click="openNew">新建要货单</el-button></div></div>
-      <div class="chips"><button v-for="t in [['', '全部'], ['pending', '待处理'], ['done', '已调拨'], ['rejected', '已驳回']]" :key="t[0]" type="button" class="chip" :class="{on: status === t[0]}" @click="status = t[0]; load()">{{t[1]}}</button></div>
-      <el-table :data="rows">
-        <el-table-column type="expand"><template #default="{row}"><div style="padding:4px 16px 10px 48px">
-          <el-table :data="row.lines" size="small" border>
-            <el-table-column prop="name" label="库存品" /><el-table-column prop="unit" label="单位" width="70" />
-            <el-table-column prop="qty" label="要" width="80" align="right" />
-            <el-table-column label="实发" width="80" align="right"><template #default="{row: l}">{{ l.sent_qty == null ? '—' : l.sent_qty }}</template></el-table-column>
-          </el-table></div></template></el-table-column>
-        <el-table-column label="要货单" min-width="190"><template #default="{row}"><div>{{row.no}}</div><div class="muted">{{row.created_at}} · {{row.created_by_name}}</div></template></el-table-column>
-        <el-table-column label="内容" min-width="220"><template #default="{row}">{{ row.lines.filter(l => +l.qty > 0).map(l => l.name + '×' + l.qty).join('、') }}<div v-if="row.remark" class="muted">备注：{{row.remark}}</div></template></el-table-column>
-        <el-table-column label="状态" width="210"><template #default="{row}">
-          <el-tag :type="{pending: 'warning', done: 'success', rejected: 'danger', cancelled: 'info'}[row.status]" size="small">{{row.status_text}}</el-tag>
-          <div v-if="row.status === 'done'" class="muted">{{row.handled_at}} 调拨 {{row.transfer_doc_no}}</div>
-          <div v-if="row.handle_note" class="muted">{{ row.status === 'rejected' ? '驳回原因：' : '仓库备注：' }}{{row.handle_note}}</div></template></el-table-column>
-        <el-table-column width="100"><template #default="{row}"><el-button v-if="row.status === 'pending'" size="large" type="danger" plain @click="cancel(row)">撤回</el-button></template></el-table-column>
-      </el-table>
-    </section>
-    <el-dialog v-model="dlg" title="新建要货单" width="640px" top="5vh">
-      <div class="otool" style="margin-bottom:10px"><el-input v-model="kw" size="large" placeholder="搜索库存品" clearable style="width:220px" /><el-input v-model="remark" size="large" placeholder="备注（选填）" style="flex:1" /></div>
-      <el-table :data="shown" max-height="460">
-        <el-table-column prop="name" label="库存品" /><el-table-column prop="unit" label="单位" width="70" />
-        <el-table-column v-if="stockVisible" label="本店现有" width="90" align="right"><template #default="{row}">{{ have[row.id] ?? 0 }}</template></el-table-column>
-        <el-table-column label="要几个" width="130"><template #default="{row}"><el-input v-model="row.qty" inputmode="decimal" /></template></el-table-column>
-      </el-table>
-      <template #footer><el-button size="large" @click="dlg=false">取消</el-button><el-button size="large" type="primary" :loading="saving" @click="submit">提交给仓库</el-button></template>
-    </el-dialog>
-  </div>`,
-  setup(props) {
-    const rows = ref([]), status = ref(''), dlg = ref(false), items = ref([]), kw = ref(''), remark = ref(''), saving = ref(false), have = ref({});
-    let reqId = '';
-    const load = async () => { try { rows.value = (await api.get('/api/requisitions', { store_id: props.storeId, status: status.value })).items; } catch (e) { err(e); } };
-    const shown = computed(() => kw.value ? items.value.filter(i => i.name.includes(kw.value)) : items.value);
-    const openNew = async () => {
-      reqId = rid(); remark.value = ''; kw.value = '';
-      try { items.value = (await api.get('/api/stock-items')).filter(i => i.active).map(i => ({ id: i.id, name: i.name, unit: i.unit, qty: '' })); } catch (e) { return err(e); }
-      if (props.stockVisible) { try { have.value = Object.fromEntries((await api.get('/api/stores/' + props.storeId + '/stock')).map(r => [r.stock_item_id, r.qty])); } catch (e) {} }
-      dlg.value = true;
-    };
-    const submit = async () => {
-      const bad = items.value.find(i => String(i.qty).trim() !== '' && !/^\d+(\.\d{1,3})?$/.test(String(i.qty).trim()));
-      if (bad) return ElMessage.warning(bad.name + ' 的数量请填数字');
-      const lines = items.value.filter(i => parseFloat(i.qty) > 0).map(i => ({ stock_item_id: i.id, qty: parseFloat(i.qty) }));
-      if (!lines.length) return ElMessage.warning('请填写要货数量');
-      saving.value = true;
-      try { await api.post('/api/stores/' + props.storeId + '/requisitions', { lines, remark: remark.value, request_id: reqId }); dlg.value = false; ElMessage.success('已提交给仓库'); load(); }
-      catch (e) { err(e); } finally { saving.value = false; }
-    };
-    const cancel = async (row) => {
-      try { await ElMessageBox.confirm('撤回要货单 ' + row.no + '？', '撤回', { type: 'warning' }); } catch (e) { return; }
-      try { await api.post('/api/requisitions/' + row.id + '/cancel'); load(); } catch (e) { err(e); }
-    };
-    onMounted(load);
-    watch(() => props.sync, load);
-    return { rows, status, dlg, kw, remark, saving, have, shown, load, openNew, submit, cancel };
-  },
-};
-
 // ---------------- 主框架 ----------------
 const App = {
-  components: { Pos, Orders, Shift, Stock, Requisitions },
+  components: { Pos, Orders, Shift },
   template: `
   <div v-if="!user" class="login-wrap">
     <div class="login-hero">
@@ -1366,13 +1340,11 @@ const App = {
       <div class="store"><span class="mark">AW</span>
         <span v-if="stores.length <= 1" class="sn">{{storeName}}<small>收银系统 · 门店工作台</small></span>
         <el-select v-else v-model="storeId" @change="switchStore"><el-option v-for="s in stores" :key="s.id" :label="s.name" :value="s.id" /></el-select></div>
-      <div class="tabs">
+      <nav class="tabs" aria-label="门店页面">
         <div v-if="can('pos')" class="tab" :class="{on: tab==='pos'}" @click="tab='pos'"><span class="ico" v-html="icon('cart')"></span>收银</div>
         <div v-if="can('orders') || can('pos')" class="tab" :class="{on: tab==='orders'}" @click="tab='orders'"><span class="ico" v-html="icon('list')"></span>订单<span v-if="pending" class="badge">{{pending}}</span></div>
         <div v-if="can('pos')" class="tab" :class="{on: tab==='shift'}" @click="tab='shift'"><span class="ico" v-html="icon('clock')"></span>交班</div>
-        <div v-if="stockVisible" class="tab" :class="{on: tab==='stock'}" @click="tab='stock'"><span class="ico" v-html="icon('box')"></span>库存</div>
-        <div v-if="can('requisition')" class="tab" :class="{on: tab==='req'}" @click="tab='req'"><span class="ico" v-html="icon('truck')"></span>要货</div>
-      </div>
+      </nav>
       <span class="grow"></span>
       <div class="tools">
         <span class="clock"><span class="ico" v-html="icon('clock')"></span>{{clock}}</span>
@@ -1381,7 +1353,6 @@ const App = {
       <el-popover placement="bottom" :width="340" trigger="click" popper-class="setpop">
         <template #reference><button type="button" class="tb"><span class="ico" v-html="icon('settings')"></span>本机设置</button></template>
         <div><el-checkbox v-model="settings.sound">提示音和语音播报</el-checkbox></div>
-        <div><el-checkbox v-model="settings.keyHints">显示键盘快捷键提示</el-checkbox></div>
         <div class="osk-set"><span>屏幕键盘</span><el-radio-group v-model="settings.osk">
           <el-radio-button value="auto">触摸时弹出</el-radio-button><el-radio-button value="always">总是弹出</el-radio-button><el-radio-button value="off">关闭</el-radio-button></el-radio-group></div>
         <div v-if="cur.print_mode === 'agent'" class="hint" style="margin:0 0 6px">本店由“打印小助手”出票，下面两项在本机不起作用。</div>
@@ -1413,9 +1384,15 @@ const App = {
       <pos v-if="tab==='pos'" :key="'p'+storeId" :user="user" :store-id="storeId" :settings="settings" :agent="cur.print_mode === 'agent'" :sync="syncN" />
       <orders v-if="tab==='orders'" :key="'o'+storeId" :user="user" :store="cur" :store-id="storeId" :settings="settings" :pending-count="pending" :tick="tick" :agent="cur.print_mode === 'agent'" />
       <shift v-if="tab==='shift'" :key="'s'+storeId" :store-id="storeId" :user="user" :sync="syncN" />
-      <stock v-if="tab==='stock'" :key="'k'+storeId" :store-id="storeId" :can-edit="stockEditable" :sync="syncN" />
-      <requisitions v-if="tab==='req'" :key="'r'+storeId" :store-id="storeId" :stock-visible="stockVisible" :sync="syncN" />
     </template>
+    <el-dialog v-model="pw.show" title="修改密码" width="min(460px,96vw)" @closed="pw.old=pw.next=pw.again=''">
+      <el-form label-position="top" size="large">
+        <el-form-item label="当前密码"><el-input type="password" v-model="pw.old" /></el-form-item>
+        <el-form-item label="新密码"><el-input type="password" v-model="pw.next" /></el-form-item>
+        <el-form-item label="再次输入新密码" :error="pw.again && pw.again!==pw.next?'两次密码不一致':''"><el-input type="password" v-model="pw.again"/></el-form-item>
+      </el-form>
+      <template #footer><el-button size="large" @click="pw.show=false">取消</el-button><el-button type="primary" size="large" :loading="pw.busy" @click="savePw">确认修改</el-button></template>
+    </el-dialog>
     <div v-if="toasts.length" class="toast-stack">
       <div v-for="t in toasts" :key="t.id" class="new-toast" role="alert">
         <span class="nt-ico"><span class="ico" v-html="icon('bell')"></span></span>
@@ -1441,8 +1418,6 @@ const App = {
     const can = (p) => user.value && user.value.permissions.includes(p);
     const cur = computed(() => stores.value.find(s => s.id === storeId.value) || {});
     const storeName = computed(() => cur.value.name || '门店工作台');
-    const stockVisible = computed(() => can('inventory') || (can('stock_view') && cur.value.staff_can_view_stock));
-    const stockEditable = computed(() => can('inventory') || (can('stock_edit') && cur.value.staff_can_edit_stock));
     let lastId = 0, timer = null, printing = Promise.resolve(), polling = false, primed = false, pollStore = null;
     // 会话号：session 在登录、切店、退出、登录失效时加一，在途的轮询发现变了就作废，不再弹提醒。
     // authSes 只在登录、退出、登录失效时加一：已排队的小票切店后照常打完，退出后不再用旧登录打印
@@ -1572,26 +1547,25 @@ const App = {
       api.setToken(''); user.value = null; clearInterval(timer); session++; authSes++; hideToast();
     };
     // 自己改密码：旧密码 + 两次新密码。忘记密码找管理员在后台“账号与权限”里重置
-    const changePw = async () => {
-      let o, n, n2;
-      const box = (msg, step) => ElMessageBox.prompt(msg, '修改密码（' + step + '/3）', { inputType: 'password', confirmButtonText: '下一步', cancelButtonText: '取消' });
+    const pw = reactive({show:false, busy:false, old:'', next:'', again:''});
+    const changePw = () => { pw.show=true; };
+    const savePw = async () => {
+      if (!pw.old || pw.next.length < 6 || pw.next !== pw.again) return ElMessage.warning('请核对当前密码和两次新密码，新密码至少 6 位');
+      if (pw.busy) return;
+      pw.busy=true;
       try {
-        ({ value: o } = await box('当前密码', 1));
-        ({ value: n } = await box('新密码（至少 6 位）', 2));
-        ({ value: n2 } = await box('再输一次新密码', 3));
-      } catch (e) { return; }
-      if (!n || n.length < 6) return ElMessage.error('新密码至少 6 位');
-      if (n !== n2) return ElMessage.error('两次输入的新密码不一样，没有修改');
-      try { const r = await api.post('/api/auth/password', { old_password: o || '', new_password: n }); api.setToken(r.token); ElMessage.success('密码已修改，下次用新密码登录'); } catch (e) { err(e); }
+        const r = await api.post('/api/auth/password',{old_password:pw.old, new_password:pw.next});
+        api.setToken(r.token); pw.show=false; ElMessage.success('密码已修改');
+      } catch(e){err(e);} finally {pw.busy=false;}
     };
     window.onUnauthorized = () => { user.value = null; clearInterval(timer); session++; authSes++; hideToast(); };
-    // Alt+1~5 切换收银 / 订单 / 交班 / 库存 / 要货
-    const tabOk = { pos: () => can('pos'), orders: () => can('orders') || can('pos'), shift: () => can('pos'), stock: () => stockVisible.value, req: () => can('requisition') };
+    // Alt+1~3 切换收银 / 订单 / 交班
+    const tabOk = { pos: () => can('pos'), orders: () => can('orders') || can('pos'), shift: () => can('pos') };
     const onKey = (e) => {
       if (!user.value || msgBoxOpen()) return;
-      const m = /^Alt\+([1-5])$/.exec(ShouyinKeys.combo(e));
+      const m = /^Alt\+([1-3])$/.exec(ShouyinKeys.combo(e));
       if (!m) return;
-      const t = ['pos', 'orders', 'shift', 'stock', 'req'][m[1] - 1];
+      const t = ['pos', 'orders', 'shift'][m[1] - 1];
       e.preventDefault();
       if (tabOk[t]()) tab.value = t;
     };
@@ -1601,7 +1575,7 @@ const App = {
     const deskDrawer = () => openDrawer(false);
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await afterLogin(); } catch (e) {} } });
     onUnmounted(() => { clearInterval(timer); clearInterval(clockTimer); window.removeEventListener('keydown', onKey); });
-    return { icon, user, lf, busy, stores, storeId, storeName, cur, tab, pending, tick, clock, settings, can, stockVisible, stockEditable, login, logout, changePw, switchStore, sync, syncN, syncing, meOpen, toasts, toastSub, toastTitle, otherStore, closeToast, goOrders,
+    return { icon, user, lf, busy, stores, storeId, storeName, cur, tab, pending, tick, clock, settings, can, pw, savePw, login, logout, changePw, switchStore, sync, syncN, syncing, meOpen, toasts, toastSub, toastTitle, otherStore, closeToast, goOrders,
       desk: deskInfo, openDeskSettings, deskTest, deskDrawer, tabKeys: K.TAB_KEYS, toggleOsk };
   },
 };

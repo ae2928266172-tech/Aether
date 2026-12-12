@@ -53,6 +53,15 @@ jobs:
           python -c "import psycopg; psycopg.connect('postgresql://postgres:ci@localhost:5432/t1', autocommit=True).execute('CREATE DATABASE t2')"
           python -m pytest -q
 
+      - name: 收银、后台和手机端浏览器测试
+        working-directory: backend
+        env:
+          RUN_POS_UI: "1"
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python -m pytest -q tests/test_pages.py
+
       - uses: actions/setup-node@v4
         with:
           node-version: "20"

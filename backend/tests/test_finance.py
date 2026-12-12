@@ -1,0 +1,134 @@
+import io
+import zipfile
+import hashlib
+import httpx
+import pytest
+
+from app.db import now
+from app.services.pay import bills, PayError
+from test_pay_pos import start, WX_OK, gws
+
+
+def test_daily_import_flags_difference_and_duplicate(admin, world, gws):
+    t = start(world, auth_code=WX_OK)
+    day = now().date()
+    url = f"/api/finance/bills/wechat/{day}/import"
+    report = f"/api/finance/daily?day={day}"
+    world["clerk"].get(report, expect=403)
+    assert admin.get(report)["rows"][0]["status"] == "未取得账单"
+    for values, expected in [([20], "一致"), ([19], "金额不符"), ([10, 10], "渠道重复")]:
+        csv = "交易时间,商户订单号,交易状态,订单金额\n" + "".join(
+            f"{day} 08:30:00,{t['out_no']},SUCCESS,{amount}.00\n" for amount in values)
+        admin.req("POST", url, files={"file": ("a.csv", csv.encode())})
+        assert admin.get(report)["rows"][0]["status"] == expected
+    admin.req("POST", url, 400, files={"file": ("bad.csv", b"broken")})
+    assert admin.get(report)["rows"][0]["status"] == "渠道重复"
+    issue = admin.get(report)["issues"][0]
+    note_url = f"/api/finance/daily/{day}/notes/{issue['key']}"
+    world["clerk"].put(note_url, {"note": "复核"}, expect=403)
+    admin.put(note_url, {"note": "已查到重复行"})
+    assert "已查到重复行" in admin.get(report)["issues"][0]["note"]
+    assert admin.get(report + "&export=true").content.startswith(b"PK")
+
+
+def test_alipay_zip_refund():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("明细.csv", "商户订单号,业务类型,完成时间,商户退款订单号,订单金额（元）\nT,退款,2026-12-01 15:00:00,R,-2.50".encode("gbk"))
+    assert bills.parse(buf.getvalue(), "alipay", "2026-12-01") == [{"no": "R", "kind": "refund", "amount": 250}]
+
+
+def test_bill_download_checks_digest():
+    class GW:
+        provider = "wechat"
+        client = httpx.Client(base_url="https://api.mch.weixin.qq.com", transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, content=b"bill")))
+        digest = hashlib.sha1(b"bill").hexdigest()
+
+        def _auth(self, *args):
+            return "test"
+
+        def _v3(self, *args):
+            return 200, {"hash_type": "SHA1", "hash_value": self.digest,
+                         "download_url": "https://api.mch.weixin.qq.com/v3/billdownload/file"}
+
+    gw = GW()
+    assert bills.download(gw, "2026-12-01") == b"bill"
+    gw.digest = "invalid"
+    with pytest.raises(PayError):
+        bills.download(gw, "2026-12-01")
+
+
+def test_month_uses_net_sales_and_stock_factor(admin, world):
+    w = world
+    month = now().strftime("%Y-%m")
+    url = "/api/finance/month/" + month
+    w["clerk"].get(url, expect=403)
+    o = w["clerk"].post("/api/pos/checkout", {"store_id": w["s1"]["id"],
+        "lines": [{"sku_id": w["big"]["id"], "qty": 3}], "payments": [{"method": "cash", "amount": 5400}]})
+    w["clerk"].post(f"/api/orders/{o['id']}/refund", {"lines": [{"order_item_id": o["items"][0]["id"], "qty": 1}]})
+    result = admin.get(url)
+    assert result["missing"] == 1 and result["rows"][0]["due"] is None
+    admin.put(url + "/prices/" + str(w["cup"]["id"]), {"supplier_id": w["cup"]["supplier_id"], "price": 55})
+    result = admin.get(url)
+    r = result["rows"][0]
+    assert (r["sold"], r["returned"], r["net"], r["qty"], result["priced_total"]) == (3, 1, 2, 4, 220)
+    stock = next(s for s in result["stock"] if s["sid"] == w["cup"]["id"])
+    assert stock["closing"] == 996 and stock["delta"] == 0 and stock["transfer"] == 0
+    assert admin.get(url, export=True).content.startswith(b"PK")
+
+
+def test_scheduled_download_and_retry(admin, monkeypatch, gws):
+    from datetime import datetime
+    from app import startup_check
+    from app.routers import finance
+    calls = []
+    monkeypatch.setenv("BILL_AUTO_SYNC", "1")
+    monkeypatch.setattr(startup_check, "is_production", lambda: True)
+    monkeypatch.setattr(finance, "now", lambda: datetime(2026, 12, 5, 10, 15))
+    monkeypatch.setattr(finance.pay, "mode", lambda p: "live")
+
+    def download(gw, day):
+        calls.append((gw.provider, str(day)))
+        if gw.provider == "alipay" and len(calls) <= 6:
+            raise PayError("未生成")
+        if gw.provider == "alipay":
+            return f"完成时间,商户订单号,业务类型,订单金额\n{day},A,交易,5.00".encode()
+        return f"交易时间,商户订单号,交易状态,订单金额\n{day},W,SUCCESS,2.00".encode()
+
+    monkeypatch.setattr(bills, "download", download)
+    url = "/api/finance/daily?day=2026-12-04"
+    finance.scheduled_sync()
+    assert len(calls) == 6 and admin.get(url)["last_auto"]["missing"] == ["alipay"]
+    finance.scheduled_sync()
+    finance.scheduled_sync()
+    assert len(calls) == 9 and admin.get(url)["last_auto"]["issues"] == 2
+    assert admin.get(url)["last_auto"]["missing"] == []
+
+
+def test_alipay_download(monkeypatch):
+    class Ali:
+        provider = "alipay"
+
+        def _call(self, method, params):
+            assert method == "alipay.data.dataservice.bill.downloadurl.query"
+            assert params == {"bill_type": "trade", "bill_date": "2026-12-04"}
+            return {"code": "10000", "bill_download_url": "https://download.alipay.com/test"}
+
+    monkeypatch.setattr(bills, "read_bytes", lambda client, url: b"csv")
+    assert bills.download(Ali(), "2026-12-04") == b"csv"
+
+
+def test_consignment_and_owned_are_separate(admin, world):
+    w = world
+    url = "/api/finance/month/" + now().strftime("%Y-%m")
+    w["clerk"].post("/api/pos/checkout", {"store_id": w["s1"]["id"],
+        "lines": [{"sku_id": w["small"]["id"], "qty": 1}], "payments": [{"method": "cash", "amount": 1000}]})
+    path = url + "/prices/" + str(w["cup"]["id"])
+    admin.put(path, {"supplier_id": w["sup"]["id"], "price": 0, "mode": "owned"})
+    report = admin.get(url, supplier_id=w["sup"]["id"])
+    assert report["rows"][0]["qty"] == 1 and report["rows"][0]["mode"] == "自购"
+    assert report["suppliers"][0]["owned"] == 1 and report["missing"] == report["priced_total"] == 0
+    assert report["docs"][0]["no"]
+    admin.put(path, {"supplier_id": w["sup"]["id"], "price": 25})
+    assert admin.get(url)["suppliers"][0]["due"] == 25

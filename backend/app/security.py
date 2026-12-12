@@ -7,7 +7,7 @@ import secrets
 import time
 
 import jwt
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from .db import get_db
@@ -81,7 +81,7 @@ def _decode(authorization: str | None) -> dict:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "请先登录")
     try:
-        return jwt.decode(authorization[7:], SECRET, algorithms=["HS256"])
+        return jwt.decode(authorization[7:], SECRET, algorithms=["HS256"], options={"require": ["exp"]})
     except jwt.ExpiredSignatureError:
         raise HTTPException(401, "登录已过期，请重新登录")
     except jwt.PyJWTError:
@@ -95,13 +95,16 @@ def _sub(p: dict) -> int:
         raise HTTPException(401, "登录无效，请重新登录")
 
 
-def current_user(authorization: str | None = Header(None), db: Session = Depends(get_db)) -> User:
+def current_user(response: Response, authorization: str | None = Header(None), db: Session = Depends(get_db)) -> User:
     p = _decode(authorization)
     if p.get("kind") != "staff":
         raise HTTPException(401, "请使用员工账号登录")
     user = db.get(User, _sub(p))
     if not user or not user.active or user.token_version != p.get("v"):
         raise HTTPException(401, "账号已停用或密码已修改，请重新登录")
+    if 0 < p["exp"] - time.time() < TOKEN_HOURS * 1800:
+        response.headers["X-New-Token"] = make_token(str(user.id), "staff", user.token_version)
+        response.headers["Cache-Control"] = "no-store"
     return user
 
 

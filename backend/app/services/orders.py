@@ -25,7 +25,7 @@ from .printq import auto_enqueue
 
 PAY_METHODS = {"cash": "现金", "wechat": "微信", "alipay": "支付宝", "other": "其他"}
 STATUS_TEXT = {"awaiting_pay": "待付款", "pending": "待接单", "accepted": "已接单", "completed": "已完成", "cancelled": "已取消"}
-PAY_STATUS_TEXT = {"unpaid": "未收款", "paid": "已收款", "partial_refunded": "部分退款", "refunded": "已退款"}
+PAY_STATUS_TEXT = {"refunding": "退款处理中", "refund_failed": "退款异常待核对", "unpaid": "未收款", "paid": "已收款", "partial_refunded": "部分退款", "refunded": "已退款"}
 
 
 def _no(prefix: str) -> str:
@@ -136,11 +136,12 @@ def build_items(db: Session, lines: list[dict], online: bool) -> list[OrderItem]
         unit_cost = sku.cost if sku.cost is not None else (
             int((Decimal(stock.cost) * Decimal(sku.deduct_qty)).to_integral_value()) if stock else 0)
         items.append(OrderItem(
+            sale_supplier_id=(stock.supplier_id if stock else None) or p.supplier_id,
             product_id=p.id, sku_id=sku.id, product_name=p.name, sku_name=sku.name, unit=p.unit,
             qty=qty, unit_price=sku.price, amount=sku.price * qty, paid_share=sku.price * qty,
             unit_cost=unit_cost, stock_item_id=sku.stock_item_id, deduct_qty=sku.deduct_qty,
             medical_info={k: getattr(p, k) for k in
-                          ("reg_cert_no", "production_license_no", "registrant", "production_address")
+                          ("reg_cert_no", "production_license_no", "registrant", "production_address", "is_device")
                           if getattr(p, k)}))
     return items
 
@@ -211,6 +212,26 @@ def _allocate(items: list[OrderItem], total: int):
         i.paid_share = v
 
 
+def snapshot_batches(db: Session, move, lines):
+    """按原订单行顺序分配实际扣减批次，缺口和无批号数量不虚构批次。"""
+    from .inventory import move_allocs
+    batches = [[b, -q] for b, q in move_allocs(db, [move.id]) if q < 0]
+    for item in lines:
+        if item.stock_item_id != move.stock_item_id:
+            continue
+        left = item.deduct_qty * item.qty
+        used = []
+        for part in batches:
+            qty = min(left, part[1])
+            if qty > 0:
+                used.append({"batch_no": part[0].batch_no, "qty": format(qty.normalize(), "f"),
+                             "expiry": str(part[0].expiry_date or "")})
+                part[1] -= qty
+                left -= qty
+        if used:
+            item.medical_info = {**(item.medical_info or {}), "batches": used}
+
+
 def deduct_stock(db: Session, order: Order, allow_negative: bool, user: User | None):
     if order.stock_deducted:
         return
@@ -220,8 +241,9 @@ def deduct_stock(db: Session, order: Order, allow_negative: bool, user: User | N
         if i.stock_item_id:
             need[i.stock_item_id] += Decimal(i.deduct_qty) * i.qty
     for sid, q in sorted(need.items()):  # 按库存品排序加锁：多台同时卖相同几样时不会互相等成死锁
-        change_stock(db, location_id=loc, stock_item_id=sid, qty=-q, kind="sale", order_id=order.id,
+        move = change_stock(db, location_id=loc, stock_item_id=sid, qty=-q, kind="sale", order_id=order.id,
                      allow_negative=allow_negative, user_id=user.id if user else None)
+        snapshot_batches(db, move, order.items)
     order.stock_deducted = True
 
 
@@ -334,7 +356,9 @@ def pos_checkout(db: Session, user: User, store: Store, lines: list[dict], payme
     exist = _by_request(db, Order, request_id)
     if exist:
         same_request(exist.source == "pos" and exist.store_id == store.id and exist.created_by == user.id
-                     and _qty_map((i.sku_id, i.qty) for i in exist.items)
+                     and exist.remark == remark
+                     and collect_replay_ok(db, exist, user, payments, discount_rate, payable)
+                     and _qty_map((i.sku_id, i.qty) for i in exist.items if i.exchange_id is None)
                      == _qty_map((ln["sku_id"], ln["qty"]) for ln in lines))
         return exist
     order = Order(no=order_no(db, "pos"), source="pos", store_id=store.id, status="completed", remark=remark,
@@ -665,8 +689,9 @@ def exchange(db: Session, order: Order, user: User, returns: list[dict], items: 
     rules = get_setting(db, "rules")
     allow = rules["online_allow_negative"] if order.source == "online" else rules["pos_allow_negative"]
     for sid, q in sorted(new_need.items()):
-        change_stock(db, location_id=store_loc, stock_item_id=sid, qty=-q, kind="exchange_out", order_id=order.id,
+        move = change_stock(db, location_id=store_loc, stock_item_id=sid, qty=-q, kind="exchange_out", order_id=order.id,
                      allow_negative=allow, user_id=user.id)
+        snapshot_batches(db, move, new)
     at = now()
     for i in new:
         i.order_id, i.added_at, i.exchange_id = order.id, at, ex.id
@@ -679,12 +704,16 @@ def exchange(db: Session, order: Order, user: User, returns: list[dict], items: 
         db.add(Payment(order_id=order.id, kind="refund", method=method, amount=-diff, received=-diff,
                        created_by=user.id, refund_id=rf.id, exchange_id=ex.id))
         order.refunded_amount += -diff
+    if diff < 0 and method in ("wechat", "alipay"):
+        db.flush()
+        from .pay.service import refund_order
+        refund_order(db, order, method, -diff, reason or "换货退差", user, rf.id)
     name = lambda n, k: n + ("·" + k if k and k != "默认" else "")
     detail = ("退回 " + "、".join(f"{name(it.product_name, it.sku_name)}×{q}" for it, q, _ in back)
               + ("（完好，回可售库存）" if condition == "good" else "（拆封 / 破损，进残次品库）")
               + "；换出 " + "、".join(f"{name(i.product_name, i.sku_name)}×{i.qty}" for i in new)
               + (f"；补收 {diff / 100:.2f} 元（{PAY_METHODS[method]}）" if diff > 0 else "")
-              + (f"；退还 {-diff / 100:.2f} 元（{PAY_METHODS[method]}）" if diff < 0 else "")
+              + (f"；应退 {-diff / 100:.2f} 元（{PAY_METHODS[method]}）" if diff < 0 else "")
               + ("；差价为 0" if diff == 0 else "") + (f"；原因：{ex.reason}" if ex.reason else ""))
     rf.reason = ("换货 " + ex.no + "：" + detail)[:200]
     log(db, order, "换货", f"{ex.no} {detail}", user)

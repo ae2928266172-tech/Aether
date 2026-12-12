@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from . import db as dbmod
 from . import media
-from .routers import (auth, catalog, customer, orders, pay, print_agent, reports, requisitions, settings, shifts,
+from .routers import (auth, catalog, customer, finance, settlement, orders, pay, print_agent, reports, requisitions, settings, shifts,
                       stores)
 from .seed import init_db
 
@@ -25,6 +25,12 @@ def expire_unpaid_once():
     from .services.pay import online
     with dbmod.SessionLocal() as db:
         return online.expire(db)
+
+
+def check_refunds_once():
+    from .services.pay.service import check_pending
+    with dbmod.SessionLocal() as db:
+        check_pending(db)
 
 
 async def expire_unpaid_loop():
@@ -43,9 +49,31 @@ async def expire_unpaid_loop():
 async def lifespan(app: FastAPI):
     import asyncio
     init_db(dbmod.engine, dbmod.SessionLocal)
+    async def refund_loop():
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await asyncio.to_thread(check_refunds_once)
+            except Exception:
+                import logging
+                logging.getLogger("shouyin").exception("退款轮询失败")
+
+    async def bill_loop():
+        while True:
+            try:
+                await asyncio.to_thread(finance.scheduled_sync)
+            except Exception:
+                import logging
+                logging.getLogger("shouyin").warning("渠道账单同步失败")
+            await asyncio.sleep(3600)
+
+    bills = asyncio.create_task(bill_loop())
+    refunds = asyncio.create_task(refund_loop())
     task = asyncio.create_task(expire_unpaid_loop())
     yield
     task.cancel()
+    refunds.cancel()
+    bills.cancel()
 
 
 app = FastAPI(title="收银系统 API", version="0.1.0", lifespan=lifespan)
@@ -64,7 +92,7 @@ class MarkWrites:
             return await self.app(scope, receive, send)
         # 打印小助手的轮询是 GET，但会写“最后在线时间”、领打印任务，也按写请求处理
         token = dbmod.writing.set(scope["method"] not in ("GET", "HEAD", "OPTIONS")
-                                  or scope["path"].startswith("/api/print-agent/"))
+                                  or scope["path"].startswith(("/api/print-agent/", "/api/pay/pos/txns/")))
         try:
             await self.app(scope, receive, send)
         finally:
@@ -74,7 +102,7 @@ class MarkWrites:
 app.add_middleware(MarkWrites)
 app.include_router(media.router)  # 缩略图要排在 /media 静态目录前面
 
-for r in (auth, catalog, stores, orders, customer, reports, settings, print_agent, requisitions, shifts, pay):
+for r in (auth, catalog, finance, settlement, stores, orders, customer, reports, settings, print_agent, requisitions, shifts, pay):
     app.include_router(r.router)
 
 

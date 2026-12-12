@@ -106,6 +106,9 @@ def put_rules(body: dict, db: Session = Depends(get_db), user: User = Depends(re
             raise HTTPException(400, "备案凭证图片请重新上传")
     from .. import audit
     before = dict(get_setting(db, "rules"))
+    for k in ("company_name", "online_sales_filing_no", "info_service_filing_no"):
+        if k in body:
+            body[k] = str(body[k] or "").strip()[:100]
     v = set_setting(db, "rules", body)
     audit.record(db, user, "业务规则", "业务规则", before, dict(v))
     db.commit()

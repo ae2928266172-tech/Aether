@@ -13,13 +13,15 @@
     if (body instanceof FormData) payload = body;
     else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
     const res = await fetch(url, { method, headers, body: payload });
+    const renewed = res.headers.get('X-New-Token');
+    if (renewed && res.ok && t && token() === t) setToken(renewed);
     if (opts.raw) {
       if (!res.ok) throw new Error('下载失败（' + res.status + '）');
       return res;
     }
     let data = null;
     try { data = await res.json(); } catch (e) {}
-    if (res.status === 401 && !opts.noRedirect) { setToken(''); if (window.onUnauthorized) window.onUnauthorized(); }
+    if (res.status === 401 && token() === t && !opts.noRedirect) { setToken(''); if (window.onUnauthorized) window.onUnauthorized(); }
     if (!res.ok) {
       let msg = data && data.detail;
       if (Array.isArray(msg)) msg = msg.map(d => (d.loc || []).slice(-1)[0] + '：' + d.msg).join('；');

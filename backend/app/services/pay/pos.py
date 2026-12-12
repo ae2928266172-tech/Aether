@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...models import Order, Payment, PayTxn, Store, User
+from ...models import CheckoutLock, Order, Payment, PayTxn, Store, User
 from .. import orders as svc
 from . import PROVIDERS, service
 
@@ -23,18 +23,49 @@ def quote_amount(db: Session, user: User, lines: list[dict], discount_rate, paya
     return o.payable_amount
 
 
+def checkout_lock(db, key):
+    from ..inventory import _insert
+    db.execute(_insert(db)(CheckoutLock).values(id=key).on_conflict_do_nothing(index_elements=["id"]))
+    return db.get(CheckoutLock, key, with_for_update=True)
+
+
+def guard(db: Session, key: str | None, attempt: str | None = None):
+    if not key:
+        return
+    row = checkout_lock(db, key)
+    if attempt and attempt in (row.retired or []):
+        raise HTTPException(409, "该次收款已撤销，请重新发起")
+    if attempt and row.attempt != attempt and db.scalar(select(Order.id).where(Order.request_id == key)):
+        raise HTTPException(409, "本次结算已经开单，请核对原单")
+    if row.attempt and row.attempt != attempt:
+        state = db.scalar(select(PayTxn.status).where(PayTxn.request_id == row.attempt))
+        if state not in ("closed", "failed"):
+            raise HTTPException(409, "本次结算已有交易，请先查单或撤销，勿重复收款")
+    if attempt:
+        row.attempt = attempt
+
+
 def start(db: Session, user: User, store: Store, lines: list[dict], discount_rate, payable, remark: str,
           request_id: str | None, auth_code: str = "", provider: str = "", notify_url: str = "",
-          client_ip: str = "") -> tuple[PayTxn, str]:
+          client_ip: str = "", checkout_id: str | None = None) -> tuple[PayTxn, str]:
     """发起收银在线收款。返回（交易，二维码内容；扫付款码时为空）。同一请求号重发返回原交易。"""
+    checkout_id = checkout_id or request_id
+    if checkout_id and not request_id:
+        raise HTTPException(400, "缺少交易请求号")
+    guard(db, checkout_id, request_id)
     if request_id:
         old = db.scalar(select(PayTxn).where(PayTxn.request_id == request_id))
         if old:
-            svc.same_request(old.created_by == user.id and (old.context or {}).get("store_id") == store.id)
+            ctx = old.context or {}
+            svc.same_request(old.created_by == user.id and ctx.get("store_id") == store.id
+                             and ctx.get("checkout_id", request_id) == checkout_id
+                             and ctx.get("lines") == lines and ctx.get("discount_rate") == discount_rate
+                             and ctx.get("payable") == payable and ctx.get("remark") == remark
+                             and old.scene == ("micropay" if auth_code else "native")
+                             and (bool(auth_code) or old.provider == provider))
             return old, (old.context or {}).get("code_url", "")
     amount = quote_amount(db, user, lines, discount_rate, payable)
-    db.rollback()  # 试算用的临时订单不留
-    ctx = {"kind": "pos", "store_id": store.id, "user_id": user.id, "lines": lines, "discount_rate": discount_rate,
+    ctx = {"kind": "pos", "checkout_id": checkout_id, "store_id": store.id, "user_id": user.id, "lines": lines, "discount_rate": discount_rate,
            "payable": payable, "remark": remark}
     subject = f"{store.name}购物"
     if auth_code:
@@ -60,7 +91,7 @@ def on_paid(db: Session, txn: PayTxn):
         with db.begin_nested():
             o = svc.pos_checkout(db, user, store, ctx["lines"], [{"method": txn.provider, "amount": txn.amount}],
                                  ctx.get("discount_rate"), ctx.get("payable"), ctx.get("remark", ""),
-                                 request_id="PAY" + txn.out_no)
+                                 request_id=ctx.get("checkout_id") or "PAY" + txn.out_no)
             for p in o.payments:
                 if p.kind == "pay":
                     p.pay_txn_id = txn.id

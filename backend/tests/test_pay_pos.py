@@ -163,3 +163,130 @@ def test_disabled_channel(world):
         "store_id": world["s1"]["id"], "lines": [{"sku_id": world["small"]["id"], "qty": 1}], "auth_code": WX_OK})
     assert "尚未开通" in r["detail"]
     pay.reset()
+
+
+def test_single_checkout_blocks_cash_until_closed(admin, world, gws):
+    w = world
+    t = start(w, provider="wechat", request_id="try1", checkout_id="cart")
+    sale = {"store_id": w["s1"]["id"], "lines": [{"sku_id": w["small"]["id"], "qty": 2}],
+            "payments": [{"method": "cash", "amount": 2000}], "request_id": "cart"}
+    w["clerk"].post("/api/pos/checkout", sale, expect=409)
+    w["clerk"].post("/api/pay/pos/start", {**sale, "checkout_id": "cart", "request_id": "try2",
+                                            "provider": "alipay"}, expect=409)
+    w["clerk"].post(f"/api/pay/pos/txns/{t['id']}/close")
+    w["clerk"].post("/api/pos/checkout", sale)
+    assert cups(admin, w) == 98
+    w["clerk"].post("/api/pay/pos/start", {**sale, "checkout_id": "cart", "request_id": "try3",
+                                            "provider": "wechat"}, expect=409)
+
+
+def test_paid_checkout_cannot_switch(admin, world, gws):
+    w = world
+    t = start(w, auth_code=WX_OK, request_id="wx", checkout_id="cart")
+    assert t["order"]
+    w["clerk"].post("/api/pos/checkout", {"store_id": w["s1"]["id"],
+        "lines": [{"sku_id": w["small"]["id"], "qty": 2}],
+        "payments": [{"method": "cash", "amount": 2000}], "request_id": "cart"}, expect=409)
+    assert cups(admin, w) == 98
+
+
+def test_pending_refund_posts_cashflow_once(admin, world, gws):
+    from app.models import Payment
+    from app.services.pay.service import check_refund
+    o = start(world, auth_code=WX_OK)["order"]
+    gws["wechat"].refund = lambda *a: pay.RefundResult("processing")
+    body = {"lines": [{"order_item_id": o["items"][0]["id"], "qty": 2}], "request_id": "slow"}
+    url = f"/api/orders/{o['id']}/refund"
+    for _ in range(2):
+        r = world["clerk"].post(url, body)
+        assert r["order"]["pay_status"] == "refunding" and r["order"]["refunded_amount"] == 0
+        assert r["refund"]["settlement"] == "processing"
+    with dbmod.SessionLocal() as db:
+        rid = db.query(PayRefundTxn).one().id
+        assert db.query(Payment).filter_by(kind="refund").count() == 0
+        gws["wechat"].query_refund = lambda *a: pay.RefundResult("success", "done")
+        for _ in range(2):
+            check_refund(db, rid)
+            db.commit()
+        assert db.query(Payment).filter_by(kind="refund").one().amount == 2000
+    assert world["clerk"].get(f"/api/orders/{o['id']}")["pay_status"] == "refunded"
+    assert cups(admin, world) == 100
+
+
+def test_online_exchange_refunds_only_once_and_checks_manual_collection(world, gws):
+    w = world
+    o = start(w, auth_code=WX_OK)["order"]
+    url = f"/api/orders/{o['id']}/exchange"
+    body = {"returns": [{"order_item_id": o["items"][0]["id"], "qty": 1}],
+            "items": [{"sku_id": w["ice"]["skus"][0]["id"], "qty": 1}], "request_id": "less", "method": "wechat"}
+    for _ in range(2):
+        r = w["clerk"].post(url, body)
+        assert r["settlement"] == "success" and r["exchange"]["diff"] == -500
+    with dbmod.SessionLocal() as db:
+        assert db.query(PayRefundTxn).one().amount == 500
+        assert db.query(PayTxn).one().refunded == 500
+    more = {**body, "request_id": "more", "items": [{"sku_id": w["big"]["id"], "qty": 1}]}
+    w["clerk"].post(url, more, expect=409)
+    assert w["clerk"].post(url, {**more, "confirmed_diff": 800})["exchange"]["diff"] == 800
+
+
+def test_interrupted_after_channel_success_reuses_reserved_number(admin, world, gws):
+    from app.models import RefundIntent
+    from app.db import now
+    w = world
+    o = start(w, auth_code=WX_OK)["order"]
+    gw = gws["wechat"]
+    original = gw.refund
+    calls = []
+
+    def interrupt(*args):
+        calls.append(args[1])
+        result = original(*args)
+        if len(calls) == 1:
+            raise RuntimeError("simulated exit")
+        return result
+
+    gw.refund = interrupt
+    url = f"/api/orders/{o['id']}/refund"
+    body = {"request_id": "interrupted", "method": "wechat",
+            "lines": [{"order_item_id": o["items"][0]["id"], "qty": 1}]}
+    with pytest.raises(RuntimeError, match="simulated exit"):
+        w["clerk"].post(url, body)
+    with dbmod.SessionLocal() as db:
+        assert db.query(RefundIntent).one().out_no == calls[0]
+    assert any(i["no"] == calls[0] for i in admin.get(f"/api/finance/daily?day={now().date()}")["issues"])
+    w["clerk"].post(url, dict(body, method="cash"), expect=409)
+    assert w["clerk"].post(url, body)["order"]["refunded_amount"] == 1000
+    assert len(calls) == 2 and calls[0] == calls[1] and cups(admin, w) == 99
+    with dbmod.SessionLocal() as db:
+        assert db.query(RefundIntent).count() == 0
+
+
+def test_closed_code_late_payment_refunded_without_second_sale(admin, world, gws):
+    from app.services.pay.service import apply_result
+    t = start(world, provider="wechat", request_id="attempt", checkout_id="cart")
+    world["clerk"].post(f"/api/pay/pos/txns/{t['id']}/close")
+    world["clerk"].post("/api/pos/checkout", {"store_id": world["s1"]["id"], "request_id": "cart",
+        "lines": [{"sku_id": world["small"]["id"], "qty": 2}], "payments": [{"method": "cash", "amount": 2000}]})
+    gws["wechat"].trades[t["out_no"]]["status"] = pay.PAID
+    with dbmod.SessionLocal() as db:
+        txn = db.get(PayTxn, t["id"])
+        for _ in range(2):
+            apply_result(db, txn, pay.TradeResult(pay.PAID, t["out_no"], amount=2000))
+        db.commit()
+        assert txn.order_id is None and txn.refunded == 2000 and db.query(PayRefundTxn).count() == 1
+    assert cups(admin, world) == 98
+
+
+def test_recover_does_not_create_second_trade(world, gws):
+    w = world
+    api = w["clerk"]
+    data = {"checkout_id": "basket", "request_id": "lost", "store_id": w["s1"]["id"]}
+    t = start(w, **data, auth_code=WX_OK)
+    assert api.post("/api/pay/pos/recover", data)["order"]["id"] == t["order"]["id"]
+    assert len(gws["wechat"].trades) == 1
+    data.update(checkout_id="cart2", request_id="late")
+    assert api.post("/api/pay/pos/recover", data)["status"] == "closed"
+    api.post("/api/pay/pos/start", dict(data, auth_code=WX_OK,
+        lines=[{"sku_id": w["small"]["id"], "qty": 2}]), expect=409)
+    assert len(gws["wechat"].trades) == 1

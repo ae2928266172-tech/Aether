@@ -31,6 +31,9 @@ DEFAULTS: dict[str, dict] = {
         "public_url": "",
         # 扫码点单首页的经营资质（《医疗器械网络销售质量管理规范》第 11、13、20 条）：
         # 第二类医疗器械经营备案编号（文字显示）、备案凭证图片、售后与投诉电话
+        "company_name": "南京市奥文医疗科技有限公司",
+        "online_sales_filing_no": "",
+        "info_service_filing_no": "",
         "license_no": "",
         "license_image": "",
         "service_phone": "",

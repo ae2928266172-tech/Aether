@@ -8,6 +8,8 @@
 - 交易付成功后依次调用 PAID_HOOKS，由收银 / 扫码点单各自把订单记成已收款。
 """
 import logging
+import hashlib
+from datetime import timedelta
 import secrets
 from collections.abc import Callable
 
@@ -16,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ...db import now
-from ...models import Order, PayRefundTxn, PayTxn, User
+from ...models import Exchange, Order, Payment, PayRefundTxn, PayTxn, Refund, RefundIntent, User
 from . import CLOSED, FAILED, PAID, PAYING, PROVIDERS, PayError, TradeResult, detect_provider, gateway
 
 log = logging.getLogger("shouyin")
@@ -59,9 +61,18 @@ def apply_result(db: Session, txn: PayTxn, r: TradeResult) -> PayTxn:
             txn.status, txn.message = FAILED, f"金额不符：平台 {r.amount} 分，应收 {txn.amount} 分，请人工核对"
             log.error("收款金额不符 %s %s", txn.out_no, txn.message)
             return txn
+        late_pos = txn.status in (CLOSED, FAILED) and (txn.context or {}).get("kind") == "pos"
         txn.status, txn.paid_at = PAID, now()
         txn.trade_no, txn.payer, txn.message = r.trade_no or txn.trade_no, r.payer or txn.payer, ""
         db.flush()
+        if late_pos:
+            # 已允许收银员切换支付方式，迟到的付款不能再开第二张单。
+            try:
+                rt = refund(db, txn, txn.amount, "撤销后迟到付款", None, inline=True)
+                txn.message = "迟到付款已退回" if rt.status == "success" else "迟到付款退款处理中"
+            except HTTPException:
+                txn.message = "迟到付款退款失败，请人工核对"
+            return txn
         for hook in PAID_HOOKS:
             hook(db, txn)
     elif r.status in (FAILED, CLOSED):
@@ -154,6 +165,55 @@ def refundable(db: Session, txn: PayTxn) -> int:
     return txn.amount - int(used or 0) if txn.status == PAID else 0
 
 
+class PrepareRefund(Exception):
+    def __init__(self, txn_id, amount):
+        self.txn_id, self.amount = txn_id, amount
+
+
+def after_sale(db, oid, user, body, run):
+    """先在事务中校验。确需渠道退款才预留单号，再锁单复核、原号发起。
+    本地写入与预留号清除同时提交。网络回包后意外退出时预留号仍然存在。
+    """
+    from ..orders import get_order, once
+    from ...security import check_store_access
+    fingerprint = hashlib.sha256(f"{user.id}:{type(body).__name__}:{body.model_dump_json()}".encode()).hexdigest()
+
+    def lock():
+        order = get_order(db, oid, lock=True)
+        check_store_access(user, order.store_id)
+        intent = db.get(RefundIntent, oid, populate_existing=True)
+        if intent and intent.fingerprint != fingerprint:
+            raise HTTPException(409, "此单另有一笔原路退款待确认，请查对账记录，勿重复退款")
+        return intent
+
+    def apply():
+        intent = lock()
+        result = run()
+        if intent:
+            db.delete(intent)
+        return result
+
+    try:
+        return once(db, apply)
+    except PrepareRefund as request:
+        db.rollback()
+        if not lock():
+            db.add(RefundIntent(order_id=oid, fingerprint=fingerprint, out_no=new_no("R"),
+                                txn_id=request.txn_id, amount=request.amount))
+            db.commit()
+            db.expire_all()
+    try:
+        return once(db, apply)
+    except HTTPException as error:
+        # 仅明确拒绝或未发起的校验失败能释放预留，未知异常保留待核查。
+        db.rollback()
+        intent = lock()
+        if intent and error.status_code in (400, 403, 409, 502):
+            db.delete(intent)
+            db.commit()
+        raise
+
+
 def refund(db: Session, txn: PayTxn, amount: int, reason: str, user: User | None,
            refund_id: int | None = None, inline: bool = False) -> PayRefundTxn:
     """原路退款。
@@ -169,7 +229,18 @@ def refund(db: Session, txn: PayTxn, amount: int, reason: str, user: User | None
     gw = gateway(txn.provider)
     if gw is None:
         raise HTTPException(400, f"{PROVIDERS[txn.provider]}尚未开通，无法原路退款")
-    rt = PayRefundTxn(out_refund_no=new_no("R"), txn_id=txn.id, refund_id=refund_id, amount=amount,
+    if refund_id:
+        intent = db.get(RefundIntent, txn.order_id)
+        if not intent:
+            raise PrepareRefund(txn.id, amount)
+        if intent.txn_id != txn.id or intent.amount != amount:
+            raise HTTPException(409, "退款交易或金额已变化，请重新核对")
+        no = intent.out_no
+    elif inline:
+        no = "R" + hashlib.sha256(f"{txn.out_no}:auto".encode()).hexdigest()[:30]
+    else:
+        no = new_no("R")
+    rt = PayRefundTxn(out_refund_no=no, txn_id=txn.id, refund_id=refund_id, amount=amount,
                       created_by=user.id if user else None)
     db.add(rt)
     db.flush() if inline else db.commit()
@@ -201,15 +272,83 @@ def refund_order(db: Session, order: Order, method: str, amount: int, reason: st
                                                 PayTxn.status == PAID).order_by(PayTxn.id)))
     if not txns:
         return []
-    left, out = amount, []
-    for t in txns:
-        n = min(left, refundable(db, t))
-        if n > 0:
-            out.append(refund(db, t, n, reason, user, refund_id, inline=True))
-            left -= n
-    if left > 0:
-        raise HTTPException(400, f"原路可退金额不足，还差 {left / 100:.2f} 元，请改用其它方式退款")
-    return out
+    # 每笔售后仅允许一笔足额的原交易，避免多个外部请求部分成功。
+    if amount == 0:
+        return []
+    txn = next((t for t in txns if refundable(db, t) >= amount), None)
+    if txn is None:
+        raise HTTPException(400, "单笔原路可退金额不足，请拆分退款或改用其他方式")
+    rt = refund(db, txn, amount, reason, user, refund_id, inline=True)
+    payment = db.scalar(select(Payment).where(Payment.refund_id == refund_id))
+    if rt.status == "success":
+        payment.pay_txn_id = txn.id
+    else:
+        # 退货已收回，库存只回补一次。通道确认前不计入资金报表。
+        db.delete(payment)
+        db.get(Refund, refund_id).settlement = "processing"
+        order.refunded_amount -= amount
+        order.pay_status = "refunding"
+        from ..orders import log as record
+        record(db, order, "退款处理中", f"等待通道确认 {amount / 100:.2f} 元", user)
+    db.flush()
+    return [rt]
+
+
+def check_refund(db: Session, rid: int):
+    rt = db.scalar(select(PayRefundTxn).where(PayRefundTxn.id == rid).with_for_update())
+    if not rt or rt.status != "processing":
+        return
+    txn = db.get(PayTxn, rt.txn_id, with_for_update=True)
+    gw = gateway(txn.provider)
+    rt.checked_at = now()
+    if not gw:
+        rt.message = "通道未配置"
+        return
+    try:
+        result = gw.query_refund(txn.out_no, rt.out_refund_no, rt.amount)
+    except PayError as e:
+        rt.message = str(e)[:200]
+        return
+    rt.message = (result.message or "")[:200]
+    if result.status not in ("success", "failed"):
+        return
+    rt.status, rt.finished_at = result.status, now()
+    rt.refund_no = result.refund_no or rt.refund_no
+    if rt.status == "success":
+        txn.refunded += rt.amount
+    if not rt.refund_id:
+        return
+    rf = db.get(Refund, rt.refund_id)
+    if rf.settlement != "processing":  # 旧版本已记过现金流，不能重记
+        return
+    from ..orders import get_order, log as record
+    order = get_order(db, rf.order_id, lock=True)
+    rf.settlement = rt.status
+    if rt.status == "failed":
+        order.pay_status = "refund_failed"
+        record(db, order, "退款异常", "渠道退款未成功，请核对原单")
+        return
+    xid = db.scalar(select(Exchange.id).where(Exchange.refund_id == rf.id))
+    db.add(Payment(order_id=order.id, kind="refund", method=txn.provider, amount=rt.amount, received=rt.amount,
+                   created_by=rt.created_by, refund_id=rf.id, exchange_id=xid, pay_txn_id=txn.id))
+    order.refunded_amount += rt.amount
+    order.pay_status = ("refunded" if all(i.refunded_qty == i.qty for i in order.items)
+                        else "partial_refunded" if not xid else "paid")
+    record(db, order, "退款成功", f"通道已确认 {rt.amount / 100:.2f} 元")
+
+
+def check_pending(db: Session):
+    ids = db.scalars(select(PayRefundTxn.id).where(PayRefundTxn.status == "processing",
+        (PayRefundTxn.checked_at.is_(None)) | (PayRefundTxn.checked_at <= now() - timedelta(minutes=1)))
+        .order_by(PayRefundTxn.checked_at.asc().nulls_first(), PayRefundTxn.id).limit(50)).all()
+    db.rollback()
+    for rid in ids:
+        try:
+            check_refund(db, rid)
+            db.commit()
+        except Exception:
+            db.rollback()
+            log.exception("退款查单失败 id=%s", rid)
 
 
 def txn_out(t: PayTxn) -> dict:

@@ -123,6 +123,8 @@ const Products = {
 
         <div class="form-section">详细资料</div>
         <el-row :gutter="12">
+          <el-col :span="12"><el-form-item label="医疗器械"><el-switch v-model="form.is_device"/></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="注册证图片"><image-drop v-model="form.reg_cert_image" :size="96" hint="上传注册证"/></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="注册证号"><el-input v-model="form.reg_cert_no" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="生产许可证号"><el-input v-model="form.production_license_no" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="注册人"><el-input v-model="form.registrant" /></el-form-item></el-col>
@@ -162,7 +164,7 @@ const Products = {
       Object.keys(form).forEach(k => delete form[k]);
       Object.assign(form, row ? JSON.parse(JSON.stringify(row)) : {
         name: '', code: '', mnemonic: '', category_ids: [], min_qty: '', max_qty: '', area_limited: false, area_ids: [], unit: '件', image: '', description: '', online_visible: true, active: true,
-        reg_cert_no: '', production_license_no: '', registrant: '', production_address: '', supplier_id: null, skus: [] });
+        is_device: false, reg_cert_image: '', reg_cert_no: '', production_license_no: '', registrant: '', production_address: '', supplier_id: null, skus: [] });
       form.skus = row ? form.skus.map(s => ({ ...s, price_y: yuan(s.price), cost_y: s.cost == null ? '' : yuan(s.cost) })) : [blankSku()];
       form._name0 = row ? row.name : ''; form._mn0 = row ? row.mnemonic : '';
       if (row) { form.min_qty = row.min_qty || ''; form.max_qty = row.max_qty || ''; form.area_ids = row.area_ids || []; form.category_ids = row.category_ids || []; }
@@ -502,7 +504,7 @@ const Inventory = {
   <template v-if="view === 'inventory'">
     <div class="stats">
       <div class="stat"><div class="k">库存品</div><div class="v">{{rows.length}}</div></div>
-      <div class="stat"><div class="k">库存为 0 或负数</div><div class="v" :style="lowCount ? 'color:var(--danger)' : ''">{{lowCount}}</div></div>
+      <div class="stat"><div class="k">可售库存为 0 或负数</div><div class="v" :style="lowCount ? 'color:var(--danger)' : ''">{{lowCount}}</div></div>
       <div class="stat clickable" :class="{on: onlyLow}" :title="onlyLow ? '点击看全部' : '点击只看这些'" @click="onlyLow = !onlyLow"><div class="k">低于预警量</div><div class="v" :style="alertCount ? 'color:var(--warn)' : ''">{{alertCount}}</div></div>
     </div>
     <div class="panel">
@@ -517,6 +519,9 @@ const Inventory = {
       <el-table-column label="预警量" min-width="90" align="right"><template #default="{row}">{{ row.alert_qty == null ? '–' : fmtN(row.alert_qty) }}</template></el-table-column>
       <el-table-column label="当前库存" min-width="110" align="right"><template #default="{row}">
         <b class="money" :style="row.current <= 0 ? 'color:var(--danger)' : ''">{{fmtN(row.current)}}</b></template></el-table-column>
+      <el-table-column label="其中已过期" min-width="110" align="right"><template #default="{row}">
+        <span v-if="+row.expired_qty" style="color:var(--danger);cursor:pointer" @click="openBatches()">{{fmtN(row.expired_qty)}} ›</span><span v-else class="muted">–</span>
+      </template></el-table-column>
     </el-table>
     </div>
   </template>
@@ -565,6 +570,7 @@ const Inventory = {
         <el-table-column prop="unit" label="单位" width="60" />
         <el-table-column label="来源现有" width="90"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
         <el-table-column :label="doc.kind==='adjust' ? '实盘数' : '数量'" width="110"><template #default="{row}"><el-input v-model="row.qty" size="small" :placeholder="doc.kind==='adjust' ? '不盘' : '不处理'" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" width="63"><template #default="{row}"><el-button link type="primary" @click="openPack(row)">换算</el-button></template></el-table-column>
         <el-table-column v-if="doc.kind==='in'" label="批号" width="110"><template #default="{row}"><el-input v-model="row.batch_no" size="small" /></template></el-table-column>
         <el-table-column v-if="doc.kind==='in'" label="生产日期" width="140"><template #default="{row}"><el-date-picker v-model="row.production_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:124px" placeholder="选填" /></template></el-table-column>
         <el-table-column v-if="doc.kind==='in'" label="有效期至" width="140"><template #default="{row}"><el-date-picker v-model="row.expiry_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:124px" placeholder="选填" /></template></el-table-column>
@@ -602,9 +608,32 @@ const Inventory = {
       </el-table>
       <template #footer><el-button @click="ffDlg=false">取消</el-button><el-button type="primary" :loading="saving" @click="submitFulfill">确认调拨</el-button></template>
     </el-dialog>
+    <el-dialog v-model="pack.open" title="包装数量换算" width="450px" append-to-body>
+      <template v-if="pack.row">
+        <p>{{pack.row.name}} · 基本单位 {{pack.row.unit}}，无此包装层级填 1。进价仍按基本单位填写。</p>
+        <el-form label-width="130px">
+          <el-form-item v-for="(label,i) in pack.labels" :key="label" :label="label"><el-input v-model="pack.values[i]" :placeholder="label" inputmode="decimal"/></el-form-item>
+        </el-form>
+        <b>换算结果 {{packed ?? '请检查输入'}} {{pack.row.unit}}</b>
+      </template>
+      <template #footer><el-button @click="pack.open=false">取消</el-button><el-button type="primary" :disabled="!packed" @click="pack.row.qty=String(packed);pack.open=false">填入数量</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="trace.open" :title="'批号追溯 · '+trace.no" width="85%" append-to-body>
+      <el-button @click="downloadTrace">导出流水</el-button>
+      <h4>各地点结余</h4>
+      <el-table :data="trace.balances" max-height="220">
+        <el-table-column v-for="(title,key) in {location_name:'地点',name:'库存品',expiry_date:'有效期至',qty:'结余',unit:'单位'}" :key="key" :prop="key" :label="title"/>
+      </el-table>
+      <h4>进销存记录</h4>
+      <el-table :data="trace.moves" max-height="360">
+        <el-table-column v-for="(title,key) in {time:'时间',location:'地点',name:'库存品',kind:'业务',qty:'变动',no:'原单号',note:'备注'}" :key="key" :prop="key" :label="title"/>
+      </el-table>
+    </el-dialog>
     <dlg-page v-model="bDlg" :inline="view === 'batches'" title="批次 / 有效期" width="900px" top="6vh">
       <div class="toolbar">
         <el-select v-model="bq.location_id" placeholder="全部地点" clearable style="width:160px" @change="loadBatches"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select>
+        <el-input v-model.trim="trace.input" style="width:180px" placeholder="输入完整批号" @keyup.enter="lookupBatch"/>
+        <el-button type="primary" @click="lookupBatch" :loading="trace.busy" :disabled="!trace.input">追溯批号</el-button>
         <el-checkbox v-model="bq.onlyNear">只看 {{expiryDays}} 天内到期</el-checkbox>
       </div>
       <el-table :data="bq.onlyNear ? batches.filter(b => nearExp(b.expiry_date)) : batches" :max-height="view === 'batches' ? undefined : 520">
@@ -615,8 +644,19 @@ const Inventory = {
         <el-table-column label="有效期至" width="170"><template #default="{row}">{{row.expiry_date || '—'}}
           <el-tag v-if="nearExp(row.expiry_date)" :type="row.expired ? 'danger' : 'warning'" size="small" style="margin-left:4px">{{ expText(row.expiry_date) }}</el-tag></template></el-table-column>
         <el-table-column label="剩余" width="90" align="right"><template #default="{row}"><b>{{row.qty}}</b> {{row.unit}}</template></el-table-column>
+        <el-table-column label="过期处理" width="190"><template #default="{row}"><template v-if="row.expired">
+          <el-button link type="danger" @click="writeOff(row)">从库存扣除</el-button>
+          <el-button link type="primary" @click="openRedate(row)">换新日期</el-button></template></template></el-table-column>
       </el-table>
     </dlg-page>
+    <el-dialog v-model="redate.open" title="换新日期" width="420px" append-to-body>
+      <p v-if="redate.row" style="margin-top:0">{{redate.row.name}} · 批号 {{redate.row.batch_no || '无'}} · {{redate.row.location_name}}，数量 {{redate.row.qty}} {{redate.row.unit}} 不变。</p>
+      <el-form label-width="90px">
+        <el-form-item label="生产日期"><el-date-picker v-model="redate.production_date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+        <el-form-item label="有效期至"><el-date-picker v-model="redate.expiry_date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="redate.open=false">取消</el-button><el-button type="primary" :loading="redate.busy" :disabled="!redate.expiry_date" @click="saveRedate">保存</el-button></template>
+    </el-dialog>
     <dlg-page v-if="view !== 'docs' || docTab === 'docs'" v-model="lDlg" :inline="view === 'docs'" :title="view === 'docs' ? '' : '出入库单据'" width="980px" top="4vh">
       <div class="toolbar">
         <el-select v-model="lq.kind" placeholder="全部类型" clearable style="width:110px" @change="loadDocs"><el-option v-for="(t, k) in kindText" :key="k" :label="t" :value="k" /></el-select>
@@ -675,8 +715,38 @@ const Inventory = {
     const daysTo = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
     const nearExp = (d) => !!d && daysTo(d) <= expiryDays.value;
     const expText = (d) => { const n = daysTo(d); return n < 0 ? '已过期 ' + (-n) + ' 天' : (n === 0 ? '今天到期' : n + ' 天后到期'); };
+    const pack = reactive({open:false,row:null,values:[],labels:['箱数','每箱盒数','每盒包数','每包基本单位数','散装基本单位数']});
+    const openPack = row => Object.assign(pack, {row,open:true,values:['1','1','1','1','0']});
+    const packed = computed(() => {
+      if (pack.values.length !== 5 || !pack.values.every((v,i)=> (i===4 ? /^\d+(\.\d{1,3})?$/ : /^\d+$/).test(v))) return null;
+      const [a,b,c,d,e]=pack.values.map(Number);
+      const n=a*b*c*d*1000+Math.round(e*1000);
+      return b && c && d && Number.isSafeInteger(n) ? n/1000 : null;
+    });
+    const trace = reactive({open:false,busy:false,input:'',no:'',balances:[],moves:[]});
+    const lookupBatch = async () => {
+      if (!trace.input || trace.busy) return;
+      const no=trace.input;
+      trace.busy=true;
+      try { Object.assign(trace, await api.get('/api/batch-trace',{batch_no:no}), {open:true,no}); }
+      catch(e) { err(e); } finally { trace.busy=false; }
+    };
+    const downloadTrace = () => api.download('/api/batch-trace',{batch_no:trace.no}).catch(err);
     const loadBatches = async () => { try { batches.value = await api.get('/api/stock-batches', { location_id: bq.location_id || undefined }); } catch (e) { err(e); } };
     const openBatches = () => { bq.location_id = loc.value; bDlg.value = true; loadBatches(); };
+    // 过期批次：从库存扣除（自动开报损出库单）或换新日期（数量不变）
+    const writeOff = async (row) => {
+      try { await ElMessageBox.confirm(`${Shouyin.esc(row.name)} 批号 ${Shouyin.esc(row.batch_no || '无')}（${Shouyin.esc(row.location_name)}）已过期的 ${row.qty} ${Shouyin.esc(row.unit || '')} 将报损出库，从库存扣除。确定吗？`, '从库存扣除', { type: 'warning', dangerouslyUseHTMLString: true }); } catch (e) { return; }
+      try { const d = await api.post('/api/stock-batches/' + row.id + '/write-off'); ok('已扣除，报损单 ' + d.no); loadBatches(); if (typeof load === 'function') load(); } catch (e) { err(e); }
+    };
+    const redate = reactive({ open: false, busy: false, row: null, production_date: null, expiry_date: null });
+    const openRedate = (row) => Object.assign(redate, { open: true, row, production_date: row.production_date, expiry_date: null });
+    const saveRedate = async () => {
+      redate.busy = true;
+      try { await api.post('/api/stock-batches/' + redate.row.id + '/redate', { production_date: redate.production_date || null, expiry_date: redate.expiry_date });
+        ok('日期已更新'); redate.open = false; loadBatches(); if (typeof load === 'function') load(); }
+      catch (e) { err(e); } finally { redate.busy = false; }
+    };
     const splitLine = (r) => { const i = doc.lines.indexOf(r); doc.lines.splice(i + 1, 0, { ...r, key: r.key + '-' + (++lineSeq), qty: '', batch_no: '', production_date: null, expiry_date: null, split: true }); };
     // 单据弹窗只渲染一页（每行有输入框和日期框，800 多行一次全渲染会卡几十秒）；搜索、只看已填在全部行上筛选
     const dq = ref(''), dFilled = ref(false), dPage = ref(1), dSize = 50, dLoading = ref(false), dTable = ref(null), dqInput = ref(null);
@@ -829,7 +899,7 @@ const Inventory = {
       else if (props.view === 'docs') { let k = ''; try { k = sessionStorage.getItem('stockKind'); } catch (e) {} if (k === 'docs') { docTab.value = 'docs'; openDocs(); } else openLedger(); }
       try { sessionStorage.removeItem('stockKind'); } catch (e) {}
     });
-    return { reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
+    return { writeOff, redate, openRedate, saveRedate, pack, packed, openPack, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
       docTab, openLedger, docInline, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
   },
 };
@@ -934,8 +1004,8 @@ const Orders = {
 };
 
 // ---------------- 图表（纯 HTML/SVG，不引第三方库） ----------------
-const PAY_COLORS = { wechat: '#165dff', alipay: '#14c9c9', cash: '#f7ba1e', other: '#c9cdd4' };  // 按后台设计稿配色
-const CHART_COLORS = ['#0071e3', '#34c759', '#ff9500', '#af52de', '#8e8e93', '#5ac8fa'];
+const PAY_COLORS = { wechat: '#0088FF', alipay: '#00C0E8', cash: '#34C759', other: '#AEAEB2' };  // Lenso UI iOS 27 系统色板
+const CHART_COLORS = ['#0088FF', '#34C759', '#FF8D28', '#00C0E8', '#8E8E93', '#6155F5'];
 const niceMax = (v) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; };
 // 柱状图：items = [{ label, value, tip }]；悬停显示数值，最高的一根和悬停的一根用主色
 const BarChart = {
@@ -997,14 +1067,14 @@ const LineChart = {
   template: `
   <div class="line-chart" @mouseleave="hover = -1">
     <svg :viewBox="'0 0 640 ' + height" role="img" aria-label="走势图" @mousemove="move">
-      <defs><linearGradient id="lc-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#165DFF" stop-opacity=".2" /><stop offset="1" stop-color="#165DFF" stop-opacity="0" /></linearGradient></defs>
-      <g stroke="#EEF0F3"><line v-for="t in ticks" :key="t.y" x1="44" :y1="t.y" x2="630" :y2="t.y" /></g>
-      <g font-size="11" fill="#4E5969" text-anchor="end"><text v-for="t in ticks" :key="'t' + t.y" x="36" :y="t.y + 4">{{t.label}}</text></g>
+      <defs><linearGradient id="lc-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0088FF" stop-opacity=".16" /><stop offset="1" stop-color="#0088FF" stop-opacity="0" /></linearGradient></defs>
+      <g stroke="#EFEFF4"><line v-for="t in ticks" :key="t.y" x1="44" :y1="t.y" x2="630" :y2="t.y" /></g>
+      <g font-size="11" fill="#737378" text-anchor="end"><text v-for="t in ticks" :key="'t' + t.y" x="36" :y="t.y + 4">{{t.label}}</text></g>
       <path v-if="pts.length > 1" :d="area" fill="url(#lc-area)" />
-      <path v-if="pts.length > 1" :d="line" fill="none" stroke="#165DFF" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
-      <line v-if="hover >= 0" :x1="pts[hover].x" :x2="pts[hover].x" y1="20" :y2="base" stroke="#C9CDD4" stroke-dasharray="3 3" />
-      <circle v-for="(p, i) in pts" :key="i" v-show="pts.length <= 31 || i === hover" :cx="p.x" :cy="p.y" :r="i === hover ? 4.5 : 3" fill="#fff" stroke="#165DFF" stroke-width="2" />
-      <g font-size="10.5" fill="#4E5969" text-anchor="middle"><text v-for="(p, i) in pts" :key="'x' + i" v-show="showLabel(i)" :x="p.x" :y="base + 22">{{p.label}}</text></g>
+      <path v-if="pts.length > 1" :d="line" fill="none" stroke="#0088FF" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+      <line v-if="hover >= 0" :x1="pts[hover].x" :x2="pts[hover].x" y1="20" :y2="base" stroke="#C7C7CC" stroke-dasharray="3 3" />
+      <circle v-for="(p, i) in pts" :key="i" v-show="pts.length <= 31 || i === hover" :cx="p.x" :cy="p.y" :r="i === hover ? 4.5 : 3" fill="#fff" stroke="#0088FF" stroke-width="2" />
+      <g font-size="10.5" fill="#737378" text-anchor="middle"><text v-for="(p, i) in pts" :key="'x' + i" v-show="showLabel(i)" :x="p.x" :y="base + 22">{{p.label}}</text></g>
     </svg>
     <div v-if="hover >= 0" class="lc-tip" :style="{left: pts[hover].x / 6.4 + '%', top: pts[hover].y / height * 100 + '%'}"><b>{{fmt(items[hover].value)}}</b><span>{{items[hover].tip || items[hover].label}}</span></div>
   </div>`,
@@ -1044,7 +1114,7 @@ const HeatMap = {
     const hours = computed(() => { let a = 8, b = 20; (props.heat || []).forEach(r => r.forEach((v, h) => { if (v) { a = Math.min(a, h); b = Math.max(b, h); } }));
       return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
     const max = computed(() => Math.max(1, ...(props.heat || []).flat()));
-    const color = (v) => !v ? '#f2f3f5' : `rgba(22, 93, 255, ${(.08 + .85 * Math.min(1, v / max.value)).toFixed(2)})`;
+    const color = (v) => !v ? '#F2F2F7' : `rgba(0, 136, 255, ${(.10 + .84 * Math.min(1, v / max.value)).toFixed(2)})`;
     return { days, hours, max, color };
   },
 };
@@ -1445,6 +1515,9 @@ const Rules = {
       <el-form-item label="小程序下单必须填位置"><el-switch v-model="f.online_location_required" /></el-form-item>
       <el-form-item label="退款期限">收款后 <el-input-number v-model="f.refund_days" :min="0" :max="3650" style="margin:0 8px" /> 天内可退<span class="muted" style="margin-left:8px">0 为不限，管理员不受限</span></el-form-item>
       <el-form-item label="临期提醒"><el-input-number v-model="f.expiry_alert_days" :min="0" :max="3650" /><span style="margin-left:8px">天内到期</span></el-form-item>
+      <el-form-item label="经营企业"><el-input v-model="f.company_name"/></el-form-item>
+      <el-form-item label="网络销售备案编号"><el-input v-model="f.online_sales_filing_no"/></el-form-item>
+      <el-form-item label="信息服务备案编号"><el-input v-model="f.info_service_filing_no"/></el-form-item>
       <el-form-item label="医疗器械经营备案编号"><el-input v-model="f.license_no" placeholder="第二类医疗器械经营备案编号" /></el-form-item>
       <el-form-item label="备案凭证图片">
         <el-image v-if="f.license_image" :src="f.license_image" style="width:90px;height:90px;margin-right:10px" fit="contain" />
@@ -1717,6 +1790,8 @@ const MENU = [
   ['dashboard', '经营概览', 'reports', Dashboard, '经营', 'home', '今天和本月的营收、待处理订单'],
   ['orders', '订单', 'reports', Orders, '经营', 'receipt', '所有门店的收银单和小程序订单'],
   ['revenue', '营收报表', 'reports', Revenue, '经营', 'chart', '按门店、日 / 周 / 月统计，可导出'],
+  ['dailyFinance', '收款对账', 'reports', FinancePage(false), '经营', 'check', '渠道账单、异常核查、交班差异'],
+  ['monthlyFinance', '供应商月结', 'reports', FinancePage(true), '经营', 'chart', '净销量、退换、实际扣减量和结算单价'],
   ['shifts', '交班记录', 'reports', Shifts, '经营', 'clock', '每个收银员每一班的收款、备用金、现金差额'],
   ['productSales', '商品销售核对', 'reports', ProductSales, '经营', 'check', '按商品或按分类查卖了多少，展开看逐单明细'],
   ['inventory', '库存总览', 'inventory', Inventory, '库存', 'warehouse', '仓库和各门店的实时库存与预警'],
@@ -1758,7 +1833,7 @@ const App = {
     <div class="aside">
       <div class="brand"><span class="mark">AW</span><div>{{shop.name || '收银系统'}}<small>收银系统 · 后台管理</small></div></div>
       <label class="nav-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input ref="navQ" v-model="navKw" placeholder="搜索菜单" @keyup.enter="navGo"><kbd>Ctrl K</kbd></label>
+        <input ref="navQ" v-model="navKw" placeholder="搜索菜单" @keyup.enter="navGo"></label>
       <div class="nav">
         <template v-for="g in navGroups" :key="g">
           <div class="group">{{g}}</div>
@@ -1769,9 +1844,11 @@ const App = {
     </div>
     <div class="main">
       <div class="topbar">
-        <div v-if="tab === 'dashboard'" class="title hello">{{greet}}，{{user.display_name || user.username}}<small>{{dateText}}</small></div>
-        <div v-else class="title">{{cur[1]}}</div>
-        <div class="who"><a class="pill" href="/web/store/"><span class="ico" v-html="icon('cart')"></span>门店工作台</a>
+        <div v-if="tab === 'dashboard'" class="title hello">经营概览<small>{{dateText}} · 各门店今日经营实时汇总</small></div>
+        <div v-else class="title">{{cur[1]}}<small>{{cur[6]}}</small></div>
+        <div class="who">
+          <a class="pill ghost" href="/web/m/"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg></span>手机管理</a>
+          <a class="pill" href="/web/store/"><span class="ico" v-html="icon('cart')"></span>门店工作台</a>
           <el-dropdown @command="c => c === 'pw' ? changePw() : logout()">
             <span class="me"><span class="avatar">{{(user.display_name || user.username).slice(0,1)}}</span><span><small>{{user.role_name}}</small>{{user.display_name || user.username}}</span></span>
             <template #dropdown><el-dropdown-menu><el-dropdown-item disabled>{{user.role_name}}</el-dropdown-item><el-dropdown-item command="pw">修改密码</el-dropdown-item><el-dropdown-item command="out" divided>退出登录</el-dropdown-item></el-dropdown-menu></template>

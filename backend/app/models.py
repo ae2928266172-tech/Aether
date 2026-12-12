@@ -164,6 +164,8 @@ class Product(Base, TimestampMixin):
     image: Mapped[str] = mapped_column(String(300), default="")
     description: Mapped[str] = mapped_column(Text, default="")
     # 医疗器械等详细资料
+    is_device: Mapped[bool] = mapped_column(Boolean, default=False)
+    reg_cert_image: Mapped[str] = mapped_column(String(300), default="")
     reg_cert_no: Mapped[str] = mapped_column(String(100), default="")          # 注册证号 / 备案号
     production_license_no: Mapped[str] = mapped_column(String(100), default="")  # 生产许可证号
     registrant: Mapped[str] = mapped_column(String(200), default="")           # 注册人 / 备案人
@@ -433,6 +435,7 @@ class OrderNoCounter(Base):
 
 class OrderItem(Base):
     __tablename__ = "order_items"
+    sale_supplier_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
@@ -477,6 +480,7 @@ class Payment(Base):
 
 class Refund(Base):
     __tablename__ = "refunds"
+    settlement: Mapped[str] = mapped_column(String(12), default="success")
     id: Mapped[int] = mapped_column(primary_key=True)
     no: Mapped[str] = mapped_column(String(32), unique=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
@@ -604,6 +608,7 @@ class PayTxn(Base):
 class PayRefundTxn(Base):
     """一笔原路退款。status：processing 退款中 / success 已到账 / failed 失败。"""
     __tablename__ = "pay_refund_txns"
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     out_refund_no: Mapped[str] = mapped_column(String(32), unique=True)
     txn_id: Mapped[int] = mapped_column(ForeignKey("pay_txns.id"), index=True)
@@ -615,3 +620,53 @@ class PayRefundTxn(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class CheckoutLock(Base):
+    """同一购物车的现金和多次在线尝试共用一把持久锁。"""
+    __tablename__ = "checkout_locks"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempt: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    retired: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+
+class ChannelBill(Base):
+    __tablename__ = "channel_bills"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    entries: Mapped[list] = mapped_column(JSON)
+    source: Mapped[str] = mapped_column(String(10), default="接口")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class MonthlyPrice(Base):
+    __tablename__ = "monthly_prices"
+    mode: Mapped[str] = mapped_column(String(20), default="consignment")
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    price: Mapped[int] = mapped_column(Integer)
+
+
+class DailyReview(Base):
+    __tablename__ = "daily_reviews"
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime)
+    summary: Mapped[dict] = mapped_column(JSON)
+
+
+class ReviewNote(Base):
+    __tablename__ = "review_notes"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    note: Mapped[str] = mapped_column(String(300))
+    operator: Mapped[str] = mapped_column(String(50))
+    updated: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RefundIntent(Base):
+    """调用外部退款前单独持久化。异常中断后只允许同一售后继续。"""
+    __tablename__ = "refund_intents"
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    out_no: Mapped[str] = mapped_column(String(40), unique=True)
+    txn_id: Mapped[int] = mapped_column(ForeignKey("pay_txns.id"))
+    amount: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

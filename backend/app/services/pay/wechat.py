@@ -181,11 +181,21 @@ class WechatGateway(Gateway):
         code, d = self._v3("POST", "/v3/refund/domestic/refunds", {
             "out_trade_no": out_no, "out_refund_no": out_refund_no, "reason": reason[:80],
             "amount": {"refund": amount, "total": total, "currency": "CNY"}})
+        if code >= 500 or code in (408, 429):
+            raise PayError("微信退款结果待查")
         if code >= 300:
             return RefundResult("failed", message=self._err(d))
-        status = {"SUCCESS": "success", "PROCESSING": "processing"}.get(d.get("status", ""), "failed")
+        status = {"SUCCESS": "success", "CLOSED": "failed"}.get(d.get("status"), "processing")
         return RefundResult(status, refund_no=d.get("refund_id", ""),
                             message="" if status != "failed" else "退款异常，请到微信支付商户平台处理")
+
+    def query_refund(self, out_no, refund_no, amount):
+        code, d = self._v3("GET", f"/v3/refund/domestic/refunds/{refund_no}")
+        if (code != 200 or d.get("out_trade_no") != out_no or d.get("out_refund_no") != refund_no
+                or (d.get("amount") or {}).get("refund") != amount):
+            raise PayError("微信退款查询未匹配到本笔退款")
+        state = {"SUCCESS": "success", "CLOSED": "failed"}.get(d.get("status"), "processing")
+        return RefundResult(state, d.get("refund_id", ""), d.get("status", ""))
 
     def parse_notify(self, headers, body):
         text = body.decode("utf-8")

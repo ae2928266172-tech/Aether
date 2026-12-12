@@ -169,6 +169,8 @@ class ProductIn(BaseModel):
     unit: str = "件"
     image: str = ""
     description: str = ""
+    is_device: bool = False
+    reg_cert_image: str = Field("", max_length=300)
     reg_cert_no: str = ""
     production_license_no: str = ""
     registrant: str = ""
@@ -191,6 +193,10 @@ def _cat_ids(body: ProductIn) -> list[int]:
 
 
 def _check_product(db: Session, body: ProductIn, pid: int | None):
+    if body.reg_cert_image and not body.reg_cert_image.startswith("/media/"):
+        raise HTTPException(400, "请重新上传注册证图片")
+    if body.is_device and not all(s.strip() for s in (body.reg_cert_no, body.registrant, body.reg_cert_image)):
+        raise HTTPException(400, "医疗器械请填写注册证号、注册人并上传注册证图片")
     for cid in _cat_ids(body):
         if not db.get(Category, cid):
             raise HTTPException(400, "分类不存在")
@@ -282,9 +288,9 @@ def _export_products(products: list[Product]):
                          s["barcode"], yuan(s["price"]), yuan(s["cost"]), s["stock_item_name"] or "", s["deduct_qty"],
                          d["supplier_name"] or "", "是" if d["online_visible"] else "否",
                          "启用" if d["active"] and s["active"] else "停用", d["reg_cert_no"],
-                         d["production_license_no"], d["registrant"], d["production_address"]])
+                         d["production_license_no"], d["registrant"], d["production_address"], "是" if p.is_device else "否"])
     header = ["商品名称", "货号", "助记码", "分类", "单位", "规格", "条码", "售价", "成本", "库存品", "扣减量", "供应商",
-              "小程序可见", "状态", "注册证号 / 备案号", "生产许可证号", "注册人 / 备案人", "生产地址"]
+              "小程序可见", "状态", "注册证号 / 备案号", "生产许可证号", "注册人 / 备案人", "生产地址", "医疗器械"]
     return _xlsx("商品资料", header, rows, "商品资料")
 
 

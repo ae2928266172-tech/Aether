@@ -181,3 +181,35 @@ def test_license_info_on_h5(client, admin, world):
     admin.req("PUT", "/api/settings/rules", 400, json={"license_image": "https://evil.com/a.png"})
     menu = client.get(f"/api/customer/menu/{world['a1']['code']}").json()
     assert any(p.get("reg_cert_no") == "苏械备20230001" for p in menu["products"])
+
+
+def test_online_complete_after_accept_only(client, world, gws):
+    c, o = place(client, world)
+    clerk = world["clerk"]
+    url = f"/api/orders/{o['id']}"
+    clerk.post(url + "/complete", expect=409)
+    pay_mock(c, o)
+    clerk.post(url + "/complete", expect=409)
+    clerk.post(url + "/accept")
+    for _ in range(2):
+        result = clerk.post(url + "/complete")
+        assert result["status"] == "completed" and len(result["payments"]) == 1
+    assert clerk.get("/api/orders", status="accepted", pay_status="unpaid")["total"] == 0
+
+
+def test_device_products_sold_online_with_snapshot(client, admin, world):
+    body = {"name": "测试器械", "is_device": True, "skus": [{"price": 123}]}
+    admin.post("/api/products", body, expect=400)
+    p = admin.post("/api/products", {**body, "reg_cert_no": "test", "registrant": "厂商",
+                                     "reg_cert_image": "/media/test.jpg"})
+    code = world["a1"]["code"]
+    url = f"/api/customer/menu/{code}"
+    # 器械不设线上销售开关：标了器械照常上架、下单
+    assert any(x["id"] == p["id"] for x in client.get(url).json()["products"])
+    c = customer(client, "medical")
+    order = {"area_code": code, "location_note": "12", "lines": [{"sku_id": p["skus"][0]["id"], "qty": 1}]}
+    admin.put("/api/settings/rules", {"license_no": "test", "license_image": "/media/license.jpg"})
+    assert client.get(f"/api/customer/area/{code}").json()["license_image"] == "/media/license.jpg"
+    o = c.post("/api/customer/orders", order)
+    admin.put(f"/api/products/{p['id']}", {**p, "reg_cert_no": "new"})
+    assert admin.get(f"/api/orders/{o['id']}")["items"][0]["medical_info"]["reg_cert_no"] == "test"

@@ -61,6 +61,9 @@ class Gateway:
     def refund(self, out_no: str, out_refund_no: str, amount: int, total: int, reason: str) -> RefundResult:
         raise NotImplementedError
 
+    def query_refund(self, out_no: str, refund_no: str, amount: int) -> RefundResult:
+        raise PayError("退款结果暂不可查询")
+
     def parse_notify(self, headers: dict, body: bytes) -> TradeResult:
         """验签并解析付款结果通知。验签不过抛 PayError。"""
         raise NotImplementedError
