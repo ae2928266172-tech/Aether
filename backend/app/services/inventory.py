@@ -101,8 +101,8 @@ def change_stock(db: Session, *, location_id: int, stock_item_id: int, qty, kind
                        batch.get("production_date"), batch.get("expiry_date"), create=True)
         _batch_record(db, mv, b, qty)
     # 允许超卖时，可售数量可为负，过期批次仍须原样保留给报损。
-    # 冲回等非销售业务仍按实际库存校正批次。
-    if qty < 0:
+    # 指定批次出库及按原分配冲回不得用其他批次填补之前的超卖缺口。
+    if qty < 0 and alloc is None:
         db.flush()
         total = D(db.scalar(select(func.sum(StockBatch.qty)).where(
             StockBatch.location_id == location_id, StockBatch.stock_item_id == stock_item_id,

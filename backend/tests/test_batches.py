@@ -183,3 +183,30 @@ def test_expired_batch_write_off_and_redate(admin, world):
     assert stock_of(admin, loc, sid) == start
     assert batch_qty(admin, loc, sid) == {("OLD", d(-1)): 20, ("OLD2", d(365)): 5, ("NEW", d(100)): 30}
     admin.post(f"/api/stock-batches/{bid}/redate", {"expiry_date": d(400)}, expect=400)  # 已不是过期批次
+
+
+def _receive(admin, loc, sid, batch_no, qty, days):
+    return admin.post("/api/stock-docs", {"kind": "in", "to_location_id": loc, "lines": [
+        {"stock_item_id": sid, "qty": qty, "batch_no": batch_no, "expiry_date": d(days)}]})
+
+
+def _batch(admin, loc, sid, code):
+    return next(b for b in admin.get("/api/stock-batches", location_id=loc, stock_item_id=sid)
+                if b["batch_no"] == code)
+
+
+def test_writeoff_after_oversell_only_changes_selected_batch(admin, world):
+    loc, sid = world["s1"]["location_id"], world["pad"]["id"]
+    admin.put("/api/settings/rules", {"pos_allow_negative": True})
+    _receive(admin, loc, sid, "A", 10, -2)
+    _receive(admin, loc, sid, "B", 10, -1)
+    world["clerk"].post("/api/pos/checkout", {"store_id": world["s1"]["id"],
+        "lines": [{"sku_id": world["padp"]["skus"][0]["id"], "qty": 11}],
+        "payments": [{"method": "cash", "amount": 33000}]})
+    a = _batch(admin, loc, sid, "A")
+    doc = admin.post(f"/api/stock-batches/{a['id']}/write-off")
+    assert stock_of(admin, loc, sid) == 0
+    assert batch_qty(admin, loc, sid) == {("B", d(-1)): 10}
+    admin.post(f"/api/stock-docs/{doc['id']}/void", {"reason": "复核冲回"})
+    assert stock_of(admin, loc, sid) == 10
+    assert batch_qty(admin, loc, sid) == {("A", d(-2)): 10, ("B", d(-1)): 10}
