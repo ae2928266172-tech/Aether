@@ -227,8 +227,11 @@ def _balances(db: Session, location_id: int, keyword: str = ""):
     bal = dict(db.execute(select(StockBalance.stock_item_id, StockBalance.qty)
                           .where(StockBalance.location_id == location_id)).all())
     exp = inv.earliest_expiry(db, location_id)
+    expired = inv.expired_at(db, location_id)
     return [{"stock_item_id": i.id, "name": i.name, "code": i.code, "unit": i.unit, "qty": num(bal.get(i.id)),
-             "alert_qty": None if i.alert_qty is None else num(i.alert_qty), "low": inv.is_low(bal.get(i.id), i.alert_qty),
+             "expired_qty": num(expired.get(i.id, 0)), "available_qty": num(bal.get(i.id, 0) - expired.get(i.id, 0)),
+             "alert_qty": None if i.alert_qty is None else num(i.alert_qty),
+             "low": inv.is_low(bal.get(i.id, 0) - expired.get(i.id, 0), i.alert_qty),
              "earliest_expiry": exp[i.id].isoformat() if i.id in exp else None}
             for i in db.scalars(q) if i.active or bal.get(i.id)]
 

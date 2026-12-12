@@ -116,3 +116,20 @@ def test_sale_skips_expired_batches(admin, world):
                                    "lines": [{"stock_item_id": pad["id"], "qty": 20}]})
     assert batch_qty(admin, loc, pad["id"]) == {}
     assert stock_of(admin, loc, pad["id"]) == 100
+
+
+def test_negative_sales_preserve_expired_batch_and_report_deficit(admin, world):
+    loc, sid = world["s1"]["location_id"], world["pad"]["id"]
+    admin.put("/api/settings/rules", {"pos_allow_negative": True})
+    admin.post("/api/stock-docs", {"kind": "in", "to_location_id": loc, "lines": [
+        {"stock_item_id": sid, "qty": 20, "batch_no": "OLD", "expiry_date": d(-1)}]})
+    sale = world["clerk"].post("/api/pos/checkout", {
+        "store_id": world["s1"]["id"], "lines": [{"sku_id": world["padp"]["skus"][0]["id"], "qty": 11}],
+        "payments": [{"method": "cash", "amount": 33000}]})
+    assert batch_qty(admin, loc, sid) == {("OLD", d(-1)): 20}
+    row = next(r for r in admin.get("/api/stock", location_id=loc) if r["stock_item_id"] == sid)
+    assert (row["qty"], row["expired_qty"], row["available_qty"]) == (10, 20, -10)
+    world["clerk"].post(f"/api/orders/{sale['id']}/refund", {
+        "lines": [{"order_item_id": sale["items"][0]["id"], "qty": 11}]})
+    assert stock_of(admin, loc, sid) == 120
+    assert batch_qty(admin, loc, sid) == {("OLD", d(-1)): 20}

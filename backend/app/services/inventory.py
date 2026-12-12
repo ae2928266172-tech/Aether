@@ -100,15 +100,16 @@ def change_stock(db: Session, *, location_id: int, stock_item_id: int, qty, kind
         b = find_batch(db, location_id, stock_item_id, batch.get("batch_no") or "",
                        batch.get("production_date"), batch.get("expiry_date"), create=True)
         _batch_record(db, mv, b, qty)
-    # 批次合计不能超过库存（例如无批次信息的冲回）：超出的部分按最早到期先扣掉
+    # 允许超卖时，可售数量可为负，过期批次仍须原样保留给报损。
+    # 冲回等非销售业务仍按实际库存校正批次。
     if qty < 0:
         db.flush()
         total = D(db.scalar(select(func.sum(StockBatch.qty)).where(
             StockBatch.location_id == location_id, StockBatch.stock_item_id == stock_item_id,
             StockBatch.qty > 0)) or 0)
-        extra = total - max(new_qty, Decimal(0))
+        extra = total - max(new_qty, expired)
         if extra > 0:
-            _consume_fifo(db, mv, extra)
+            _consume_fifo(db, mv, extra, skip_expired=selling)
     return mv
 
 
@@ -192,6 +193,12 @@ def return_alloc(db: Session, order_id: int, location_id: int, stock_item_id: in
             out.append((batches[bid], q))
             left -= q
     return out
+
+
+def expired_at(db: Session, location_id: int):
+    return dict(db.execute(select(StockBatch.stock_item_id, func.sum(StockBatch.qty)).where(
+        StockBatch.location_id == location_id, StockBatch.qty > 0,
+        StockBatch.expiry_date < now().date()).group_by(StockBatch.stock_item_id)).all())
 
 
 def earliest_expiry(db: Session, location_id: int) -> dict[int, date]:
