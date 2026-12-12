@@ -140,8 +140,11 @@
     .ord .h b { font-size: 16px; }
     .ord .g { color: var(--ink-2); font-size: 14px; line-height: 1.5; }
     .ord .f { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
-    .lic { padding: 18px 4px 28px; font-size: 12px; line-height: 1.8; color: var(--ink-2); }
+    .lic { padding: 18px 4px 0; font-size: 12px; line-height: 1.8; color: var(--ink-2); }
     .lic a { color: inherit; text-decoration: underline; margin-left: 6px; }
+    .beian { padding: 14px 4px 28px; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 12px; line-height: 1.8; }
+    .beian a { color: var(--ink-2); text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+    .beian img { width: 14px; height: 15px; }
     .item .d.med, .spec-top .d.med { font-size: 12px; }
     .medwarn { font-size: 12px; line-height: 1.6; color: var(--ink-2); margin: 4px 2px 12px; }
     .ord .f .acts { display: flex; gap: 8px; }
@@ -246,6 +249,7 @@
             <div v-if="area.service_phone">售后与投诉电话：<a :href="'tel:' + area.service_phone">{{area.service_phone}}</a></div>
             <div v-if="hasMed">购买和使用前请仔细阅读产品说明书或者在医务人员的指导下购买和使用</div>
           </div>
+          <div v-if="!kw" class="beian"><a href="https://beian.miit.gov.cn/" rel="noreferrer" target="_blank">苏ICP备2026094475号</a><a href="https://beian.mps.gov.cn/#/query/webSearch?code=32010402002778" rel="noreferrer" target="_blank"><img src="../common/beian.png" alt="">苏公网安备32010402002778号</a></div>
         </div>
       </div>
     </div>
