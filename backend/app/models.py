@@ -624,3 +624,11 @@ class CheckoutLock(Base):
     __tablename__ = "checkout_locks"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     attempt: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class ChannelBill(Base):
+    __tablename__ = "channel_bills"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    entries: Mapped[list] = mapped_column(JSON)
+    source: Mapped[str] = mapped_column(String(10), default="接口")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=now)

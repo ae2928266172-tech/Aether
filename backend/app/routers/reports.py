@@ -63,6 +63,9 @@ def _xlsx(title: str, header: list[str], rows: list[list], name: str):
         c.font = Font(bold=True)
     for r in rows:
         ws.append(r)
+        for cell in ws[ws.max_row]:
+            if cell.data_type == "f":
+                cell.data_type = "s"
     for col in ws.columns:
         ws.column_dimensions[col[0].column_letter].width = max(10, min(40, max(len(str(c.value or "")) for c in col) * 2))
     buf = io.BytesIO()
