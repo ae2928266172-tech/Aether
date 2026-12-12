@@ -201,6 +201,8 @@ def test_pending_refund_posts_cashflow_once(admin, world, gws):
         r = world["clerk"].post(url, body)
         assert r["order"]["pay_status"] == "refunding" and r["order"]["refunded_amount"] == 0
         assert r["refund"]["settlement"] == "processing"
+    world["clerk"].post(url, dict(body, method="cash"), expect=409)
+    world["clerk"].post(url, dict(body, restock=False), expect=409)
     with dbmod.SessionLocal() as db:
         rid = db.query(PayRefundTxn).one().id
         assert db.query(Payment).filter_by(kind="refund").count() == 0
