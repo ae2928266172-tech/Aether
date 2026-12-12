@@ -279,15 +279,31 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
         if exist:
             from .orders import same_request
 
-            def qmap(pairs):
-                m: dict[int, Decimal] = defaultdict(Decimal)
-                for k, q in pairs:
-                    m[int(k)] += D(q)
-                return m
+            # 入库按实际批号、生产和到期日期归并，和首次写单使用相同的金额舍入规则。
+            def key(sid, batch, production, expiry):
+                return (sid, (batch or "").strip(), production, expiry) if kind == "in" else (sid,)
+
+            saved = {key(l.stock_item_id, l.batch_no, l.production_date, l.expiry_date): l for l in exist.lines}
+            qty, cost = defaultdict(Decimal), defaultdict(int)
+            for ln in lines:
+                k = key(ln["stock_item_id"], ln.get("batch_no"), ln.get("production_date"), ln.get("expiry_date"))
+                q = D(ln["qty"])
+                if kind != "adjust" and q <= 0:
+                    continue
+                same_request(k in saved and (kind != "adjust" or k not in qty))
+                qty[k] += q
+                if ln.get("unit_cost") is not None:
+                    cost[k] += ln["unit_cost"] if kind == "adjust" else _amount(q, ln["unit_cost"])
+                elif kind != "adjust":
+                    cost[k] += _amount(q, saved[k].unit_cost)
+                else:
+                    cost[k] = saved[k].unit_cost
             same_request(exist.kind == kind and exist.created_by == user_id
                          and exist.from_location_id == from_location_id and exist.to_location_id == to_location_id
-                         and qmap((l.stock_item_id, l.qty) for l in exist.lines)
-                         == qmap((ln["stock_item_id"], ln["qty"]) for ln in lines))
+                         and exist.supplier_id == supplier_id and (exist.reason or "") == (reason or "")
+                         and (exist.remark or "") == (remark or "") and qty.keys() == saved.keys()
+                         and all(qty[k] == l.qty and cost[k] == (l.unit_cost if kind == "adjust" else l.amount)
+                                 for k, l in saved.items()))
             return exist
     if kind not in DOC_PREFIX:
         raise HTTPException(400, "单据类型错误")

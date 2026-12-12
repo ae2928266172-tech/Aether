@@ -150,3 +150,15 @@ def test_collect_replay_after_exchange(client, admin, world):
     assert again["id"] == o["id"] and again["paid_amount"] == 1800
     w["clerk"].post(f"/api/orders/{o['id']}/collect",
                     {**body, "payments": [{"method": "wechat", "amount": 1000}]}, expect=409)
+
+
+def test_document_replay_compares_batches_costs_and_dates(admin, world):
+    line = {"stock_item_id": world["cup"]["id"], "qty": 2, "unit_cost": 99,
+            "batch_no": "A", "expiry_date": "2030-01-01"}
+    doc = {"kind": "in", "to_location_id": world["wh"]["id"], "request_id": "batch-r",
+           "lines": [line, {**line, "batch_no": "B"}]}
+    url = "/api/stock-docs"
+    first = admin.post(url, doc)
+    assert admin.post(url, {**doc, "lines": doc["lines"][::-1]})["id"] == first["id"]
+    for change in ({"unit_cost": 100}, {"batch_no": "C"}, {"expiry_date": "2030-01-02"}):
+        admin.post(url, {**doc, "lines": [{**line, **change}, doc["lines"][1]]}, expect=409)
