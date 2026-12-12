@@ -139,7 +139,7 @@ const App = {
         <div class="m-card">
           <div class="m-h">渠道占比</div>
           <div class="m-split-bar">
-            <span :style="{width: posPct + '%', background: '#0088FF'}"></span>
+            <span :style="{width: posPct + '%', background: '#0A7F79'}"></span>
             <span :style="{width: (100 - posPct) + '%', background: '#00C0E8'}"></span>
           </div>
           <div class="m-line"><span>门店收银</span><b>{{rev.total.pos_orders || 0}} 单（{{posPct}}%）</b></div>
@@ -299,7 +299,7 @@ const App = {
           <div v-if="!prodRows.length" class="m-empty">暂无匹配商品</div>
           <div v-else class="m-list">
             <div v-for="p in prodRows.slice(0, 80)" :key="p.id" class="m-item" style="min-height:68px">
-              <div class="m-thumb" :style="p.image ? {backgroundImage:'url(' + JSON.stringify(thumb(p.image, 120)) + ')'} : {}">{{p.image ? '' : p.name.slice(0, 1)}}</div>
+              <div class="m-thumb" :style="p.image ? {backgroundImage:'url(' + JSON.stringify(thumb(p.image, 120)) + ')'} : {}"><template v-if="!p.image"><svg class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></template></div>
               <div class="m-item-main">
                 <span class="m-name">{{p.name}}</span>
                 <button v-if="can('catalog')" type="button" style="text-align:left;color:var(--primary);font-size:14px;font-weight:500" class="num" @click="openPrice(p)">¥{{priceText(p)}} · 改价</button>

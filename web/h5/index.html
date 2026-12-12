@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>扫码点单</title>
-  <link rel="stylesheet" href="../common/lenso.css?v=1">
+  <link rel="stylesheet" href="../common/lenso.css?v=2">
   <style>
-    /* 病人扫码点单：Lenso UI iOS 27 风格（#F2F2F7 分组底 + #FFFFFF 内容层 + #0088FF 系统蓝 + Liquid Glass 悬浮结算胶囊与顶栏控件） */
+    /* 病人扫码点单：Lenso UI iOS 27 风格（#F2F2F7 分组底 + #FFFFFF 内容层 + #0A7F79 系统蓝 + Liquid Glass 悬浮结算胶囊与顶栏控件） */
     :root {
       --bg: var(--lenso-background-grouped-primary, #F2F2F7);
       --paper: var(--lenso-background-grouped-secondary, #FFFFFF);
@@ -19,10 +19,10 @@
       --ink: var(--lenso-label-primary, #000000);
       --ink-2: var(--lenso-label-secondary, rgba(60, 60, 67, 0.62));
       --ink-3: rgba(60, 60, 67, 0.48);
-      --accent: var(--lenso-tint, #0088FF);
-      --accent-text: var(--lenso-tint-text, #006ECF);
-      --accent-press: var(--lenso-tint-hover, #0074DC);
-      --accent-soft: var(--lenso-tint-soft, rgba(0, 136, 255, 0.11));
+      --accent: var(--lenso-tint, #0A7F79);
+      --accent-text: var(--lenso-tint-text, #0A7F79);
+      --accent-press: var(--lenso-tint-hover, #066560);
+      --accent-soft: var(--lenso-tint-soft, rgba(10, 127, 121, 0.11));
       --danger: var(--lenso-status-error-text, #D22E31);
       --danger-dot: var(--lenso-system-red, #FF383C);
       --danger-soft: var(--lenso-status-error-soft, rgba(255, 56, 60, 0.11));
@@ -42,7 +42,7 @@
       background: var(--bg);
       color: var(--ink);
       overflow: hidden;
-      font: 15px/1.45 var(--lenso-font-body, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif);
+      font: 15px/1.45 var(--lenso-font-body, "PingFang SC", "Microsoft YaHei", sans-serif);
       -webkit-font-smoothing: antialiased;
     }
     button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation; }
@@ -123,7 +123,7 @@
       box-shadow: var(--lenso-field-shadow);
       color: var(--ink-3);
     }
-    .head-search:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent), 0 1px 4px rgba(0, 136, 255, 0.12); }
+    .head-search:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent), 0 1px 4px rgba(10, 127, 121, 0.12); }
     .head-search svg { width: 16px; height: 16px; flex-shrink: 0; }
     .head-search input {
       flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
@@ -224,12 +224,13 @@
     }
     .item:last-child { border-bottom: 0; }
     .item .img {
-      width: 82px; height: 82px; border-radius: 16px; flex-shrink: 0;
+      width: 82px; height: 82px; border-radius: 8px; flex-shrink: 0;
       background: var(--bg) center/cover no-repeat;
       box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.05);
       display: flex; align-items: center; justify-content: center;
       font-size: 24px; font-weight: 600; color: var(--ink-2); overflow: hidden;
     }
+    .item .img .ph { width: 30px; height: 30px; color: #C9CDD4; }
     .item .info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
     .item .n { font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--ink); }
     .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
@@ -293,9 +294,8 @@
       display: flex;
       align-items: center;
       gap: 12px;
-      background: rgba(255, 255, 255, 0.80);
-      backdrop-filter: blur(22px) saturate(1.55);
-      -webkit-backdrop-filter: blur(22px) saturate(1.55);
+      background: #FFFFFF;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
       color: var(--ink);
       border: 0;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), inset 0 -0.5px 0 rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.13), 0 0 0 0.5px rgba(0, 0, 0, 0.10);
@@ -367,7 +367,7 @@
 
     .spec-top { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
     .spec-top .img {
-      width: 72px; height: 72px; border-radius: 16px;
+      width: 72px; height: 72px; border-radius: 8px;
       background: var(--paper) center/cover no-repeat; flex-shrink: 0;
       box-shadow: var(--lenso-surface-shadow);
       display: flex; align-items: center; justify-content: center;
@@ -377,7 +377,7 @@
     .spec-top .d { color: var(--ink-2); font-size: 13px; margin-top: 4px; }
     .spec {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      background: var(--paper); border-radius: 18px; padding: 12px 16px; margin-top: 8px;
+      background: var(--paper); border-radius: 8px; padding: 12px 16px; margin-top: 8px;
       box-shadow: var(--lenso-surface-shadow);
       transition: box-shadow 160ms var(--ease-out), background-color 160ms var(--ease-out);
     }
@@ -416,7 +416,7 @@
     }
     .qchip.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
     .note {
-      color: var(--accent-text); background: var(--accent-soft); border-radius: 16px;
+      color: var(--accent-text); background: var(--accent-soft); border-radius: 8px;
       padding: 11px 14px; font-size: 13px; line-height: 1.5; margin-bottom: 16px;
     }
 
@@ -439,7 +439,6 @@
       position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom));
       transform: translateX(-50%); z-index: 20; max-width: 86%; text-align: center;
       background: rgba(22, 22, 24, 0.88);
-      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
       color: #fff; padding: 10px 18px; border-radius: var(--lenso-shape-pill, 9999px); font-size: 14px;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
     }
@@ -519,7 +518,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.5-7-12a7 7 0 0 1 14 0c0 5.5-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>
             <span>{{area.area_name}}</span>
           </div>
-          <div class="sub">{{area.store_name}} · {{area.area_label}}扫码点单</div>
+          <div class="sub">{{area.store_name}}</div>
         </div>
         <button type="button" class="mine" @click="showOrders">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>
@@ -548,7 +547,7 @@
           <div v-for="sec in (kw ? [{id: 'kw', name: '搜索结果', items: found}] : sections)" :key="sec.id" class="sec" :data-sec="sec.id">
             <h4 class="sec-t">{{sec.name}}</h4>
             <div v-for="p in sec.items" :key="p.id" class="item" v-reveal>
-              <div class="img" :style="pimg(p) ? {backgroundImage:'url(' + JSON.stringify(thumb(pimg(p), 240)) + ')'} : {}"><template v-if="!pimg(p)">{{p.name.slice(0, 1)}}</template></div>
+              <div class="img" :style="pimg(p) ? {backgroundImage:'url(' + JSON.stringify(thumb(pimg(p), 240)) + ')'} : {}"><template v-if="!pimg(p)"><svg class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></template></div>
               <div class="info">
                 <div class="n">{{p.name}}</div>
                 <div class="tags" v-if="p.min_qty > 1 || p.max_qty || p.skus.length > 1"><span v-if="p.min_qty > 1" class="tag">{{p.min_qty}} 件起</span><span v-if="p.max_qty" class="tag">每单限 {{p.max_qty}} 件</span><span v-if="p.skus.length > 1" class="tag gray">{{p.skus.length}} 种规格</span></div>
