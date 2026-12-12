@@ -72,9 +72,17 @@ def monthly(month: str, supplier_id: int | None = None, export: bool = False,
         Order, Order.id == Refund.order_id).where(Refund.created_at >= start, Refund.created_at < stop)
     groups = {}
     totals = defaultdict(lambda: defaultdict(Decimal))
+    # 不随供应商筛选缩减公司库存口径。旧供应商的销量仍由销售时的快照归属。
+    company_sold = defaultdict(Decimal)
+    sale_suppliers = defaultdict(set)
+
     def record(line, no, col, qty):
         item = items.get(line.stock_item_id)
         supplier = line.sale_supplier_id or (item.supplier_id if item else None)
+        if item:
+            sign = -1 if col in ("returned", "ex_in") else 1
+            company_sold[item.id] += sign * qty * line.deduct_qty
+            sale_suppliers[item.id].add(supplier)
         if supplier_id and supplier != supplier_id:
             return
         key = (supplier, line.stock_item_id, line.sku_id, line.deduct_qty, line.sku_name, line.product_name)
@@ -112,7 +120,7 @@ def monthly(month: str, supplier_id: int | None = None, export: bool = False,
                StockMove.stock_item_id, StockMove.kind, StockDoc.reason, StockDoc.supplier_id, "previous")
     for sid, kind, reason, supplier, previous, qty in db.execute(q):
         item = items[sid]
-        if supplier_id and item.supplier_id != supplier_id:
+        if supplier_id and item.supplier_id != supplier_id and supplier_id not in sale_suppliers[sid]:
             continue
         row = totals[sid]
         row["closing"] += qty
@@ -125,11 +133,13 @@ def monthly(month: str, supplier_id: int | None = None, export: bool = False,
     stock = []
     for sid, r in totals.items():
         i = items[sid]
-        if supplier_id and i.supplier_id != supplier_id:
-            continue
+        if sale_suppliers[sid] - {i.supplier_id}:
+            r["mixed"] = True
+        r["company_sold"] = company_sold[sid]
+        r.setdefault("net_sold", Decimal(0))
         r["transfer"] = r["transfer_in"] + r["transfer_out"]
         r["net_move"] = -(r["sale"] + r["sale_return"] + r["exchange_out"] + r["exchange_in"])
-        r["delta"] = r["net_move"] - r["net_sold"]
+        r["delta"] = r["net_move"] - r["company_sold"]
         stock.append(dict(r, sid=sid, stock=i.name, unit=i.unit, supplier=names.get(i.supplier_id, "待定")))
     rows = sorted(groups.values(), key=lambda r: (r["supplier"], r["stock"], r["product"], r["sku"]))
     suppliers = sorted(summary.values(), key=lambda r: r["supplier"])
@@ -138,7 +148,7 @@ def monthly(month: str, supplier_id: int | None = None, export: bool = False,
         StockMove.created_at >= start, StockMove.created_at < stop).order_by(StockMove.id)
     for move, no, source_id in db.execute(moves):
         item = items[move.stock_item_id]
-        if supplier_id and supplier_id not in (source_id, item.supplier_id):
+        if supplier_id and supplier_id not in (source_id, item.supplier_id) and supplier_id not in sale_suppliers[item.id]:
             continue
         docs.append({"supplier": names.get(source_id or item.supplier_id, "待定"), "stock": item.name,
                      "no": no, "time": str(move.created_at), "action": LEDGER_COLUMNS.get(move.kind, move.kind),
@@ -147,11 +157,11 @@ def monthly(month: str, supplier_id: int | None = None, export: bool = False,
         data = [[r["supplier"], r["stock"], r["product"], r["sku"], r["sold"], r["returned"], r["ex_out"],
                  r["ex_in"], r["net"], r["factor"], r["qty"], r["unit"], None if r["price"] is None else r["price"]/100,
                  None if r["due"] is None else r["due"]/100, r["note"], "、".join(r["orders"]), r["mode"]] for r in rows]
-        data += [[], ["库存核对", "库存品", "单位", "期初", "入库", "退供", "其他出库", "调入", "调出", "盘点",
-                      "销售净出库", "结算数量", "差异", "结余", "备注"]]
+        data += [[], ["库存核对", "库存品", "单位", "公司期初", "入库", "退供", "其他出库", "调入", "调出", "盘点",
+                      "公司销售净出库", "筛选结算数量", "公司结算数量", "公司差异", "公司结余", "备注"]]
         data += [[r["supplier"], r["stock"], r["unit"], *[r.get(k, 0) for k in
-                  ("opening","in","returned_supplier","out","transfer_in","transfer_out","adjust","net_move","net_sold","delta","closing")],
-                  "多供应商待复核" if r.get("mixed") else ""] for r in stock]
+                  ("opening","in","returned_supplier","out","transfer_in","transfer_out","adjust","net_move","net_sold","company_sold","delta","closing")],
+                  "多供应商或改绑，首列为当前绑定，库存按公司总数核对" if r.get("mixed") else ""] for r in stock]
         data += [[], ["供应商汇总", "自购规格数", "代销规格数", "待确认规格数", "已定价结算额"]]
         data += [[r["supplier"], r["owned"], r["consigned"], r["missing"], r["due"]/100] for r in suppliers]
         data += [[], ["库存单据", "库存品", "单号", "时间", "业务", "变动", "单位", "地点ID"]]

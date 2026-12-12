@@ -132,3 +132,36 @@ def test_consignment_and_owned_are_separate(admin, world):
     assert report["docs"][0]["no"]
     admin.put(path, {"supplier_id": w["sup"]["id"], "price": 25})
     assert admin.get(url)["suppliers"][0]["due"] == 25
+
+
+def test_month_after_supplier_change_preserves_both_views(admin, world):
+    from openpyxl import load_workbook
+    w = world
+    old = w["sup"]["id"]
+    new = admin.post("/api/suppliers", {"name": "新供应商"})["id"]
+    def sell(qty):
+        w["clerk"].post("/api/pos/checkout", {"store_id": w["s1"]["id"],
+            "lines": [{"sku_id": w["big"]["id"], "qty": qty}],
+            "payments": [{"method": "cash", "amount": 1800 * qty}]})
+    sell(2)
+    sid = w["cup"]["id"]
+    admin.put(f"/api/stock-items/{sid}", {**w["cup"], "supplier_id": new})
+    url = "/api/finance/month/" + now().strftime("%Y-%m")
+    for supplier in (old, new):
+        data = admin.get(url, supplier_id=supplier)
+        s = next(r for r in data["stock"] if r["sid"] == sid)
+        assert s["net_sold"] == (4 if supplier == old else 0)
+        assert s["mixed"] and s["delta"] == 0 and s["company_sold"] == 4
+        assert s["closing"] == 996
+    sell(1)
+    for supplier, price in [(old, 25), (new, 40)]:
+        admin.put(f"{url}/prices/{sid}", {"supplier_id": supplier, "price": price})
+    for query, qty, due in [({"supplier_id": old}, 4, 100), ({"supplier_id": new}, 2, 80), ({}, 6, 180)]:
+        data = admin.get(url, **query)
+        stock = next(r for r in data["stock"] if r["sid"] == sid)
+        assert (stock["net_sold"], stock["company_sold"], stock["delta"]) == (qty, 6, 0)
+        assert data["priced_total"] == due and stock["closing"] == 994
+    buf = admin.get(url, supplier_id=old, export=True).content
+    sheet = list(load_workbook(io.BytesIO(buf)).active.values)
+    idx = next(i for i, r in enumerate(sheet) if r[0] == "库存核对")
+    assert sheet[idx+1][11:14] == (4, 6, 0)

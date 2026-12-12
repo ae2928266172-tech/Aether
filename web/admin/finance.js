@@ -46,7 +46,7 @@ const FinancePage = (monthly) => ({
           </el-table-column>
         </el-table>
         <el-pagination v-model:current-page="page" :total="data[tab].length" :page-size="50" layout="total, prev, pager, next" style="margin-top:16px"/>
-        <p class="muted" v-if="monthly">退供、调出按负数列示。库存差异为销售净出库减结算数量，含未付款占用和不回库退货的影响。填价即设为代销，按月、供应商和库存品共用。自购只核数量，未定价不计入结算额。</p>
+        <p class="muted" v-if="monthly">退供、调出按负数列示。按销售时供应商结算。筛选仅改变品种和筛选结算数量，库存始终按公司合计核对，跨供应商报表不可重复相加。公司差异为公司销售净出库减公司结算数量，含未付款占用和不回库退货的影响。填价即设为代销，按月、供应商和库存品共用。自购只核数量，未定价不计入结算额。</p>
         <p class="muted" v-else>按营业日核对。账单未取得时不判断为一致。人工记账请核实实际收付，异常记录请先查原交易。</p>
       </template>
     </section>`,
@@ -57,7 +57,7 @@ const FinancePage = (monthly) => ({
       rows: ['销量与结算', [['supplier','供应商',145],['product','商品',150],['sku','规格'],['net','净销量'],['qty','结算数量'],['unit','单位'],['mode','结算方式',135],['price','结算单价'],['due','结算额'],['note','待核对'],['sold','销售'],['returned','退货'],['ex_out','换出'],['ex_in','换回'],['factor','扣减量'],['stock','库存品'],['orders','原单号',230]]],
       suppliers: ['供应商汇总', [['supplier','供应商',170],['owned','自购规格数'],['consigned','代销规格数'],['missing','待确认规格数'],['due','已定价结算额']]],
       docs: ['库存单据', [['supplier','供应商',145],['stock','库存品',150],['no','单号',215],['time','时间',180],['action','业务'],['qty','变动'],['unit','单位'],['location','地点ID']]],
-      stock: ['库存核对', [['supplier','供应商',145],['stock','库存品',150],['unit','单位'],['opening','期初'],['in','入库'],['returned_supplier','退供'],['out','其他出库'],['transfer_in','调入'],['transfer_out','调出'],['adjust','盘点'],['net_move','销售净出库'],['net_sold','结算数量'],['delta','数量差异'],['closing','结余'],['mixed','多供应商']]]
+      stock: ['库存核对', [['supplier','当前绑定供应商',155],['stock','库存品',150],['unit','单位'],['opening','期初'],['in','入库'],['returned_supplier','退供'],['out','其他出库'],['transfer_in','调入'],['transfer_out','调出'],['adjust','盘点'],['net_move','公司销售净出库',145],['net_sold','筛选结算数量',135],['company_sold','公司结算数量',135],['delta','公司差异'],['closing','公司结余'],['mixed','归属提示',200]]]
     } : {
       issues: ['异常核查', [['store_id','门店'],['no','单号',235],['reason','待核对原因',230],['amount','金额或差额'],['provider','渠道'],['memo','操作'],['note','处理记录',260]]],
       rows: ['渠道明细', [['store_id','门店'],['provider','渠道'],['kind','类型'],['no','单号',225],['order_no','原单号',205],['amount','系统'],['channel','账单'],['status','核对结果']]],
@@ -72,7 +72,7 @@ const FinancePage = (monthly) => ({
       if (k==='method' || k==='provider') return method(v);
       if (k==='store_id') return props.meta.stores.find(s=>s.id===v)?.name || v || '—';
       if (k==='kind') return v==='pay'?'收款':'退款';
-      if (k==='mixed') return v?'需复核':'';
+      if (k==='mixed') return v?'多供应商或改绑，请复核':'';
       if (Array.isArray(v)) return v.join('、');
       return v ?? (tab.value==='stock'?0:'—');
     };
