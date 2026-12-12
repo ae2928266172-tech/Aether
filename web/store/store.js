@@ -90,7 +90,7 @@ const PickDialog = {
       <template v-if="!matches" #header><span class="pick-title">{{product && product.name}}</span></template>
       <div class="pick-grid">
         <button v-for="({product: p, sku: s}, i) in options" :key="s.id" type="button" class="pick" @click="$emit('pick', p, s); $emit('update:modelValue', false)">
-          <div class="pimg" :style="bg(s.image || p.image)">{{(s.image || p.image) ? '' : (!matches && s.name !== '默认' ? s.name : p.name).slice(0, 1)}}</div>
+          <div class="pimg" :style="bg(s.image || p.image)"><template v-if="!(s.image || p.image)"><svg class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></template></div>
           <div class="pn">{{matches ? p.name : s.name}}</div><div v-if="matches && s.name !== '默认'" class="ps">{{s.name}}</div>
           <div class="pp">¥{{yuan(s.price)}}</div>
         </button>
@@ -383,7 +383,7 @@ const Pos = {
           <el-empty v-if="scanText.trim() && !shown.length" :image-size="72" :description="'没有找到“' + scanText.trim() + '”'" style="grid-column:1/-1" />
           <div v-for="p in visible" :key="p.id" class="card" :class="{in: inCart(p)}" @click="tap(p)">
             <span v-if="inCart(p)" class="cnt">{{inCart(p)}}</span>
-            <div class="img"><img v-if="p.image" :src="thumb(p.image, 200)" loading="lazy" decoding="async" alt="" draggable="false"><template v-else>{{p.name.slice(0,1)}}</template></div>
+            <div class="img"><img v-if="p.image" :src="thumb(p.image, 200)" loading="lazy" decoding="async" alt="" draggable="false"><template v-else><svg class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></template></div>
             <div class="n">{{p.name}}</div>
             <div class="sub">{{p.skus.length > 1 ? p.skus.length + ' 个规格' : (p.skus[0].name !== '默认' ? p.skus[0].name : p.unit)}}</div>
             <div class="p">¥{{priceText(p)}}</div>
@@ -485,7 +485,7 @@ const Pos = {
     const flashLine = (i) => Vue.nextTick(() => {
       const el = document.querySelectorAll('.pos-right .line')[i];
       if (el && el.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-        el.animate([{ backgroundColor: '#cce3f9' }, { backgroundColor: '#e8f2fd' }], { duration: 600, easing: 'cubic-bezier(.23, 1, .32, 1)' });
+        el.animate([{ backgroundColor: '#CEE6E4' }, { backgroundColor: '#E6F4F3' }], { duration: 600, easing: 'cubic-bezier(.23, 1, .32, 1)' });
     });
     // 选中行（新加的、再加一件的、上下键选的）不在可见范围内时，购物车滚到这一行
     watch(() => [sel.value, cart.value.length], () => Vue.nextTick(() => {
@@ -1326,7 +1326,7 @@ const App = {
       <div class="foot">{{desk ? '桌面版 ' + desk.version : '建议在收银电脑上设为浏览器首页'}}</div>
     </div>
     <div class="login-side"><div class="login-card">
-      <h1>门店登录</h1><p>使用后台分配的门店账号</p>
+      <h1>门店登录</h1>
       <el-input v-model="lf.username" placeholder="账号" size="large" />
       <el-input v-model="lf.password" type="password" placeholder="密码" size="large" show-password @keyup.enter="login" />
       <el-button type="primary" size="large" style="width:100%;margin-top:6px" :loading="busy" @click="login">登录</el-button>
@@ -1337,8 +1337,8 @@ const App = {
   </div>
   <div v-else class="ws">
     <div class="ws-top">
-      <div class="store"><span class="mark">AW</span>
-        <span v-if="stores.length <= 1" class="sn">{{storeName}}<small>收银系统 · 门店工作台</small></span>
+      <div class="store">
+        <span v-if="stores.length <= 1" class="sn">{{storeName}}</span>
         <el-select v-else v-model="storeId" @change="switchStore"><el-option v-for="s in stores" :key="s.id" :label="s.name" :value="s.id" /></el-select></div>
       <nav class="tabs" aria-label="门店页面">
         <div v-if="can('pos')" class="tab" :class="{on: tab==='pos'}" @click="tab='pos'"><span class="ico" v-html="icon('cart')"></span>收银</div>
