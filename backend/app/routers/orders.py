@@ -120,7 +120,7 @@ def list_orders(store_id: int | None = None, status: str | None = None, source: 
             counts["completed"] += n
         if st == "cancelled":
             counts["cancelled"] += n
-        if ps in ("partial_refunded", "refunded"):
+        if ps in ("partial_refunded", "refunded", "refunding", "refund_failed"):
             counts["refund"] += n
     if status:
         q = q.where(Order.status.in_(status.split(",")))
@@ -143,7 +143,7 @@ def new_orders(store_id: int, after_id: int = 0, db: Session = Depends(get_db), 
     rows = db.scalars(select(Order).where(Order.store_id == store_id, Order.source == "online",
                                           Order.status != "awaiting_pay", vis > after_id).order_by(vis)).all()
     pending = db.scalar(select(func.count()).where(Order.store_id == store_id, Order.status == "pending"))
-    last = db.scalar(select(func.max(vis)).where(Order.store_id == store_id, Order.status != "awaiting_pay")) or 0
+    last = max((o.seq or o.id for o in rows), default=after_id)  # 只推进到实际读到的订单
     return {"orders": [order_out(o) for o in rows], "pending_count": pending, "last_id": max(last, after_id)}
 
 
@@ -159,6 +159,19 @@ def get_order(oid: int, db: Session = Depends(get_db), user: User = Depends(curr
     d["logs"] = [{"action": l.action, "detail": l.detail, "created_at": l.created_at.strftime("%Y-%m-%d %H:%M:%S")}
                  for l in db.scalars(select(OrderLog).where(OrderLog.order_id == o.id).order_by(OrderLog.id))]
     return d
+
+
+@router.post("/orders/{oid}/complete")
+def complete(oid: int, db: Session = Depends(get_db), user: User = Depends(require("orders"))):
+    order = _load(db, oid, user, lock=True)
+    if order.status == "completed":
+        return order_out(order)
+    if order.source != "online" or order.status != "accepted" or order.pay_status not in ("paid", "partial_refunded"):
+        raise HTTPException(409, "只能完成已接单且已付款的线上订单")
+    order.status, order.completed_at = "completed", now()
+    svc.log(db, order, "完成", "已交付", user)
+    db.commit()
+    return order_out(order)
 
 
 @router.post("/orders/{oid}/accept")

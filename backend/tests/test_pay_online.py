@@ -181,3 +181,17 @@ def test_license_info_on_h5(client, admin, world):
     admin.req("PUT", "/api/settings/rules", 400, json={"license_image": "https://evil.com/a.png"})
     menu = client.get(f"/api/customer/menu/{world['a1']['code']}").json()
     assert any(p.get("reg_cert_no") == "苏械备20230001" for p in menu["products"])
+
+
+def test_online_complete_after_accept_only(client, world, gws):
+    c, o = place(client, world)
+    clerk = world["clerk"]
+    url = f"/api/orders/{o['id']}"
+    clerk.post(url + "/complete", expect=409)
+    pay_mock(c, o)
+    clerk.post(url + "/complete", expect=409)
+    clerk.post(url + "/accept")
+    for _ in range(2):
+        result = clerk.post(url + "/complete")
+        assert result["status"] == "completed" and len(result["payments"]) == 1
+    assert clerk.get("/api/orders", status="accepted", pay_status="unpaid")["total"] == 0

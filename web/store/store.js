@@ -730,6 +730,7 @@ const Orders = {
         </div>
         <el-timeline class="od-log"><el-timeline-item v-for="(l,i) in cur.logs" :key="i" :timestamp="l.created_at">{{l.action}} {{l.detail}}</el-timeline-item></el-timeline>
         <div class="od-btns">
+          <button v-if="cur.status==='accepted' && ['paid','partial_refunded'].includes(cur.pay_status) && can('orders')" type="button" class="bigbtn ok wide" @click="act('complete')">确认已交付</button>
           <button v-if="cur.status==='pending' && can('orders')" type="button" class="bigbtn ok wide" @click="act('accept')">接单</button>
           <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn pri" @click="payDlg=true">收款</button>
           <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn" @click="openModify">修改订单</button>
@@ -864,19 +865,21 @@ const Orders = {
     const load = async () => {
       const q = { store_id: props.storeId, source: source.value, begin: day.value, end: day.value, keyword: kw.value };
       if (status.value === 'refund') q.pay_status = 'partial_refunded,refunded,refunding,refund_failed';
+      else if (status.value === 'accepted') Object.assign(q, {status: 'accepted', pay_status: 'unpaid'});
+      else if (status.value === 'ready') Object.assign(q, {status: 'accepted', pay_status: 'paid,partial_refunded'});
       else if (status.value) q.status = status.value;
       try { const r = await api.get('/api/orders', q); rows.value = r.items; counts.value = r.counts || {}; } catch (e) { return err(e); }
       // 右边详情：没选中时默认打开第一单（优先待接单）
       if (!cur.value && rows.value.length) open(rows.value.find(o => o.status === 'pending') || rows.value[0]);
     };
     const statusTabs = computed(() => [['', '全部'], ...(showPending.value ? [['pending', '待接单', counts.value.pending]] : []),
-      ...(showUnpaid.value ? [['accepted', '已接单待收款', counts.value.unpaid]] : []), ['completed', '已完成'], ['cancelled', '已取消'], ['refund', '退款退货']]);
+      ...(showUnpaid.value ? [['accepted', '已接单待收款', counts.value.unpaid]] : []), ['ready', '已付待完成'], ['completed', '已完成'], ['cancelled', '已取消'], ['refund', '退款退货']]);
     watch(() => props.tick, load);
     watch(showPending, (v) => { if (!v && status.value === 'pending') { status.value = ''; load(); } });
     watch(showUnpaid, (v) => { if (!v && status.value === 'accepted') { status.value = ''; load(); } });
     const open = async (o) => { try { cur.value = await api.get('/api/orders/' + o.id); } catch (e) { err(e); } };
     const refresh = async () => { cur.value = await api.get('/api/orders/' + cur.value.id); load(); };
-    const act = async (a) => { try { await api.post('/api/orders/' + cur.value.id + '/' + a); await refresh(); ElMessage.success('已接单'); } catch (e) { err(e); } };
+    const act = async (a) => { try { await api.post('/api/orders/' + cur.value.id + '/' + a); await refresh(); ElMessage.success(a === 'complete' ? '已完成' : '已接单'); } catch (e) { err(e); } };
     const curLines = computed(() => cur.value ? cur.value.items.map(i => ({ sku_id: i.sku_id, qty: i.qty })) : []);
     let collecting = false, collectRid = '';
     watch(payDlg, (v) => { if (v) collectRid = rid(); });  // 每次打开收款框生成新请求号；网络重试沿用同一个
