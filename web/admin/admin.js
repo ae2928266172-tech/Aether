@@ -62,7 +62,7 @@ const Products = {
     <el-table :data="rows" @row-click="edit" row-class-name="clickable" class="prod-table">
       <el-table-column label="商品" min-width="220"><template #default="{row}">
         <div style="display:flex;align-items:center;gap:12px">
-          <div class="thumb"><img v-if="row.image" :src="thumb(row.image, 160)" loading="lazy"><span v-else>{{row.name.slice(0,1)}}</span></div>
+          <div class="thumb"><img v-if="row.image" :src="thumb(row.image, 160)" loading="lazy"><span v-else><svg class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></span></div>
           <div style="min-width:0"><div class="c-main">{{row.name}}</div>
             <div class="c-sub">{{[row.code && '货号 ' + row.code, row.mnemonic && '助记码 ' + row.mnemonic, row.supplier_name].filter(Boolean).join(' · ') || '—'}}</div></div>
         </div></template></el-table-column>
@@ -1004,8 +1004,8 @@ const Orders = {
 };
 
 // ---------------- 图表（纯 HTML/SVG，不引第三方库） ----------------
-const PAY_COLORS = { wechat: '#0088FF', alipay: '#00C0E8', cash: '#34C759', other: '#AEAEB2' };  // Lenso UI iOS 27 系统色板
-const CHART_COLORS = ['#0088FF', '#34C759', '#FF8D28', '#00C0E8', '#8E8E93', '#6155F5'];
+const PAY_COLORS = { wechat: '#07C160', alipay: '#1677FF', cash: '#E8A33D', other: '#AEAEB2' };  // 微信、支付宝用各自品牌色
+const CHART_COLORS = ['#0A7F79', '#34C759', '#FF8D28', '#00C0E8', '#8E8E93', '#6155F5'];
 const niceMax = (v) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; };
 // 柱状图：items = [{ label, value, tip }]；悬停显示数值，最高的一根和悬停的一根用主色
 const BarChart = {
@@ -1067,13 +1067,13 @@ const LineChart = {
   template: `
   <div class="line-chart" @mouseleave="hover = -1">
     <svg :viewBox="'0 0 640 ' + height" role="img" aria-label="走势图" @mousemove="move">
-      <defs><linearGradient id="lc-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0088FF" stop-opacity=".16" /><stop offset="1" stop-color="#0088FF" stop-opacity="0" /></linearGradient></defs>
+      <defs><linearGradient id="lc-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0A7F79" stop-opacity=".16" /><stop offset="1" stop-color="#0A7F79" stop-opacity="0" /></linearGradient></defs>
       <g stroke="#EFEFF4"><line v-for="t in ticks" :key="t.y" x1="44" :y1="t.y" x2="630" :y2="t.y" /></g>
       <g font-size="11" fill="#737378" text-anchor="end"><text v-for="t in ticks" :key="'t' + t.y" x="36" :y="t.y + 4">{{t.label}}</text></g>
       <path v-if="pts.length > 1" :d="area" fill="url(#lc-area)" />
-      <path v-if="pts.length > 1" :d="line" fill="none" stroke="#0088FF" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+      <path v-if="pts.length > 1" :d="line" fill="none" stroke="#0A7F79" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
       <line v-if="hover >= 0" :x1="pts[hover].x" :x2="pts[hover].x" y1="20" :y2="base" stroke="#C7C7CC" stroke-dasharray="3 3" />
-      <circle v-for="(p, i) in pts" :key="i" v-show="pts.length <= 31 || i === hover" :cx="p.x" :cy="p.y" :r="i === hover ? 4.5 : 3" fill="#fff" stroke="#0088FF" stroke-width="2" />
+      <circle v-for="(p, i) in pts" :key="i" v-show="pts.length <= 31 || i === hover" :cx="p.x" :cy="p.y" :r="i === hover ? 4.5 : 3" fill="#fff" stroke="#0A7F79" stroke-width="2" />
       <g font-size="10.5" fill="#737378" text-anchor="middle"><text v-for="(p, i) in pts" :key="'x' + i" v-show="showLabel(i)" :x="p.x" :y="base + 22">{{p.label}}</text></g>
     </svg>
     <div v-if="hover >= 0" class="lc-tip" :style="{left: pts[hover].x / 6.4 + '%', top: pts[hover].y / height * 100 + '%'}"><b>{{fmt(items[hover].value)}}</b><span>{{items[hover].tip || items[hover].label}}</span></div>
@@ -1114,7 +1114,7 @@ const HeatMap = {
     const hours = computed(() => { let a = 8, b = 20; (props.heat || []).forEach(r => r.forEach((v, h) => { if (v) { a = Math.min(a, h); b = Math.max(b, h); } }));
       return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
     const max = computed(() => Math.max(1, ...(props.heat || []).flat()));
-    const color = (v) => !v ? '#F2F2F7' : `rgba(0, 136, 255, ${(.10 + .84 * Math.min(1, v / max.value)).toFixed(2)})`;
+    const color = (v) => !v ? '#F2F2F7' : `rgba(10, 127, 121, ${(.10 + .84 * Math.min(1, v / max.value)).toFixed(2)})`;
     return { days, hours, max, color };
   },
 };
@@ -1818,7 +1818,7 @@ const App = {
       <div class="foot">后台管理 · 仅限授权人员</div>
     </div>
     <div class="login-side"><div class="login-card">
-      <h1>登录后台</h1><p>商品、库存、门店、账号和营收管理</p>
+      <h1>登录后台</h1>
       <el-input v-model="lf.username" placeholder="账号" size="large" />
       <el-input v-model="lf.password" type="password" placeholder="密码" size="large" show-password @keyup.enter="login" />
       <el-button type="primary" size="large" style="width:100%;margin-top:6px" :loading="busy" @click="login">登录</el-button>
@@ -1831,7 +1831,7 @@ const App = {
     <div class="switch"><el-button link @click="logout">换个账号登录</el-button></div></div></div></div>
   <div v-else class="layout">
     <div class="aside">
-      <div class="brand"><span class="mark">AW</span><div>{{shop.name || '收银系统'}}<small>收银系统 · 后台管理</small></div></div>
+      <div class="brand"><div>{{shop.name || '收银系统'}}</div></div>
       <label class="nav-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input ref="navQ" v-model="navKw" placeholder="搜索菜单" @keyup.enter="navGo"></label>
       <div class="nav">
@@ -1844,13 +1844,13 @@ const App = {
     </div>
     <div class="main">
       <div class="topbar">
-        <div v-if="tab === 'dashboard'" class="title hello">经营概览<small>{{dateText}} · 各门店今日经营实时汇总</small></div>
-        <div v-else class="title">{{cur[1]}}<small>{{cur[6]}}</small></div>
+        <div v-if="tab === 'dashboard'" class="title hello">经营概览<small>{{dateText}}</small></div>
+        <div v-else class="title">{{cur[1]}}</div>
         <div class="who">
           <a class="pill ghost" href="/web/m/"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg></span>手机管理</a>
           <a class="pill" href="/web/store/"><span class="ico" v-html="icon('cart')"></span>门店工作台</a>
           <el-dropdown @command="c => c === 'pw' ? changePw() : logout()">
-            <span class="me"><span class="avatar">{{(user.display_name || user.username).slice(0,1)}}</span><span><small>{{user.role_name}}</small>{{user.display_name || user.username}}</span></span>
+            <span class="me"><span class="avatar">{{(user.display_name || user.username).slice(0,1)}}</span><span>{{user.display_name || user.username}}</span></span>
             <template #dropdown><el-dropdown-menu><el-dropdown-item disabled>{{user.role_name}}</el-dropdown-item><el-dropdown-item command="pw">修改密码</el-dropdown-item><el-dropdown-item command="out" divided>退出登录</el-dropdown-item></el-dropdown-menu></template>
           </el-dropdown></div>
       </div>
