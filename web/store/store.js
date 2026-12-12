@@ -20,7 +20,11 @@ const editable = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXT
 const msgBoxOpen = () => !!document.querySelector('.el-message-box');
 
 // 门店页自用的几个图标（公共图标表里没有的）
-const EXTRA_ICONS = { bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/>', chevronDown: '<path d="m6 9 6 6 6-6"/>' };
+const EXTRA_ICONS = {
+  bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h.01M12 13h.01M17 13h.01M8 16h8"/>',
+};
 const icon = (n) => EXTRA_ICONS[n] ? Shouyin.icon('').replace('</svg>', EXTRA_ICONS[n] + '</svg>') : Shouyin.icon(n);
 
 const METHODS = { cash: '现金', wechat: '微信', alipay: '支付宝', other: '其他' };
@@ -86,7 +90,6 @@ const PickDialog = {
       <template v-if="!matches" #header><span class="pick-title">{{product && product.name}}</span></template>
       <div class="pick-grid">
         <button v-for="({product: p, sku: s}, i) in options" :key="s.id" type="button" class="pick" @click="$emit('pick', p, s); $emit('update:modelValue', false)">
-          <kbd v-if="shortcuts && i < 9" class="no">{{i + 1}}</kbd>
           <div class="pimg" :style="bg(s.image || p.image)">{{(s.image || p.image) ? '' : (!matches && s.name !== '默认' ? s.name : p.name).slice(0, 1)}}</div>
           <div class="pn">{{matches ? p.name : s.name}}</div><div v-if="matches && s.name !== '默认'" class="ps">{{s.name}}</div>
           <div class="pp">¥{{yuan(s.price)}}</div>
@@ -114,7 +117,7 @@ const PayDialog = {
         <div class="total">
           <div class="k">本次应收</div>
           <div class="v money">¥{{yuan(q.payable_amount)}}</div>
-          <div class="s">商品金额 ¥{{yuan(q.original_amount)}}<span v-if="q.discount_amount">　优惠 −¥{{yuan(q.discount_amount)}}</span></div>
+          <div class="s">商品金额 ¥{{yuan(q.original_amount)}}<span v-if="q.discount_amount"> · 优惠 −¥{{yuan(q.discount_amount)}}</span></div>
         </div>
         <div v-if="canDiscount" class="opt"><div class="ol">打折</div>
           <div class="chips"><button v-for="r in [95,90,88,85,80]" :key="r" type="button" class="chip" :class="{on: rate===r}" @click="rate = rate===r ? null : r">{{r/10}} 折</button>
@@ -122,14 +125,16 @@ const PayDialog = {
         <div v-if="canAdjust" class="opt"><div class="ol">改应收</div>
           <div class="chips"><button type="button" class="chip" @click="roundDown(100)">抹零头</button><button type="button" class="chip" @click="roundDown(1000)">抹到十元</button>
             <span class="field sm" :class="{on: field==='payable'}" @click="pickField('payable')"><el-input ref="payableRef" v-model="payableInput" data-no-osk inputmode="decimal" placeholder="不改" @focus="field='payable'" @change="quote" /><i>元</i></span></div></div>
-        <div v-if="limitText" class="hint" style="margin-top:2px">{{limitText}}</div>
-        <div class="methods"><button v-for="(t,k,i) in methods" :key="k" type="button" class="m" :class="{on: method===k}" :disabled="locked" @click="method=k; field='received'">{{t}}<kbd>F{{i+1}}</kbd></button></div>
+        <div v-if="limitText" class="pay-note">{{limitText}}；只影响本单，不改商品价格</div>
+        <div class="opt"><div class="ol">收款方式</div>
+          <div class="methods"><button v-for="(t,k) in methods" :key="k" type="button" class="m" :class="{on: method===k}" :disabled="locked" @click="method=k; field='received'"><span>{{t}}</span></button></div>
+        </div>
       </div>
       <div class="pay-r">
         <template v-if="method==='cash'">
           <div class="field big" :class="{on: field==='received'}" @click="pickField('received')"><span class="fl">实收现金</span>
             <el-input ref="receivedRef" v-model="received" data-no-osk inputmode="decimal" :placeholder="yuan(q.payable_amount)" @focus="field='received'" /><i>元</i></div>
-          <div class="quickcash"><button v-for="v in quick" :key="v" type="button" class="chip" @click="received = v; field = 'received'">¥{{v}}</button></div>
+          <div class="quickcash"><button v-for="v in quick" :key="v" type="button" class="chip" :class="{on: received===v}" @click="received = v; field = 'received'">¥{{v}}</button></div>
           <div class="change"><span>找零</span><b class="money">¥{{change}}</b></div>
         </template>
         <div v-else-if="online" class="olpay">
@@ -357,60 +362,71 @@ const Pos = {
   components: { PayDialog, PosKeyboard, PickDialog },
   template: `
   <div class="ws-body pos">
-    <div class="pos-left">
-      <div class="cats">
-        <button type="button" class="rc" :class="{on: !cat}" @click="cat=null">全部</button>
-        <button v-for="c in topCats" :key="c.id" type="button" class="rc" :class="{on: cat===c.id}" @click="cat=c.id">{{c.name}}</button>
-      </div>
-      <div class="grid">
-        <el-empty v-if="scanText.trim() && !shown.length" :image-size="70" :description="'没有找到“' + scanText.trim() + '”'" style="grid-column:1/-1" />
-        <div v-for="p in visible" :key="p.id" class="card" :class="{in: inCart(p)}" @click="tap(p)">
-          <span v-if="inCart(p)" class="cnt">{{inCart(p)}}</span>
-          <div class="img"><img v-if="p.image" :src="thumb(p.image, 200)" loading="lazy" decoding="async" alt="" draggable="false"><template v-else>{{p.name.slice(0,1)}}</template></div>
-          <div class="n">{{p.name}}</div>
-          <div class="sub">{{p.skus.length > 1 ? p.skus.length + ' 个规格' : (p.skus[0].name !== '默认' ? p.skus[0].name : p.unit)}}</div>
-          <div class="p">¥{{priceText(p)}}</div>
+    <div class="pos-main">
+      <section class="pos-left" aria-label="商品">
+        <div class="scan-bar">
+          <div class="scan" data-no-osk>
+            <el-input ref="scan" v-model="scanText" size="large" placeholder="扫条码，或输入名称 / 拼音首字母（如 ydfd 找引流管腹带）" clearable>
+              <template #prefix><span class="ico" v-html="icon('scan')"></span></template>
+              <template v-if="scanText.trim()" #suffix><span class="scan-cnt">找到 {{shown.length}} 件</span></template>
+            </el-input>
+          </div>
+          <button v-if="settings.osk !== 'off'" type="button" class="kb-btn" :class="{on: kbOpen}" :aria-expanded="kbOpen" @click="kbOpen = !kbOpen">
+            <span class="ico" v-html="icon('keyboard')"></span>{{kbOpen ? '收起键盘' : '拼音找货'}}
+          </button>
         </div>
-        <div v-if="visible.length < shown.length" ref="more" class="more">加载更多……</div>
-      </div>
-      <div class="dock">
-        <div class="dock-l">
-          <div class="scan" data-no-osk><el-input ref="scan" v-model="scanText" size="large" placeholder="扫条码，或输入名称 / 拼音首字母（如 zb 找纸杯）" clearable>
-            <template #prefix><span class="ico" v-html="icon('scan')"></span></template></el-input></div>
-          <div v-if="scanText.trim()" class="dock-tip">找到 <b>{{shown.length}}</b> 个商品，点商品加入（搜索词会保留，可接着点别的规格，再按字母就重新输入）；输入完整条码后点“确认”</div>
-          <div v-else class="dock-tip">扫码枪直接扫，不用先点这里<br>也可以用右边键盘输入拼音首字母，如 <b>ZB</b> 找纸杯</div>
-          <div class="keys"><span v-for="k in posKeys" :key="k[0]"><kbd>{{k[0]}}</kbd>{{k[1]}}</span></div>
+        <div class="cats" role="tablist" aria-label="分类">
+          <button type="button" class="rc" :class="{on: !cat}" @click="cat=null">全部</button>
+          <button v-for="c in topCats" :key="c.id" type="button" class="rc" :class="{on: cat===c.id}" @click="cat=c.id">{{c.name}}</button>
         </div>
-        <pos-keyboard v-if="settings.osk !== 'off'" @press="kbPress" />
-      </div>
-    </div>
-    <div class="pos-right">
-      <div class="cart-head"><b>当前订单</b><span class="muted">{{cart.length ? cart.length + ' 种 · ' + count + ' 件' : ''}}</span></div>
-      <div class="cart">
-        <el-empty v-if="!cart.length" :image-size="90" description="点商品或扫码加入" />
-        <div v-for="(l,i) in cart" :key="l.sku_id" class="line" :class="{sel: i===sel}" @click="sel=i">
-          <div class="info"><div class="ln">{{l.name}}</div><div class="muted">{{l.sku !== '默认' ? l.sku + ' · ' : ''}}¥{{yuan(l.price)}}</div>
-            <div class="amt money">¥{{yuan(l.price * l.qty)}}</div></div>
-          <div class="qty"><button type="button" tabindex="-1" @click.stop="dec(i)">−</button><input :ref="el => qtyEls[i] = el" v-model.number="l.qty" inputmode="numeric" @change="fix(i)" @focus="noteQty(l, i)" /><button type="button" tabindex="-1" @click.stop="l.qty++">＋</button></div>
-          <button type="button" tabindex="-1" class="del" title="删除" @click.stop="remove(i)"><span class="ico" v-html="icon('x')"></span></button>
+        <div class="grid">
+          <el-empty v-if="scanText.trim() && !shown.length" :image-size="72" :description="'没有找到“' + scanText.trim() + '”'" style="grid-column:1/-1" />
+          <div v-for="p in visible" :key="p.id" class="card" :class="{in: inCart(p)}" @click="tap(p)">
+            <span v-if="inCart(p)" class="cnt">{{inCart(p)}}</span>
+            <div class="img"><img v-if="p.image" :src="thumb(p.image, 200)" loading="lazy" decoding="async" alt="" draggable="false"><template v-else>{{p.name.slice(0,1)}}</template></div>
+            <div class="n">{{p.name}}</div>
+            <div class="sub">{{p.skus.length > 1 ? p.skus.length + ' 个规格' : (p.skus[0].name !== '默认' ? p.skus[0].name : p.unit)}}</div>
+            <div class="p">¥{{priceText(p)}}</div>
+          </div>
+          <div v-if="visible.length < shown.length" ref="more" class="more">加载更多……</div>
         </div>
-      </div>
-      <div class="fn">
-        <button type="button" class="fb" :disabled="!cart.length" @click="hold"><span class="ico" v-html="icon('pause')"></span>挂单<kbd>F3</kbd></button>
-        <button type="button" class="fb" :disabled="!held.length" @click="heldDlg=true"><span class="ico" v-html="icon('inbox')"></span>取单<em v-if="held.length" class="dot">{{held.length}}</em><kbd>F4</kbd></button>
-        <button type="button" class="fb" :class="{set: remark}" @click="openRemark"><span class="ico" v-html="icon('note')"></span>备注<kbd>F7</kbd></button>
-        <button type="button" class="fb" :disabled="!last.id" @click="reprint"><span class="ico" v-html="icon('printer')"></span>补打小票<kbd>F8</kbd></button>
-        <button type="button" class="fb" @click="drawer"><span class="ico" v-html="icon('cash')"></span>开钱箱<kbd>F9</kbd></button>
-        <button type="button" class="fb danger" :disabled="!cart.length" @click="clear"><span class="ico" v-html="icon('trash')"></span>清空</button>
-      </div>
-      <div class="sum">
-        <div v-if="remark" class="rmk" @click="openRemark">备注：{{remark}}</div>
-        <div class="row"><span>合计</span><span class="big money">¥{{yuan(total)}}</span></div>
-        <button type="button" class="paybtn" :disabled="!cart.length" @click="payDlg=true">收款<kbd>F2</kbd></button>
-      </div>
+        <div v-if="kbOpen && settings.osk !== 'off'" class="dock">
+          <pos-keyboard @press="kbPress" />
+        </div>
+      </section>
+      <section class="pos-right" aria-label="当前订单">
+        <div class="cart-head">
+          <div class="ch-l"><b>当前订单</b><span v-if="cart.length" class="muted">{{cart.length}} 种 · {{count}} 件</span></div>
+          <span class="cart-tag">门店收银</span>
+        </div>
+        <div class="cart">
+          <el-empty v-if="!cart.length" :image-size="80" description="点商品或扫码加入" />
+          <div v-for="(l,i) in cart" :key="l.sku_id" class="line" :class="{sel: i===sel}" @click="sel=i">
+            <div class="info"><div class="ln">{{l.name}}</div><div class="muted">{{l.sku !== '默认' ? l.sku + ' · ' : ''}}¥{{yuan(l.price)}}</div></div>
+            <div class="qty"><button type="button" tabindex="-1" aria-label="减少" @click.stop="dec(i)">−</button><input :ref="el => qtyEls[i] = el" v-model.number="l.qty" inputmode="numeric" @change="fix(i)" @focus="noteQty(l, i)" /><button type="button" tabindex="-1" aria-label="增加" @click.stop="l.qty++">＋</button></div>
+            <div class="amt money">¥{{yuan(l.price * l.qty)}}</div>
+            <button type="button" tabindex="-1" class="del" title="删除" aria-label="删除" @click.stop="remove(i)"><span class="ico" v-html="icon('x')"></span></button>
+          </div>
+        </div>
+        <div class="pos-foot">
+          <button v-if="remark" type="button" class="rmk" @click="openRemark"><span class="rmk-tag">备注</span><span class="rmk-txt">{{remark}}</span></button>
+          <div class="sum">
+            <div class="row"><span>合计<span v-if="cart.length" class="muted">共 {{count}} 件</span></span><span class="big money">¥{{yuan(total)}}</span></div>
+            <button type="button" class="paybtn" :disabled="!cart.length" @click="payDlg=true"><span>收款</span></button>
+          </div>
+          <div class="fn">
+            <button type="button" class="fb" :disabled="!cart.length" @click="hold"><span class="ico" v-html="icon('pause')"></span>挂单</button>
+            <button type="button" class="fb" :disabled="!held.length" @click="heldDlg=true"><span class="ico" v-html="icon('inbox')"></span>取单<em v-if="held.length" class="dot">{{held.length}}</em></button>
+            <button type="button" class="fb" :class="{set: remark}" @click="openRemark"><span class="ico" v-html="icon('note')"></span>备注</button>
+            <button type="button" class="fb" :disabled="!last.id" @click="reprint"><span class="ico" v-html="icon('printer')"></span>补打小票</button>
+            <button type="button" class="fb" @click="drawer"><span class="ico" v-html="icon('cash')"></span>开钱箱</button>
+            <button type="button" class="fb danger" :disabled="!cart.length" @click="clear"><span class="ico" v-html="icon('trash')"></span>清空</button>
+          </div>
+        </div>
+      </section>
     </div>
     <el-dialog v-model="remarkDlg" title="整单备注" width="520px" @opened="remarkRef && remarkRef.focus()">
-      <el-input ref="remarkRef" v-model="remark" size="large" maxlength="200" placeholder="例如：24 病区 12 床，下午送" clearable />
+      <el-input ref="remarkRef" v-model="remark" size="large" maxlength="200" placeholder="例如：二病区 12 床，下午送" clearable />
       <div class="chips"><button v-for="t in ['送到病房', '自取', '加急', '已电话确认']" :key="t" type="button" class="chip" @click="remark = remark ? remark + '，' + t : t">{{t}}</button></div>
       <template #footer><el-button size="large" @click="remark = ''; remarkDlg = false">清除备注</el-button><el-button size="large" type="primary" @click="remarkDlg = false">完成</el-button></template>
     </el-dialog>
@@ -420,12 +436,12 @@ const Pos = {
       <template #header><span class="pick-title">挂单</span><span class="muted pick-tip">共 {{held.length}} 单</span></template>
       <div class="held-grid">
         <div v-for="(h, j) in heldPage" :key="h.at" class="held-card">
-          <div class="hc-head"><kbd>{{j + 1}}</kbd><b>{{h.time}}</b><span class="muted">{{h.cart.reduce((a, l) => a + l.qty, 0)}} 件</span><span class="hc-amt">¥{{yuan(h.cart.reduce((a, l) => a + l.qty * l.price, 0))}}</span></div>
+          <div class="hc-head"><b>{{h.time}}</b><span class="muted">{{h.cart.reduce((a, l) => a + l.qty, 0)}} 件</span><span class="hc-amt">¥{{yuan(h.cart.reduce((a, l) => a + l.qty * l.price, 0))}}</span></div>
           <ul class="hc-lines">
             <li v-for="l in h.cart.slice(0, 4)" :key="l.sku_id"><span>{{l.name}}<em v-if="l.sku !== '默认'">（{{l.sku}}）</em></span><b>×{{l.qty}}</b></li>
             <li v-if="h.cart.length > 4" class="muted">另有 {{h.cart.length - 4}} 种商品</li>
           </ul>
-          <div v-if="h.remark" class="hc-remark">备注：{{h.remark}}</div>
+          <div v-if="h.remark" class="hc-remark"><span class="rmk-tag">备注</span><span>{{h.remark}}</span></div>
           <div class="hc-btns"><el-button size="large" @click="askDropHeld(h)">删除</el-button><el-button size="large" type="primary" @click="takeHeld(held.indexOf(h))">取回</el-button></div>
         </div>
       </div>
@@ -441,7 +457,7 @@ const Pos = {
     <el-dialog v-model="doneDlg" title="收款成功" width="440px" class="done-dlg">
       <div class="done"><div class="ok"><span class="ico" v-html="icon('check')"></span></div>
         <div class="k">应收 ¥{{yuan(last.payable_amount)}}<span v-if="lastReceived !== last.payable_amount">　实收 ¥{{yuan(lastReceived)}}</span></div><div v-if="lastChange" class="chg">找零 <b class="money">¥{{yuan(lastChange)}}</b></div></div>
-      <template #footer><div class="done-btns"><el-button size="large" @click="reprint">补打小票<kbd>F8</kbd></el-button><el-button size="large" type="primary" @click="doneDlg=false">继续收银<kbd>Enter</kbd></el-button></div></template>
+      <template #footer><div class="done-btns"><el-button size="large" @click="reprint">补打小票</el-button><el-button size="large" type="primary" @click="doneDlg=false">继续收银</el-button></div></template>
     </el-dialog>
   </div>`,
   setup(props) {
@@ -687,12 +703,14 @@ const Pos = {
     };
     // 弹框关掉后回到搜索框，接着扫
     watch([payDlg, skuDlg, scanDlg, heldDlg, doneDlg, remarkDlg, dropDlg], (now, before) => { if (now.every(v => !v) && before.some(v => v)) focusScan(); });
+    const kbOpen = ref(props.settings.osk === 'always');
+    watch(() => props.settings.osk, (v) => { if (v === 'always') kbOpen.value = true; else if (v === 'off') kbOpen.value = false; });
     onMounted(() => { load(); setTimeout(() => scan.value && scan.value.focus(), 300); window.addEventListener('keydown', onKey, true); });
     watch(() => props.sync, load);  // 顶部“同步”：重新拉商品、价格、分类，购物车里已加的不动
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
-    return { checkoutId, paidOnline, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
+    return { checkoutId, paidOnline, kbOpen, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
       scanDlg, scanMatches, priceText, add, pick, tap, onScan, held, heldDlg, hold, takeHeld, dropHeld, askDropHeld, dropDlg, dropTarget, heldPg, heldPages, heldPage, inCart, dec, fix, clear, count, total, lines, pay, reprint, yuan,
-      visible, more, thumb: Shouyin.thumb, sel, qtyEls, remarkRef, remarkDlg, openRemark, drawer, remove, icon: Shouyin.icon, posKeys: K.POS_KEYS, kbPress,
+      visible, more, thumb: Shouyin.thumb, sel, qtyEls, remarkRef, remarkDlg, openRemark, drawer, remove, icon, posKeys: K.POS_KEYS, kbPress,
       noteQty: (l, i) => { qtyBefore = l.qty; sel.value = i; } };
   },
 };
@@ -1322,11 +1340,11 @@ const App = {
       <div class="store"><span class="mark">AW</span>
         <span v-if="stores.length <= 1" class="sn">{{storeName}}<small>收银系统 · 门店工作台</small></span>
         <el-select v-else v-model="storeId" @change="switchStore"><el-option v-for="s in stores" :key="s.id" :label="s.name" :value="s.id" /></el-select></div>
-      <div class="tabs">
+      <nav class="tabs" aria-label="门店页面">
         <div v-if="can('pos')" class="tab" :class="{on: tab==='pos'}" @click="tab='pos'"><span class="ico" v-html="icon('cart')"></span>收银</div>
         <div v-if="can('orders') || can('pos')" class="tab" :class="{on: tab==='orders'}" @click="tab='orders'"><span class="ico" v-html="icon('list')"></span>订单<span v-if="pending" class="badge">{{pending}}</span></div>
         <div v-if="can('pos')" class="tab" :class="{on: tab==='shift'}" @click="tab='shift'"><span class="ico" v-html="icon('clock')"></span>交班</div>
-      </div>
+      </nav>
       <span class="grow"></span>
       <div class="tools">
         <span class="clock"><span class="ico" v-html="icon('clock')"></span>{{clock}}</span>
@@ -1335,7 +1353,6 @@ const App = {
       <el-popover placement="bottom" :width="340" trigger="click" popper-class="setpop">
         <template #reference><button type="button" class="tb"><span class="ico" v-html="icon('settings')"></span>本机设置</button></template>
         <div><el-checkbox v-model="settings.sound">提示音和语音播报</el-checkbox></div>
-        <div><el-checkbox v-model="settings.keyHints">显示键盘快捷键提示</el-checkbox></div>
         <div class="osk-set"><span>屏幕键盘</span><el-radio-group v-model="settings.osk">
           <el-radio-button value="auto">触摸时弹出</el-radio-button><el-radio-button value="always">总是弹出</el-radio-button><el-radio-button value="off">关闭</el-radio-button></el-radio-group></div>
         <div v-if="cur.print_mode === 'agent'" class="hint" style="margin:0 0 6px">本店由“打印小助手”出票，下面两项在本机不起作用。</div>

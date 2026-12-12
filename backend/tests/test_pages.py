@@ -70,6 +70,19 @@ def test_pages(client, admin, world):
         page.set_viewport_size({"width": 390, "height": 844})
         visit("h5/?area=" + world["a1"]["code"], admin)
         page.get_by_text("杯装水", exact=True).first.wait_for()
-        page.get_by_text("我的订单", exact=True).first.click()
+        page.get_by_role("button", name="增加").first.click()
+        page.get_by_text("去结算").click()
+        page.locator(".field input").first.fill("12")
+        page.get_by_role("checkbox").check()
+        with page.expect_response("**/api/customer/orders") as placed:
+            page.get_by_text("提交订单", exact=True).click()
+        assert placed.value.ok
+        page.locator(".ord").first.wait_for()
+        page.reload(wait_until="networkidle")
+        page.get_by_role("button", name="增加").first.click()
+        page.get_by_text("去结算").click()
+        assert page.locator(".field input").first.input_value() == "12"
+        page.get_by_text("清除", exact=True).last.click()
+        assert not page.locator(".field input").first.input_value()
         browser.close()
     assert not errors
