@@ -136,6 +136,7 @@ def build_items(db: Session, lines: list[dict], online: bool) -> list[OrderItem]
         unit_cost = sku.cost if sku.cost is not None else (
             int((Decimal(stock.cost) * Decimal(sku.deduct_qty)).to_integral_value()) if stock else 0)
         items.append(OrderItem(
+            sale_supplier_id=(stock.supplier_id if stock else None) or p.supplier_id,
             product_id=p.id, sku_id=sku.id, product_name=p.name, sku_name=sku.name, unit=p.unit,
             qty=qty, unit_price=sku.price, amount=sku.price * qty, paid_share=sku.price * qty,
             unit_cost=unit_cost, stock_item_id=sku.stock_item_id, deduct_qty=sku.deduct_qty,

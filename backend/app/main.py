@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from . import db as dbmod
 from . import media
-from .routers import (auth, catalog, customer, finance, orders, pay, print_agent, reports, requisitions, settings, shifts,
+from .routers import (auth, catalog, customer, finance, settlement, orders, pay, print_agent, reports, requisitions, settings, shifts,
                       stores)
 from .seed import init_db
 
@@ -102,7 +102,7 @@ class MarkWrites:
 app.add_middleware(MarkWrites)
 app.include_router(media.router)  # 缩略图要排在 /media 静态目录前面
 
-for r in (auth, catalog, finance, stores, orders, customer, reports, settings, print_agent, requisitions, shifts, pay):
+for r in (auth, catalog, finance, settlement, stores, orders, customer, reports, settings, print_agent, requisitions, shifts, pay):
     app.include_router(r.router)
 
 

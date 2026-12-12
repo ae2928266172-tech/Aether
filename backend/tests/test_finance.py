@@ -52,3 +52,22 @@ def test_bill_download_checks_digest():
     gw.digest = "invalid"
     with pytest.raises(PayError):
         bills.download(gw, "2026-12-01")
+
+
+def test_month_uses_net_sales_and_stock_factor(admin, world):
+    w = world
+    month = now().strftime("%Y-%m")
+    url = "/api/finance/month/" + month
+    w["clerk"].get(url, expect=403)
+    o = w["clerk"].post("/api/pos/checkout", {"store_id": w["s1"]["id"],
+        "lines": [{"sku_id": w["big"]["id"], "qty": 3}], "payments": [{"method": "cash", "amount": 5400}]})
+    w["clerk"].post(f"/api/orders/{o['id']}/refund", {"lines": [{"order_item_id": o["items"][0]["id"], "qty": 1}]})
+    result = admin.get(url)
+    assert result["missing"] == 1 and result["rows"][0]["due"] is None
+    admin.put(url + "/prices/" + str(w["cup"]["id"]), {"supplier_id": w["cup"]["supplier_id"], "price": 55})
+    result = admin.get(url)
+    r = result["rows"][0]
+    assert (r["sold"], r["returned"], r["net"], r["qty"], result["priced_total"]) == (3, 1, 2, 4, 220)
+    stock = next(s for s in result["stock"] if s["sid"] == w["cup"]["id"])
+    assert stock["closing"] == 996 and stock["delta"] == 0 and stock["transfer"] == 0
+    assert admin.get(url, export=True).content.startswith(b"PK")

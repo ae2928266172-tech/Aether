@@ -433,6 +433,7 @@ class OrderNoCounter(Base):
 
 class OrderItem(Base):
     __tablename__ = "order_items"
+    sale_supplier_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
@@ -632,3 +633,9 @@ class ChannelBill(Base):
     entries: Mapped[list] = mapped_column(JSON)
     source: Mapped[str] = mapped_column(String(10), default="接口")
     fetched_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class MonthlyPrice(Base):
+    __tablename__ = "monthly_prices"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    price: Mapped[int] = mapped_column(Integer)
