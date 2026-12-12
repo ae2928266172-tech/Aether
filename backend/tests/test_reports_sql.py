@@ -105,3 +105,15 @@ def test_report_range_limited_to_one_year(admin, world):
         admin.get(url, begin="2024-01-01", end="2024-12-31")
         r = admin.get(url, begin="2025-01-01", end="2026-01-02", expect=400)
         assert "一年" in r["detail"]
+
+
+def test_detail_pages_preserve_totals_and_order(admin, world):
+    w = world
+    sale = admin.post("/api/pos/checkout", {"store_id":w["s1"]["id"],
+        "lines":[{"sku_id":w["small"]["id"],"qty":2}],
+        "payments":[{"method":"cash","amount":2000}]})
+    admin.post(f"/api/orders/{sale['id']}/refund",{"lines":[{"order_item_id":sale["items"][0]["id"],"qty":1}]})
+    pages = [admin.get("/api/reports/product-sales/detail",size=1,page=i) for i in (1,2,3)]
+    assert [p["total"] for p in pages] == [2,2,2]
+    assert [l["qty"] for p in pages for l in p["rows"]] == [2,-1]
+    assert all(p["sums"]["paid"] == 1000 for p in pages)

@@ -233,7 +233,7 @@ def _trace_fields(item):
             "batch_no": "、".join(f"{b['batch_no']}×{b['qty']}" for b in info.get("batches", []) if b["batch_no"])}
 
 
-def _sales(db: Session, start, stop, store_id, keyword, sku_id=None, product_ids: set[int] | None = None):
+def _sales(db: Session, start, stop, store_id, keyword, sku_id=None, product_ids: set[int] | None = None, page_keys=None):
     """商品销售明细：收款的销售行 + 退货行。product_ids 不为空时只看这些商品（按分类筛选用）。"""
     lines = []
     at = func.coalesce(OrderItem.added_at, Order.paid_at)  # 换规格换进来的行按换货时间
@@ -250,7 +250,9 @@ def _sales(db: Session, start, stop, store_id, keyword, sku_id=None, product_ids
         q = q.where(OrderItem.product_id.in_(product_ids or [-1]))
     if keyword:
         q = q.where(OrderItem.product_name.contains(keyword) | OrderItem.sku_name.contains(keyword))
-    for it, *o in db.execute(q):
+    if page_keys is not None:
+        q = q.where(OrderItem.id.in_([i for back, i in page_keys if not back]))
+    for it, *o in db.execute(q.order_by(OrderItem.id)):
         o = _Row(*o)
         lines.append({**_trace_fields(it), "type": "sale", "type_text": "换货换出" if it.added_at else "销售", "time": it.added_at or o.paid_at, "order_id": o.id, "order_no": o.no,
                       "store_id": o.store_id, "store_name": o.store_name, "source": o.source,
@@ -270,7 +272,9 @@ def _sales(db: Session, start, stop, store_id, keyword, sku_id=None, product_ids
         q = q.where(OrderItem.product_id.in_(product_ids or [-1]))
     if keyword:
         q = q.where(OrderItem.product_name.contains(keyword) | OrderItem.sku_name.contains(keyword))
-    for ln, rf_no, rf_kind, rf_at, it, *o in db.execute(q):
+    if page_keys is not None:
+        q = q.where(RefundLine.id.in_([i for back, i in page_keys if back]))
+    for ln, rf_no, rf_kind, rf_at, it, *o in db.execute(q.order_by(RefundLine.id)):
         o = _Row(*o)
         lines.append({**_trace_fields(it), "type": "refund", "type_text": "换货退回" if rf_kind == "exchange" else "退货", "time": rf_at, "order_id": o.id, "order_no": o.no,
                       "refund_no": rf_no, "store_id": o.store_id, "store_name": o.store_name, "source": o.source,
@@ -381,20 +385,43 @@ def product_sales_detail(sku_id: int | None = None, begin: date | None = None, e
                          db: Session = Depends(get_db), _: User = Depends(require("reports"))):
     b, e, start, stop = _range(begin, end)
     pids = category_product_ids(db, category_id) if category_id else None
+    # 先汇总和分页，再加载本页的商品快照；导出沿用完整明细。
+    if not export:
+        from sqlalchemy import literal, union_all
+        at = func.coalesce(OrderItem.added_at, Order.paid_at)
+        sale = select(OrderItem.id.label("line"), Order.id.label("oid"), literal(0).label("back"),
+                      at.label("at"), OrderItem.qty.label("qty"), OrderItem.amount.label("amount"),
+                      OrderItem.paid_share.label("paid")).join(Order, Order.id == OrderItem.order_id).where(
+                          Order.paid_at.is_not(None), at >= start, at < stop)
+        ret = select(RefundLine.id.label("line"), Order.id.label("oid"), literal(1).label("back"),
+                     Refund.created_at.label("at"), (-RefundLine.qty).label("qty"),
+                     (-OrderItem.unit_price * RefundLine.qty).label("amount"), (-RefundLine.amount).label("paid")
+                     ).select_from(RefundLine).join(Refund, Refund.id == RefundLine.refund_id).join(
+                         OrderItem, OrderItem.id == RefundLine.order_item_id).join(Order, Order.id == Refund.order_id
+                         ).where(Refund.created_at >= start, Refund.created_at < stop)
+        conditions = []
+        if store_id:
+            conditions.append(Order.store_id == store_id)
+        if sku_id:
+            conditions.append(OrderItem.sku_id == sku_id)
+        if pids is not None:
+            conditions.append(OrderItem.product_id.in_(pids))
+        if keyword:
+            conditions.append(OrderItem.product_name.contains(keyword) | OrderItem.sku_name.contains(keyword))
+        data = union_all(sale.where(*conditions), ret.where(*conditions)).subquery()
+        total, qty, amount, paid = db.execute(select(func.count(), *[func.coalesce(func.sum(c), 0)
+            for c in (data.c.qty, data.c.amount, data.c.paid)]).select_from(data)).one()
+        size, page = max(1, min(size, 1000)), max(1, page)
+        keys = db.execute(select(data.c.back, data.c.line).order_by(data.c.at, data.c.oid, data.c.back, data.c.line)
+                          .offset((page - 1) * size).limit(size)).all()
+        rows = _sales(db, start, stop, store_id, keyword, sku_id, product_ids=pids, page_keys=keys) if keys else []
+        for line in rows:
+            line["time"] = line["time"].strftime("%Y-%m-%d %H:%M:%S")
+        return {"begin": b.isoformat(), "end": e.isoformat(), "total": total, "page": page, "size": size,
+                "sums": {"qty": qty, "amount": amount, "paid": paid, "discount": amount - paid}, "rows": rows}
     lines = _sales(db, start, stop, store_id, keyword, sku_id, product_ids=pids)
-    total = len(lines)
-    if export:
-        header = ["时间", "类型", "单号", "退款单号", "门店", "区域/位置", "商品", "规格", "数量", "单价", "原价金额", "优惠", "实收", "注册证号", "批号"]
-        out = [[l["time"].strftime("%Y-%m-%d %H:%M:%S"), l["type_text"], l["order_no"], l.get("refund_no", ""),
-                l["store_name"], l["area"], l["product_name"], l["sku_name"], l["qty"], y(l["unit_price"]),
-                y(l["amount"]), y(l["discount"]), y(l["paid"]), l["reg_cert_no"], l["batch_no"]] for l in lines]
-        return _xlsx("逐单明细", header, out, f"商品销售明细_{b}_{e}")
-    # 导出给全部；页面上分页显示，合计按全部明细算
-    sums = {"qty": sum(l["qty"] for l in lines), "amount": sum(l["amount"] for l in lines),
-            "discount": sum(l["discount"] for l in lines), "paid": sum(l["paid"] for l in lines)}
-    size = max(1, min(size, 1000))
-    rows = lines[(max(page, 1) - 1) * size: max(page, 1) * size]
-    for l in rows:
-        l["time"] = l["time"].strftime("%Y-%m-%d %H:%M:%S")
-    return {"begin": b.isoformat(), "end": e.isoformat(), "total": total, "page": page, "size": size, "sums": sums,
-            "rows": rows}
+    header = ["时间", "类型", "单号", "退款单号", "门店", "区域/位置", "商品", "规格", "数量", "单价", "原价金额", "优惠", "实收", "注册证号", "批号"]
+    out = [[l["time"].strftime("%Y-%m-%d %H:%M:%S"), l["type_text"], l["order_no"], l.get("refund_no", ""),
+            l["store_name"], l["area"], l["product_name"], l["sku_name"], l["qty"], y(l["unit_price"]),
+            y(l["amount"]), y(l["discount"]), y(l["paid"]), l["reg_cert_no"], l["batch_no"]] for l in lines]
+    return _xlsx("逐单明细", header, out, f"商品销售明细_{b}_{e}")
