@@ -640,7 +640,7 @@ class ChannelBill(Base):
 
 class MonthlyPrice(Base):
     __tablename__ = "monthly_prices"
-    mode: Mapped[str] = mapped_column(String(10), default="consignment")
+    mode: Mapped[str] = mapped_column(String(20), default="consignment")
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
     price: Mapped[int] = mapped_column(Integer)
 
