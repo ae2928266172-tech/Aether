@@ -1359,7 +1359,7 @@ const App = {
       <div class="switch"><a href="javascript:;" @mousedown.prevent @click="toggleOsk">打开屏幕键盘</a></div>
       <div class="switch">管理员请使用 <a href="/web/admin/" target="_blank">后台管理</a></div>
       <div v-if="desk" class="switch">服务器 {{desk.server}} · <a href="javascript:;" @click="openDeskSettings">桌面软件设置</a></div>
-    </div></div>
+    </div><div class="beian"><a href="https://beian.miit.gov.cn/" rel="noreferrer" target="_blank">苏ICP备2026094475号</a><a href="https://beian.mps.gov.cn/#/query/webSearch?code=32010402002778" rel="noreferrer" target="_blank"><img src="../common/beian.png" alt="">苏公网安备32010402002778号</a></div></div>
   </div>
   <div v-else class="ws">
     <div class="ws-top">

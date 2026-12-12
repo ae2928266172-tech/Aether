@@ -59,6 +59,10 @@ a:hover { text-decoration: underline; }
 .login-card .el-input { margin-bottom: 12px; --el-input-height: 42px; }
 .login-card .el-button--large { height: 42px; font-size: 14px; }
 .login-card .switch { margin-top: 20px; font-size: 13px; color: var(--muted); }
+.beian { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; font-size: 12px; line-height: 1.8; }
+.beian a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+.beian a:hover { color: var(--text); }
+.beian img { width: 14px; height: 15px; }
 .mark { width: 32px; height: 32px; border-radius: 8px; background: var(--text); display: inline-flex; align-items: center;
   justify-content: center; color: #fff; font-weight: 700; font-size: 15px; flex-shrink: 0; }
 
