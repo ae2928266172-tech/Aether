@@ -228,3 +228,51 @@ def test_online_exchange_refunds_only_once_and_checks_manual_collection(world, g
     more = {**body, "request_id": "more", "items": [{"sku_id": w["big"]["id"], "qty": 1}]}
     w["clerk"].post(url, more, expect=409)
     assert w["clerk"].post(url, {**more, "confirmed_diff": 800})["exchange"]["diff"] == 800
+
+
+def test_interrupted_after_channel_success_reuses_reserved_number(admin, world, gws):
+    from app.models import RefundIntent
+    from app.db import now
+    w = world
+    o = start(w, auth_code=WX_OK)["order"]
+    gw = gws["wechat"]
+    original = gw.refund
+    calls = []
+
+    def interrupt(*args):
+        calls.append(args[1])
+        result = original(*args)
+        if len(calls) == 1:
+            raise RuntimeError("simulated exit")
+        return result
+
+    gw.refund = interrupt
+    url = f"/api/orders/{o['id']}/refund"
+    body = {"request_id": "interrupted", "method": "wechat",
+            "lines": [{"order_item_id": o["items"][0]["id"], "qty": 1}]}
+    with pytest.raises(RuntimeError, match="simulated exit"):
+        w["clerk"].post(url, body)
+    with dbmod.SessionLocal() as db:
+        assert db.query(RefundIntent).one().out_no == calls[0]
+    assert any(i["no"] == calls[0] for i in admin.get(f"/api/finance/daily?day={now().date()}")["issues"])
+    w["clerk"].post(url, dict(body, method="cash"), expect=409)
+    assert w["clerk"].post(url, body)["order"]["refunded_amount"] == 1000
+    assert len(calls) == 2 and calls[0] == calls[1] and cups(admin, w) == 99
+    with dbmod.SessionLocal() as db:
+        assert db.query(RefundIntent).count() == 0
+
+
+def test_closed_code_late_payment_refunded_without_second_sale(admin, world, gws):
+    from app.services.pay.service import apply_result
+    t = start(world, provider="wechat", request_id="attempt", checkout_id="cart")
+    world["clerk"].post(f"/api/pay/pos/txns/{t['id']}/close")
+    world["clerk"].post("/api/pos/checkout", {"store_id": world["s1"]["id"], "request_id": "cart",
+        "lines": [{"sku_id": world["small"]["id"], "qty": 2}], "payments": [{"method": "cash", "amount": 2000}]})
+    gws["wechat"].trades[t["out_no"]]["status"] = pay.PAID
+    with dbmod.SessionLocal() as db:
+        txn = db.get(PayTxn, t["id"])
+        for _ in range(2):
+            apply_result(db, txn, pay.TradeResult(pay.PAID, t["out_no"], amount=2000))
+        db.commit()
+        assert txn.order_id is None and txn.refunded == 2000 and db.query(PayRefundTxn).count() == 1
+    assert cups(admin, world) == 98

@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ...db import now
-from ...models import Exchange, Order, Payment, PayRefundTxn, PayTxn, Refund, User
+from ...models import Exchange, Order, Payment, PayRefundTxn, PayTxn, Refund, RefundIntent, User
 from . import CLOSED, FAILED, PAID, PAYING, PROVIDERS, PayError, TradeResult, detect_provider, gateway
 
 log = logging.getLogger("shouyin")
@@ -165,6 +165,55 @@ def refundable(db: Session, txn: PayTxn) -> int:
     return txn.amount - int(used or 0) if txn.status == PAID else 0
 
 
+class PrepareRefund(Exception):
+    def __init__(self, txn_id, amount):
+        self.txn_id, self.amount = txn_id, amount
+
+
+def after_sale(db, oid, user, body, run):
+    """先在事务中校验。确需渠道退款才预留单号，再锁单复核、原号发起。
+    本地写入与预留号清除同时提交。网络回包后意外退出时预留号仍然存在。
+    """
+    from ..orders import get_order, once
+    from ...security import check_store_access
+    fingerprint = hashlib.sha256(f"{user.id}:{type(body).__name__}:{body.model_dump_json()}".encode()).hexdigest()
+
+    def lock():
+        order = get_order(db, oid, lock=True)
+        check_store_access(user, order.store_id)
+        intent = db.get(RefundIntent, oid, populate_existing=True)
+        if intent and intent.fingerprint != fingerprint:
+            raise HTTPException(409, "此单另有一笔原路退款待确认，请查对账记录，勿重复退款")
+        return intent
+
+    def apply():
+        intent = lock()
+        result = run()
+        if intent:
+            db.delete(intent)
+        return result
+
+    try:
+        return once(db, apply)
+    except PrepareRefund as request:
+        db.rollback()
+        if not lock():
+            db.add(RefundIntent(order_id=oid, fingerprint=fingerprint, out_no=new_no("R"),
+                                txn_id=request.txn_id, amount=request.amount))
+            db.commit()
+            db.expire_all()
+    try:
+        return once(db, apply)
+    except HTTPException as error:
+        # 仅明确拒绝或未发起的校验失败能释放预留，未知异常保留待核查。
+        db.rollback()
+        intent = lock()
+        if intent and error.status_code in (400, 403, 409, 502):
+            db.delete(intent)
+            db.commit()
+        raise
+
+
 def refund(db: Session, txn: PayTxn, amount: int, reason: str, user: User | None,
            refund_id: int | None = None, inline: bool = False) -> PayRefundTxn:
     """原路退款。
@@ -180,15 +229,17 @@ def refund(db: Session, txn: PayTxn, amount: int, reason: str, user: User | None
     gw = gateway(txn.provider)
     if gw is None:
         raise HTTPException(400, f"{PROVIDERS[txn.provider]}尚未开通，无法原路退款")
-    # 重试同一笔售后时沿用平台退款号，即使通道成功后本地事务意外中断。
-    key = None
     if refund_id:
-        rf = db.get(Refund, refund_id)
-        ex = db.scalar(select(Exchange).where(Exchange.refund_id == refund_id))
-        key = ("exchange:" + ex.request_id) if ex else rf.request_id
+        intent = db.get(RefundIntent, txn.order_id)
+        if not intent:
+            raise PrepareRefund(txn.id, amount)
+        if intent.txn_id != txn.id or intent.amount != amount:
+            raise HTTPException(409, "退款交易或金额已变化，请重新核对")
+        no = intent.out_no
     elif inline:
-        key = "auto"
-    no = "R" + hashlib.sha256(f"{txn.out_no}:{key}".encode()).hexdigest()[:30] if key else new_no("R")
+        no = "R" + hashlib.sha256(f"{txn.out_no}:auto".encode()).hexdigest()[:30]
+    else:
+        no = new_no("R")
     rt = PayRefundTxn(out_refund_no=no, txn_id=txn.id, refund_id=refund_id, amount=amount,
                       created_by=user.id if user else None)
     db.add(rt)

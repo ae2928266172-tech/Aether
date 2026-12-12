@@ -293,7 +293,7 @@ def exchange(oid: int, body: ExchangeIn, db: Session = Depends(get_db), user: Us
                     raise HTTPException(409, "请核对实际收退的差价后确认，未自动收付")
         return svc.exchange(db, o, user, back, items, body.condition, body.method, body.new_amount,
                             body.reason, body.request_id)
-    ex = svc.once(db, run)
+    ex = pay_service.after_sale(db, oid, user, body, run)
     o = _load(db, oid, user)
     db.refresh(o)
     out = {"exchange": exchange_out(ex), "order": order_out(o), "settlement": db.get(Refund, ex.refund_id).settlement}
@@ -331,7 +331,7 @@ def refund(oid: int, body: RefundIn, db: Session = Depends(get_db), user: User =
                 select(PayRefundTxn.id).where(PayRefundTxn.refund_id == rf.id).limit(1)):
             pay_service.refund_order(db, o, method, rf.amount, body.reason, user, rf.id)
         return rf
-    rf = svc.once(db, run)
+    rf = pay_service.after_sale(db, oid, user, body, run)
     o = _load(db, oid, user)
     db.refresh(o)
     return {"refund": refund_out(rf), "order": order_out(o)}

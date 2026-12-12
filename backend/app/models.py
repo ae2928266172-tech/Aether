@@ -657,3 +657,14 @@ class ReviewNote(Base):
     note: Mapped[str] = mapped_column(String(300))
     operator: Mapped[str] = mapped_column(String(50))
     updated: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RefundIntent(Base):
+    """调用外部退款前单独持久化。异常中断后只允许同一售后继续。"""
+    __tablename__ = "refund_intents"
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    out_no: Mapped[str] = mapped_column(String(40), unique=True)
+    txn_id: Mapped[int] = mapped_column(ForeignKey("pay_txns.id"))
+    amount: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

@@ -92,7 +92,7 @@ class MarkWrites:
             return await self.app(scope, receive, send)
         # 打印小助手的轮询是 GET，但会写“最后在线时间”、领打印任务，也按写请求处理
         token = dbmod.writing.set(scope["method"] not in ("GET", "HEAD", "OPTIONS")
-                                  or scope["path"].startswith("/api/print-agent/"))
+                                  or scope["path"].startswith(("/api/print-agent/", "/api/pay/pos/txns/")))
         try:
             await self.app(scope, receive, send)
         finally:

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit
 from ..db import get_db, now, SessionLocal
-from ..models import DailyReview, ReviewNote, ChannelBill, Order, Payment, PayRefundTxn, PayTxn, Shift, User
+from ..models import RefundIntent, DailyReview, ReviewNote, ChannelBill, Order, Payment, PayRefundTxn, PayTxn, Shift, User
 from ..security import require
 from ..services import pay
 from ..services.pay import bills
@@ -136,6 +136,10 @@ def reconcile(day: date, db: Session, export: bool = False):
             issues.append({"no": no, "store_id": sid, "reason": "人工记账，需核实外部收付", "amount": sign*p.amount})
     for s in db.scalars(select(Shift).where(during(Shift.ended_at), Shift.cash_diff != 0)):
         issues.append({"no": f"交班 {s.id}", "store_id": s.store_id, "reason": "实点现金与应有不符", "amount": s.cash_diff})
+    for intent, sid in db.execute(select(RefundIntent, Order.store_id).join(Order)
+                                  .where(during(RefundIntent.created_at))):
+        issues.append({"no": intent.out_no, "store_id": sid, "reason": "退款请求未完成，请按原号核查",
+                       "amount": -intent.amount})
     local = {}
     txns = select(PayTxn, Order.no, Order.store_id).outerjoin(Order, Order.id == PayTxn.order_id)
     orders = {}

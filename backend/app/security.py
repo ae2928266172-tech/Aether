@@ -81,7 +81,7 @@ def _decode(authorization: str | None) -> dict:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "请先登录")
     try:
-        return jwt.decode(authorization[7:], SECRET, algorithms=["HS256"])
+        return jwt.decode(authorization[7:], SECRET, algorithms=["HS256"], options={"require": ["exp"]})
     except jwt.ExpiredSignatureError:
         raise HTTPException(401, "登录已过期，请重新登录")
     except jwt.PyJWTError:
