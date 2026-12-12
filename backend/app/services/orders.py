@@ -681,12 +681,16 @@ def exchange(db: Session, order: Order, user: User, returns: list[dict], items: 
         db.add(Payment(order_id=order.id, kind="refund", method=method, amount=-diff, received=-diff,
                        created_by=user.id, refund_id=rf.id, exchange_id=ex.id))
         order.refunded_amount += -diff
+    if diff < 0 and method in ("wechat", "alipay"):
+        db.flush()
+        from .pay.service import refund_order
+        refund_order(db, order, method, -diff, reason or "换货退差", user, rf.id)
     name = lambda n, k: n + ("·" + k if k and k != "默认" else "")
     detail = ("退回 " + "、".join(f"{name(it.product_name, it.sku_name)}×{q}" for it, q, _ in back)
               + ("（完好，回可售库存）" if condition == "good" else "（拆封 / 破损，进残次品库）")
               + "；换出 " + "、".join(f"{name(i.product_name, i.sku_name)}×{i.qty}" for i in new)
               + (f"；补收 {diff / 100:.2f} 元（{PAY_METHODS[method]}）" if diff > 0 else "")
-              + (f"；退还 {-diff / 100:.2f} 元（{PAY_METHODS[method]}）" if diff < 0 else "")
+              + (f"；应退 {-diff / 100:.2f} 元（{PAY_METHODS[method]}）" if diff < 0 else "")
               + ("；差价为 0" if diff == 0 else "") + (f"；原因：{ex.reason}" if ex.reason else ""))
     rf.reason = ("换货 " + ex.no + "：" + detail)[:200]
     log(db, order, "换货", f"{ex.no} {detail}", user)

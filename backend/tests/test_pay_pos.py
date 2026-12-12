@@ -211,3 +211,20 @@ def test_pending_refund_posts_cashflow_once(admin, world, gws):
         assert db.query(Payment).filter_by(kind="refund").one().amount == 2000
     assert world["clerk"].get(f"/api/orders/{o['id']}")["pay_status"] == "refunded"
     assert cups(admin, world) == 100
+
+
+def test_online_exchange_refunds_only_once_and_checks_manual_collection(world, gws):
+    w = world
+    o = start(w, auth_code=WX_OK)["order"]
+    url = f"/api/orders/{o['id']}/exchange"
+    body = {"returns": [{"order_item_id": o["items"][0]["id"], "qty": 1}],
+            "items": [{"sku_id": w["ice"]["skus"][0]["id"], "qty": 1}], "request_id": "less", "method": "wechat"}
+    for _ in range(2):
+        r = w["clerk"].post(url, body)
+        assert r["settlement"] == "success" and r["exchange"]["diff"] == -500
+    with dbmod.SessionLocal() as db:
+        assert db.query(PayRefundTxn).one().amount == 500
+        assert db.query(PayTxn).one().refunded == 500
+    more = {**body, "request_id": "more", "items": [{"sku_id": w["big"]["id"], "qty": 1}]}
+    w["clerk"].post(url, more, expect=409)
+    assert w["clerk"].post(url, {**more, "confirmed_diff": 800})["exchange"]["diff"] == 800

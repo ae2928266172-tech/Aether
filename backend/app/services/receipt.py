@@ -180,7 +180,9 @@ def build_exchange_receipt(db: Session, ex: Exchange, user: User | None, reprint
     if ex.diff > 0:
         totals.append(("补收（" + PAY_METHODS.get(ex.method, ex.method or "") + "）", yuan(ex.diff)))
     elif ex.diff < 0:
-        totals.append(("退还（" + PAY_METHODS.get(ex.method, ex.method or "") + "）", yuan(-ex.diff)))
+        from ..models import Refund
+        title_diff = "退还（" if db.get(Refund, ex.refund_id).settlement == "success" else "待核对退款（"
+        totals.append((title_diff + PAY_METHODS.get(ex.method, ex.method or "") + "）", yuan(-ex.diff)))
     else:
         totals.append(("差价", "0.00"))
     totals.append(("退回状态", "完好，回可售库存" if ex.condition == "good" else "拆封 / 破损，进残次品库"))

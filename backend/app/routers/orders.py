@@ -228,6 +228,7 @@ class ExItemIn(BaseModel):
 
 
 class ExchangeIn(BaseModel):
+    confirmed_diff: int | None = None
     returns: list[ExReturnIn]
     items: list[ExItemIn]
     new_amount: int | None = None  # 换出商品成交金额（分），不填按现价
@@ -266,13 +267,23 @@ def exchange_quote(oid: int, body: ExchangeIn, db: Session = Depends(get_db), us
 @router.post("/orders/{oid}/exchange")
 def exchange(oid: int, body: ExchangeIn, db: Session = Depends(get_db), user: User = Depends(require("orders"))):
     """售后换货：可跨商品、部分换、一换多；必须带 request_id，重复提交返回第一次的结果。"""
-    ex = svc.once(db, lambda: svc.exchange(
-        db, _load(db, oid, user, lock=True), user, [r.model_dump() for r in body.returns],
-        [i.model_dump() for i in body.items], body.condition, body.method, body.new_amount, body.reason,
-        body.request_id))
+    def run():
+        from ..models import Exchange
+        o = _load(db, oid, user, lock=True)
+        back, items = [r.model_dump() for r in body.returns], [i.model_dump() for i in body.items]
+        if not db.scalar(select(Exchange.id).where(Exchange.request_id == body.request_id)):
+            diff = svc.exchange_quote(db, o, user, back, items, body.new_amount)["diff"]
+            # 有在线原单时，不能让旧客户端误以为补差会自动扣款。
+            if diff and any(p.pay_txn_id for p in o.payments if p.kind == "pay"):
+                original = diff < 0 and any(p.pay_txn_id and p.method == body.method for p in o.payments if p.kind == "pay")
+                if not original and body.confirmed_diff != diff:
+                    raise HTTPException(409, "请核对实际收退的差价后确认，未自动收付")
+        return svc.exchange(db, o, user, back, items, body.condition, body.method, body.new_amount,
+                            body.reason, body.request_id)
+    ex = svc.once(db, run)
     o = _load(db, oid, user)
     db.refresh(o)
-    out = {"exchange": exchange_out(ex), "order": order_out(o)}
+    out = {"exchange": exchange_out(ex), "order": order_out(o), "settlement": db.get(Refund, ex.refund_id).settlement}
     if o.store.print_mode == "agent":
         out["receipt"] = {"queued": True, "order_no": o.no}
     elif ex.print_count == 0:  # 换货凭证：浏览器 / 桌面软件直接打印（重试的请求不再重复出票）

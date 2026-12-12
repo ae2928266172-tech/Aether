@@ -725,7 +725,7 @@ const Orders = {
           <span>应收 <b>¥{{yuan(cur.payable_amount)}}</b></span></div>
         <div v-if="cur.exchanges && cur.exchanges.length" class="od-x">
           <div class="muted" style="margin-bottom:6px">换货单</div>
-          <div v-for="e in cur.exchanges" :key="e.id" class="x-rec"><span>{{e.no}}　{{e.created_at.slice(5, 16)}}　<template v-if="e.diff > 0">补收 ¥{{yuan(e.diff)}}</template><template v-else-if="e.diff < 0">退还 ¥{{yuan(-e.diff)}}</template><template v-else>差价 0</template>　{{e.condition === 'good' ? '完好回库' : '进残次品库'}}</span>
+          <div v-for="e in cur.exchanges" :key="e.id" class="x-rec"><span>{{e.no}}　{{e.created_at.slice(5, 16)}}　<template v-if="e.diff > 0">补收 ¥{{yuan(e.diff)}}</template><template v-else-if="e.diff < 0">应退 ¥{{yuan(-e.diff)}}</template><template v-else>差价 0</template>　{{e.condition === 'good' ? '完好回库' : '进残次品库'}}</span>
             <el-button size="small" @click="printExchange(e)">补打凭证</el-button></div>
         </div>
         <el-timeline class="od-log"><el-timeline-item v-for="(l,i) in cur.logs" :key="i" :timestamp="l.created_at">{{l.action}} {{l.detail}}</el-timeline-item></el-timeline>
@@ -1114,7 +1114,17 @@ const Orders = {
       xBusy.value = true;
       let r;
       try {
-        r = await api.post('/api/orders/' + xOrderId.value + '/exchange', { ...xBody.value, condition: x.condition, method: x.method,
+        const diff = xQ.value.diff, method = x.method;
+        const original = diff < 0 && cur.value.payments.some(p => p.kind === 'pay' && p.online && p.method === method);
+        if (diff && !original) {
+          try {
+            await ElMessageBox.confirm('本次换货不会自动扣款或退款。请确认已通过' + METHODS[method] +
+              (diff > 0 ? '实收' : '退还') + ' ¥' + yuan(Math.abs(diff)), '核对换货差额',
+              { confirmButtonText: '已核实', cancelButtonText: '返回', customClass: 'big-confirm' });
+          } catch (_) { return; }
+        }
+        if (xQ.value?.diff !== diff || x.method !== method) return;
+        r = await api.post('/api/orders/' + xOrderId.value + '/exchange', { ...xBody.value, condition: x.condition, method, confirmed_diff: diff,
           reason: x.reason === '其他' ? xReasonText.value.trim() : x.reason, request_id: x.rid, ...printOpts() });
       } catch (e) { return err(e); } finally { xBusy.value = false; }
       xDlg.value = false;
@@ -1124,7 +1134,8 @@ const Orders = {
       api.get('/api/orders/' + r.order.id).then(detail => { if (cur.value === updated) cur.value = detail; }).catch(() => {});
       load();
       const d = r.exchange.diff;
-      ElMessage.success('换货完成' + (d > 0 ? '，已补收 ¥' + yuan(d) : d < 0 ? '，已退还 ¥' + yuan(-d) : ''));
+      if (r.settlement !== 'success') ElMessage.warning('换货完成，原路退款待确认，请勿重复退款');
+      else ElMessage.success('换货完成' + (d > 0 ? '，已补收 ¥' + yuan(d) : d < 0 ? '，已退还 ¥' + yuan(-d) : ''));
       if (r.receipt) {
         try { await outPrint(r.receipt); }
         catch (e) { ElMessage.warning('换货已完成，但凭证打印失败，可在换货单中补打'); }
