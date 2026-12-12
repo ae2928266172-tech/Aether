@@ -567,6 +567,7 @@ const Inventory = {
         <el-table-column prop="unit" label="单位" width="60" />
         <el-table-column label="来源现有" width="90"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
         <el-table-column :label="doc.kind==='adjust' ? '实盘数' : '数量'" width="110"><template #default="{row}"><el-input v-model="row.qty" size="small" :placeholder="doc.kind==='adjust' ? '不盘' : '不处理'" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" width="63"><template #default="{row}"><el-button link type="primary" @click="openPack(row)">换算</el-button></template></el-table-column>
         <el-table-column v-if="doc.kind==='in'" label="批号" width="110"><template #default="{row}"><el-input v-model="row.batch_no" size="small" /></template></el-table-column>
         <el-table-column v-if="doc.kind==='in'" label="生产日期" width="140"><template #default="{row}"><el-date-picker v-model="row.production_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:124px" placeholder="选填" /></template></el-table-column>
         <el-table-column v-if="doc.kind==='in'" label="有效期至" width="140"><template #default="{row}"><el-date-picker v-model="row.expiry_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:124px" placeholder="选填" /></template></el-table-column>
@@ -604,9 +605,32 @@ const Inventory = {
       </el-table>
       <template #footer><el-button @click="ffDlg=false">取消</el-button><el-button type="primary" :loading="saving" @click="submitFulfill">确认调拨</el-button></template>
     </el-dialog>
+    <el-dialog v-model="pack.open" title="包装数量换算" width="450px" append-to-body>
+      <template v-if="pack.row">
+        <p>{{pack.row.name}} · 基本单位 {{pack.row.unit}}，无此包装层级填 1。进价仍按基本单位填写。</p>
+        <el-form label-width="130px">
+          <el-form-item v-for="(label,i) in pack.labels" :key="label" :label="label"><el-input v-model="pack.values[i]" :placeholder="label" inputmode="decimal"/></el-form-item>
+        </el-form>
+        <b>换算结果 {{packed ?? '请检查输入'}} {{pack.row.unit}}</b>
+      </template>
+      <template #footer><el-button @click="pack.open=false">取消</el-button><el-button type="primary" :disabled="!packed" @click="pack.row.qty=String(packed);pack.open=false">填入数量</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="trace.open" :title="'批号追溯 · '+trace.no" width="85%" append-to-body>
+      <el-button @click="downloadTrace">导出流水</el-button>
+      <h4>各地点结余</h4>
+      <el-table :data="trace.balances" max-height="220">
+        <el-table-column v-for="(title,key) in {location_name:'地点',name:'库存品',expiry_date:'有效期至',qty:'结余',unit:'单位'}" :key="key" :prop="key" :label="title"/>
+      </el-table>
+      <h4>进销存记录</h4>
+      <el-table :data="trace.moves" max-height="360">
+        <el-table-column v-for="(title,key) in {time:'时间',location:'地点',name:'库存品',kind:'业务',qty:'变动',no:'原单号',note:'备注'}" :key="key" :prop="key" :label="title"/>
+      </el-table>
+    </el-dialog>
     <dlg-page v-model="bDlg" :inline="view === 'batches'" title="批次 / 有效期" width="900px" top="6vh">
       <div class="toolbar">
         <el-select v-model="bq.location_id" placeholder="全部地点" clearable style="width:160px" @change="loadBatches"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select>
+        <el-input v-model.trim="trace.input" style="width:180px" placeholder="输入完整批号" @keyup.enter="lookupBatch"/>
+        <el-button type="primary" @click="lookupBatch" :loading="trace.busy" :disabled="!trace.input">追溯批号</el-button>
         <el-checkbox v-model="bq.onlyNear">只看 {{expiryDays}} 天内到期</el-checkbox>
       </div>
       <el-table :data="bq.onlyNear ? batches.filter(b => nearExp(b.expiry_date)) : batches" :max-height="view === 'batches' ? undefined : 520">
@@ -677,6 +701,23 @@ const Inventory = {
     const daysTo = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
     const nearExp = (d) => !!d && daysTo(d) <= expiryDays.value;
     const expText = (d) => { const n = daysTo(d); return n < 0 ? '已过期 ' + (-n) + ' 天' : (n === 0 ? '今天到期' : n + ' 天后到期'); };
+    const pack = reactive({open:false,row:null,values:[],labels:['箱数','每箱盒数','每盒包数','每包基本单位数','散装基本单位数']});
+    const openPack = row => Object.assign(pack, {row,open:true,values:['1','1','1','1','0']});
+    const packed = computed(() => {
+      if (pack.values.length !== 5 || !pack.values.every((v,i)=> (i===4 ? /^\d+(\.\d{1,3})?$/ : /^\d+$/).test(v))) return null;
+      const [a,b,c,d,e]=pack.values.map(Number);
+      const n=a*b*c*d*1000+Math.round(e*1000);
+      return b && c && d && Number.isSafeInteger(n) ? n/1000 : null;
+    });
+    const trace = reactive({open:false,busy:false,input:'',no:'',balances:[],moves:[]});
+    const lookupBatch = async () => {
+      if (!trace.input || trace.busy) return;
+      const no=trace.input;
+      trace.busy=true;
+      try { Object.assign(trace, await api.get('/api/batch-trace',{batch_no:no}), {open:true,no}); }
+      catch(e) { err(e); } finally { trace.busy=false; }
+    };
+    const downloadTrace = () => api.download('/api/batch-trace',{batch_no:trace.no}).catch(err);
     const loadBatches = async () => { try { batches.value = await api.get('/api/stock-batches', { location_id: bq.location_id || undefined }); } catch (e) { err(e); } };
     const openBatches = () => { bq.location_id = loc.value; bDlg.value = true; loadBatches(); };
     const splitLine = (r) => { const i = doc.lines.indexOf(r); doc.lines.splice(i + 1, 0, { ...r, key: r.key + '-' + (++lineSeq), qty: '', batch_no: '', production_date: null, expiry_date: null, split: true }); };
@@ -831,7 +872,7 @@ const Inventory = {
       else if (props.view === 'docs') { let k = ''; try { k = sessionStorage.getItem('stockKind'); } catch (e) {} if (k === 'docs') { docTab.value = 'docs'; openDocs(); } else openLedger(); }
       try { sessionStorage.removeItem('stockKind'); } catch (e) {}
     });
-    return { reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
+    return { pack, packed, openPack, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
       docTab, openLedger, docInline, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
   },
 };

@@ -1,0 +1,75 @@
+"""浏览器只访问测试应用，所有请求经 TestClient 转发。"""
+import os
+from urllib.parse import urlsplit
+
+import pytest
+
+
+@pytest.mark.skipif(not os.getenv("RUN_POS_UI"), reason="需安装 Playwright 与 Chromium")
+def test_pages(client, admin, world):
+    from playwright.sync_api import sync_playwright
+
+    errors = []
+
+    def send(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.hostname != "testserver":
+            return route.abort()
+        headers = {k: v for k, v in req.headers.items() if k in ("authorization", "content-type")}
+        res = client.request(req.method, url.path + "?" + url.query, headers=headers, content=req.post_data_buffer)
+        if res.status_code >= 400 and url.path.startswith("/api/"):
+            errors.append((url.path, res.status_code))
+        route.fulfill(status=res.status_code, content_type=res.headers.get("content-type"), body=res.content)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel=os.getenv("POS_UI_CHANNEL"))
+        page = browser.new_page(viewport={"width": 1440, "height": 960})
+        page.route("**/*", send)
+        page.on("pageerror", lambda exc: errors.append(str(exc)[:120]))
+        page.set_default_timeout(5000)
+
+        def visit(path, user):
+            if page.url == "about:blank":
+                page.goto("http://testserver/web/admin/index.html")
+            page.evaluate("t => localStorage.setItem('shouyin_token_staff',t)", user.token)
+            page.goto("http://testserver/web/" + path, wait_until="networkidle")
+            assert not errors
+
+        visit("admin/", admin)
+        for menu, label in [("收款对账", "下载商户账单"), ("供应商月结", "已定价结算额")]:
+            page.get_by_text(menu, exact=True).first.click()
+            page.get_by_text(label, exact=True).first.wait_for()
+        page.get_by_text("批次 / 有效期", exact=True).first.click()
+        page.get_by_placeholder("输入完整批号").fill("DEMO")
+        page.get_by_role("button", name="追溯批号").click()
+        page.get_by_text("批号追溯 · DEMO").wait_for()
+        page.keyboard.press("Escape")
+        page.get_by_text("入库 / 出库", exact=True).first.click()
+        page.get_by_text("换算", exact=True).first.click()
+        page.get_by_placeholder("箱数").fill("3")
+        page.get_by_placeholder("每箱盒数").fill("4")
+        page.get_by_placeholder("每包基本单位数").fill("10")
+        page.get_by_text("换算结果 120", exact=False).wait_for()
+        page.get_by_text("填入数量").click()
+        page.set_viewport_size({"width": 390, "height": 844})
+        visit("m/", admin)
+        page.get_by_text("更多", exact=True).first.click()
+        page.get_by_text("扫码盘点", exact=True).first.click()
+        scan = page.get_by_placeholder("扫条码或输入货号")
+        scan.fill("690001")
+        scan.press("Enter")
+        page.get_by_text("累计至实盘").wait_for()
+        page.set_viewport_size({"width": 1440, "height": 960})
+        visit("store/", world["clerk"])
+        page.get_by_text("冰水", exact=True).first.click()
+        page.locator(".paybtn").click()
+        with page.expect_response("**/api/pos/checkout") as result:
+            page.locator(".pay-ok").click()
+        assert result.value.ok
+        page.set_viewport_size({"width": 390, "height": 844})
+        visit("h5/?area=" + world["a1"]["code"], admin)
+        page.get_by_text("杯装水", exact=True).first.wait_for()
+        page.get_by_text("我的订单", exact=True).first.click()
+        browser.close()
+    assert not errors

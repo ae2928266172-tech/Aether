@@ -656,7 +656,7 @@ const App = {
       for (const s of priceSkus.value) { if (parseMoney(s.price_y) === null) return tip('售价请填合法数字，如 12 或 12.5'); }
       saving.value = true;
       try {
-        const body = { ...priceProd.value, skus: priceSkus.value.map((s, i) => ({ id: s.id, name: s.name, barcode: s.barcode || '', price: parseMoney(s.price_y), cost: s.cost, stock_item_id: s.stock_item_id || null, deduct_qty: s.deduct_qty || 1, image: s.image || '', cost:s.cost, active: s.active !== false, sort: i })) };
+        const body = { ...priceProd.value, skus: priceSkus.value.map((s, i) => ({ id: s.id, name: s.name, barcode: s.barcode || '', price: parseMoney(s.price_y), cost: s.cost, stock_item_id: s.stock_item_id || null, deduct_qty: s.deduct_qty || 1, image: s.image || '', active: s.active !== false, sort: i })) };
         await api.put('/api/products/' + priceProd.value.id, body);
         tip('售价已更新'); priceProd.value = null; loadProducts();
       } catch (e) { tip(e.message); } finally { saving.value = false; }
