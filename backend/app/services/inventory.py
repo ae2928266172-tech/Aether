@@ -234,6 +234,10 @@ def low_stock(db: Session, location_id: int | None = None) -> list[dict]:
     locs = db.scalars(locs_q).all()
     bal = {(lid, sid): D(q) for lid, sid, q in db.execute(
         select(StockBalance.location_id, StockBalance.stock_item_id, StockBalance.qty))}
+    for lid, sid, expired in db.execute(select(StockBatch.location_id, StockBatch.stock_item_id,
+            func.sum(StockBatch.qty)).where(StockBatch.qty > 0, StockBatch.expiry_date < now().date())
+            .group_by(StockBatch.location_id, StockBatch.stock_item_id)):
+        bal[lid, sid] = bal.get((lid, sid), Decimal(0)) - D(expired)
     out = []
     for loc in locs:
         for it in items:

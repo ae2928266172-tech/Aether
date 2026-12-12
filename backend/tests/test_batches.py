@@ -129,6 +129,9 @@ def test_negative_sales_preserve_expired_batch_and_report_deficit(admin, world):
     assert batch_qty(admin, loc, sid) == {("OLD", d(-1)): 20}
     row = next(r for r in admin.get("/api/stock", location_id=loc) if r["stock_item_id"] == sid)
     assert (row["qty"], row["expired_qty"], row["available_qty"]) == (10, 20, -10)
+    admin.put(f"/api/stock-items/{sid}", {**world["pad"], "alert_qty": 5})
+    alert = next(r for r in admin.get("/api/stock-alerts", location_id=loc) if r["stock_item_id"] == sid)
+    assert alert["qty"] == -10 and alert["short"] == 15
     world["clerk"].post(f"/api/orders/{sale['id']}/refund", {
         "lines": [{"order_item_id": sale["items"][0]["id"], "qty": 11}]})
     assert stock_of(admin, loc, sid) == 120

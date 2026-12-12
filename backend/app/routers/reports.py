@@ -61,11 +61,11 @@ def _xlsx(title: str, header: list[str], rows: list[list], name: str):
     ws.append(header)
     for c in ws[1]:
         c.font = Font(bold=True)
-    for r in rows:
+    for idx, r in enumerate(rows, 2):
         ws.append(r)
-        for cell in ws[ws.max_row]:
-            if cell.data_type == "f":
-                cell.data_type = "s"
+        for col, value in enumerate(r, 1):
+            if isinstance(value, str) and value.startswith("="):
+                ws.cell(idx, col).data_type = "s"
     for col in ws.columns:
         ws.column_dimensions[col[0].column_letter].width = max(10, min(40, max(len(str(c.value or "")) for c in col) * 2))
     buf = io.BytesIO()
