@@ -495,14 +495,16 @@ def redate_batch(bid: int, body: RedateIn, db: Session = Depends(get_db), user: 
     before = {"生产日期": str(b.production_date or ""), "有效期至": str(b.expiry_date), "数量": str(num(b.qty))}
     same = inv.find_batch(db, b.location_id, b.stock_item_id, b.batch_no, body.production_date, body.expiry_date)
     if same and same.id != b.id:  # 已有同批号同日期的批次：数量并过去
-        same.qty = inv.D(same.qty) + inv.D(b.qty)
-        b.qty = inv.D(0)
+        inv.merge_batch(db, b, same)
+        before["批次ID"] = b.id
         target = same
     else:
         b.production_date, b.expiry_date = body.production_date, body.expiry_date
         target = b
     item = db.get(StockItem, b.stock_item_id)
     after = {"生产日期": str(body.production_date or ""), "有效期至": str(body.expiry_date), "数量": str(num(target.qty))}
+    if target.id != b.id:
+        after["批次ID"] = target.id
     audit.record(db, user, "批次改日期", f"{item.name if item else b.stock_item_id} 批号 {b.batch_no or '无'}", before, after)
     db.commit()
     ctx = _doc_ctx(db)

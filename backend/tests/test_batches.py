@@ -240,3 +240,28 @@ def test_writeoff_rejects_stale_and_replays_exactly_once(admin, world):
     _receive(admin, loc, sid, "A", 8, -1)
     assert admin.post(url + "/write-off", _loss(current))["id"] == doc["id"]
     assert stock_of(admin, loc, sid) == 108
+
+
+def test_redate_merge_void_follows_original_batch(admin, world):
+    loc, sid = world["s1"]["location_id"], world["pad"]["id"]
+    doc = _receive(admin, loc, sid, "A", 5, -1)
+    old = _batch(admin, loc, sid, "A")
+    _receive(admin, loc, sid, "A", 7, 60)
+    _receive(admin, loc, sid, "B", 10, 20)
+    admin.post(f"/api/stock-batches/{old['id']}/redate", {**_snapshot(old), "expiry_date": d(60)})
+    assert batch_qty(admin, loc, sid) == {("A", d(60)): 12, ("B", d(20)): 10}
+    admin.post(f"/api/stock-docs/{doc['id']}/void", {"reason": "撤销旧单"})
+    assert batch_qty(admin, loc, sid) == {("A", d(60)): 7, ("B", d(20)): 10}
+
+def test_void_cannot_take_an_unrelated_batch(admin, world):
+    loc, sid = world["s1"]["location_id"], world["pad"]["id"]
+    old = _receive(admin, loc, sid, "A", 5, -1)
+    _receive(admin, loc, sid, "B", 10, 20)
+    a = _batch(admin, loc, sid, "A")
+    loss = admin.post(f"/api/stock-batches/{a['id']}/write-off", _loss(a))
+    url = f"/api/stock-docs/{old['id']}/void"
+    admin.post(url, {"reason": "错误次序"}, expect=409)
+    assert stock_of(admin, loc, sid) == 110 and batch_qty(admin, loc, sid) == {("B", d(20)): 10}
+    admin.post(f"/api/stock-docs/{loss['id']}/void", {"reason": "撤销报损"})
+    admin.post(url, {"reason": "撤销原单"})
+    assert stock_of(admin, loc, sid) == 110 and batch_qty(admin, loc, sid) == {("B", d(20)): 10}
