@@ -1,5 +1,6 @@
 """门店、区域（二维码）、仓库、库存与出入库。"""
 import secrets
+from decimal import Decimal
 from datetime import date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from .. import audit
 from ..db import get_db, now
-from ..models import Area, Location, StockBalance, StockDoc, StockItem, StockMove, Store, Supplier, User
+from ..models import (Area, BatchMove, Location, StockBalance, StockBatch, StockDoc, StockItem,
+                      StockMove, Store, Supplier, User)
 from ..security import check_store_access, current_user, has_perm, require, store_stock_access
 from ..serialize import area_out, dt, num, store_out
 from ..services import inventory as inv
@@ -424,28 +426,59 @@ def stock_batches(location_id: int | None = None, stock_item_id: int | None = No
     return [_batch_out(b, ctx["names"], ctx["locs"], today) for b in inv.batches_at(db, location_id, stock_item_id)]
 
 
-def _expired_batch(db: Session, bid: int):
-    from ..models import StockBatch
+class BatchSnapshot(BaseModel):
+    expected_qty: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
+    expected_expiry_date: date
+    expected_production_date: date | None = None
+
+
+class WriteOffIn(BatchSnapshot):
+    request_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
+def _locked_batch(db: Session, bid: int) -> StockBatch:
     b = db.get(StockBatch, bid)
-    if not b or inv.D(b.qty) <= 0:
-        raise HTTPException(404, "批次不存在或已没有剩余")
-    if not b.expiry_date or b.expiry_date >= now().date():
-        raise HTTPException(400, "只有已过期的批次才能这样处理")
+    if not b:
+        raise HTTPException(404, "批次不存在")
+    inv.get_balance(db, b.location_id, b.stock_item_id, lock=True)
+    db.refresh(b)
     return b
 
 
+def _check_expired(b: StockBatch, body: BatchSnapshot):
+    if b.qty <= 0:
+        raise HTTPException(404, "批次已没有剩余")
+    if not b.expiry_date or b.expiry_date >= now().date():
+        raise HTTPException(400, "只有已过期的批次才能这样处理")
+    if (b.qty, b.production_date, b.expiry_date) != (
+            body.expected_qty, body.expected_production_date, body.expected_expiry_date):
+        raise HTTPException(409, "批次数量或日期已变化，请刷新后重新确认")
+
+
 @router.post("/stock-batches/{bid}/write-off")
-def write_off_batch(bid: int, db: Session = Depends(get_db), user: User = Depends(require("inventory"))):
-    """过期批次从库存扣除：自动开一张“报损”出库单，只扣这个批次，可在单据里作废冲回。"""
-    b = _expired_batch(db, bid)
-    d = inv.create_doc(db, kind="out", from_location_id=b.location_id, user_id=user.id, reason="报损",
-                       allow_negative=True, remark=f"过期报损：批号 {b.batch_no or '无'}，有效期至 {b.expiry_date}",
-                       lines=[{"stock_item_id": b.stock_item_id, "qty": inv.D(b.qty), "batch_id": b.id}])
-    db.commit()
-    return _doc_out(db, d)
+def write_off_batch(bid: int, body: WriteOffIn, db: Session = Depends(get_db),
+                    user: User = Depends(require("inventory"))):
+    """先锁库存再核对报损快照。已成功的请求即使该批已清空也能返回原单。"""
+    def run():
+        b = _locked_batch(db, bid)
+        doc = db.scalar(select(StockDoc).where(StockDoc.request_id == body.request_id))
+        if doc:
+            line = doc.lines[0] if len(doc.lines) == 1 else None
+            svc_orders.same_request(doc.created_by == user.id and doc.kind == "out" and doc.reason == "报损"
+                and line is not None and line.qty == body.expected_qty
+                and line.production_date == body.expected_production_date and line.expiry_date == body.expected_expiry_date
+                and db.scalar(select(BatchMove.id).join(StockMove, StockMove.id == BatchMove.move_id)
+                              .where(StockMove.doc_id == doc.id, BatchMove.batch_id == bid, BatchMove.qty == -line.qty)))
+            return doc
+        _check_expired(b, body)
+        return inv.create_doc(db, kind="out", from_location_id=b.location_id, user_id=user.id, reason="报损",
+                              allow_negative=True, request_id=body.request_id,
+                              remark=f"过期报损：批号 {b.batch_no or '无'}，有效期至 {b.expiry_date}",
+                              lines=[{"stock_item_id": b.stock_item_id, "qty": body.expected_qty, "batch_id": b.id}])
+    return _doc_out(db, svc_orders.once(db, run))
 
 
-class RedateIn(BaseModel):
+class RedateIn(BatchSnapshot):
     production_date: date | None = None
     expiry_date: date
 
@@ -453,25 +486,25 @@ class RedateIn(BaseModel):
 @router.post("/stock-batches/{bid}/redate")
 def redate_batch(bid: int, body: RedateIn, db: Session = Depends(get_db), user: User = Depends(require("inventory"))):
     """过期批次换新日期：数量不变，直接改生产日期和有效期至，记审计日志。"""
-    from ..models import StockBatch
-    b = _expired_batch(db, bid)
+    b = _locked_batch(db, bid)
+    _check_expired(b, body)
     if body.expiry_date < now().date():
         raise HTTPException(400, "新的有效期至不能早于今天")
     if body.production_date and body.production_date > body.expiry_date:
         raise HTTPException(400, "有效期至不能早于生产日期")
-    inv.get_balance(db, b.location_id, b.stock_item_id, lock=True)  # 和出入库排队，避免同时改这个批次
-    db.refresh(b)
     before = {"生产日期": str(b.production_date or ""), "有效期至": str(b.expiry_date), "数量": str(num(b.qty))}
     same = inv.find_batch(db, b.location_id, b.stock_item_id, b.batch_no, body.production_date, body.expiry_date)
     if same and same.id != b.id:  # 已有同批号同日期的批次：数量并过去
-        same.qty = inv.D(same.qty) + inv.D(b.qty)
-        b.qty = inv.D(0)
+        inv.merge_batch(db, b, same)
+        before["批次ID"] = b.id
         target = same
     else:
         b.production_date, b.expiry_date = body.production_date, body.expiry_date
         target = b
     item = db.get(StockItem, b.stock_item_id)
     after = {"生产日期": str(body.production_date or ""), "有效期至": str(body.expiry_date), "数量": str(num(target.qty))}
+    if target.id != b.id:
+        after["批次ID"] = target.id
     audit.record(db, user, "批次改日期", f"{item.name if item else b.stock_item_id} 批号 {b.batch_no or '无'}", before, after)
     db.commit()
     ctx = _doc_ctx(db)

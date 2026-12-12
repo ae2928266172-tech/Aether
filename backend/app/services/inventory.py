@@ -86,13 +86,10 @@ def change_stock(db: Session, *, location_id: int, stock_item_id: int, qty, kind
     if alloc is not None:
         for b, q in alloc:
             q = D(q)
-            if q < 0:
-                take = min(-q, max(D(b.qty), Decimal(0)))
-                if take:
-                    _batch_record(db, mv, b, -take)
-                if -q - take > 0:
-                    _consume_fifo(db, mv, -q - take)
-            elif q > 0:
+            if (b is None or b.location_id != location_id or b.stock_item_id != stock_item_id
+                    or (q < 0 and D(b.qty) < -q)):
+                raise HTTPException(409, "原批次或合入批次余量不足，请核对后续单据，未扣其他批次")
+            if q:
                 _batch_record(db, mv, b, q)
     elif qty < 0:
         _consume_fifo(db, mv, -qty, skip_expired=selling)  # 销售不扣已过期批次（过期的只能报损出库）
@@ -101,8 +98,8 @@ def change_stock(db: Session, *, location_id: int, stock_item_id: int, qty, kind
                        batch.get("production_date"), batch.get("expiry_date"), create=True)
         _batch_record(db, mv, b, qty)
     # 允许超卖时，可售数量可为负，过期批次仍须原样保留给报损。
-    # 冲回等非销售业务仍按实际库存校正批次。
-    if qty < 0:
+    # 指定批次出库及按原分配冲回不得用其他批次填补之前的超卖缺口。
+    if qty < 0 and alloc is None:
         db.flush()
         total = D(db.scalar(select(func.sum(StockBatch.qty)).where(
             StockBatch.location_id == location_id, StockBatch.stock_item_id == stock_item_id,
@@ -165,11 +162,25 @@ def _consume_fifo(db: Session, mv: StockMove, need: Decimal, skip_expired: bool 
         need -= take
 
 
-def move_allocs(db: Session, move_ids: list[int]) -> list[tuple[StockBatch, Decimal]]:
+def merge_batch(db: Session, source: StockBatch, target: StockBatch):
+    """持有余额锁时合批。只改已有入库流水的冲回去向，旧日期再次入库不受影响。"""
+    if (source.location_id, source.stock_item_id, source.batch_no) != (
+            target.location_id, target.stock_item_id, target.batch_no) or source.id == target.id:
+        raise HTTPException(409, "批次合入目标不匹配")
+    db.execute(update(BatchMove).where(
+        BatchMove.qty > 0,
+        (BatchMove.reversal_batch_id == source.id) |
+        (BatchMove.reversal_batch_id.is_(None) & (BatchMove.batch_id == source.id))
+    ).values(reversal_batch_id=target.id).execution_options(synchronize_session=False))
+    target.qty += source.qty
+    source.qty = Decimal(0)
+
+
+def move_allocs(db: Session, move_ids: list[int], *, reversal: bool = False) -> list[tuple[StockBatch, Decimal]]:
     if not move_ids:
         return []
     db.flush()  # 本次请求刚写的批次流水也要查得到（会话不自动 flush）
-    return [(db.get(StockBatch, bm.batch_id), D(bm.qty))
+    return [(db.get(StockBatch, bm.reversal_batch_id if reversal and bm.reversal_batch_id else bm.batch_id), D(bm.qty))
             for bm in db.scalars(select(BatchMove).where(BatchMove.move_id.in_(move_ids)).order_by(BatchMove.id))]
 
 
@@ -401,6 +412,7 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
                 b = db.get(StockBatch, key[2], populate_existing=True)
                 if not b or b.location_id != from_location_id or b.stock_item_id != sid or D(b.qty) < q:
                     raise HTTPException(400, "批次不存在或剩余数量不足，请刷新后重试")
+                line.batch_no, line.production_date, line.expiry_date = b.batch_no, b.production_date, b.expiry_date
                 alloc = [(b, -q)]
             change_stock(db, location_id=from_location_id, stock_item_id=sid, qty=-q, kind="out",
                          doc_id=doc.id, user_id=user_id, allow_negative=allow_negative, alloc=alloc)
@@ -459,7 +471,7 @@ def void_doc(db: Session, doc_id: int, user_id: int | None, reason: str = "") ->
                        .order_by(StockMove.id)).all()
     lock_balances(db, [(m.stock_item_id, m.location_id) for m in moves])  # 按顺序先锁，防死锁
     for m in moves:
-        rev = [(b, -q) for b, q in move_allocs(db, [m.id])]  # 批次也按原样冲回
+        rev = [(b, -q) for b, q in move_allocs(db, [m.id], reversal=True)]
         mv = change_stock(db, location_id=m.location_id, stock_item_id=m.stock_item_id, qty=-D(m.qty),
                           kind=m.kind, doc_id=doc.id, user_id=user_id, at=at, alloc=rev)
         mv.note = "作废冲回"

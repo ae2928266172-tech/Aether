@@ -735,15 +735,18 @@ const Inventory = {
     const loadBatches = async () => { try { batches.value = await api.get('/api/stock-batches', { location_id: bq.location_id || undefined }); } catch (e) { err(e); } };
     const openBatches = () => { bq.location_id = loc.value; bDlg.value = true; loadBatches(); };
     // 过期批次：从库存扣除（自动开报损出库单）或换新日期（数量不变）
+    const batchSnapshot = row => ({expected_qty: row.qty, expected_expiry_date: row.expiry_date,
+      expected_production_date: row.production_date || null});
     const writeOff = async (row) => {
+      const payload = {...batchSnapshot(row), request_id: row.lossRequest || (row.lossRequest = rid())};
       try { await ElMessageBox.confirm(`${Shouyin.esc(row.name)} 批号 ${Shouyin.esc(row.batch_no || '无')}（${Shouyin.esc(row.location_name)}）已过期的 ${row.qty} ${Shouyin.esc(row.unit || '')} 将报损出库，从库存扣除。确定吗？`, '从库存扣除', { type: 'warning', dangerouslyUseHTMLString: true }); } catch (e) { return; }
-      try { const d = await api.post('/api/stock-batches/' + row.id + '/write-off'); ok('已扣除，报损单 ' + d.no); loadBatches(); if (typeof load === 'function') load(); } catch (e) { err(e); }
+      try { const d = await api.post('/api/stock-batches/' + row.id + '/write-off', payload); ok((d.voided ? '原报损单已作废 ' : '已扣除，报损单 ') + d.no); loadBatches(); if (typeof load === 'function') load(); } catch (e) { err(e); }
     };
     const redate = reactive({ open: false, busy: false, row: null, production_date: null, expiry_date: null });
     const openRedate = (row) => Object.assign(redate, { open: true, row, production_date: row.production_date, expiry_date: null });
     const saveRedate = async () => {
       redate.busy = true;
-      try { await api.post('/api/stock-batches/' + redate.row.id + '/redate', { production_date: redate.production_date || null, expiry_date: redate.expiry_date });
+      try { await api.post('/api/stock-batches/' + redate.row.id + '/redate', { ...batchSnapshot(redate.row), production_date: redate.production_date || null, expiry_date: redate.expiry_date });
         ok('日期已更新'); redate.open = false; loadBatches(); if (typeof load === 'function') load(); }
       catch (e) { err(e); } finally { redate.busy = false; }
     };

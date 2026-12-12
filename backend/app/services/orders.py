@@ -730,11 +730,22 @@ def refund(db: Session, order: Order, user: User, lines: list[dict], restock: bo
            method: str | None = None, reason: str = "", amount: int | None = None,
            request_id: str | None = None) -> Refund:
     """退货退款。lines=[{order_item_id, qty}]；金额按实收分摊自动计算，传 amount 只用于核对。"""
+    if method is None:
+        method = next((p.method for p in order.payments if p.kind == "pay"), "cash")
     exist = _by_request(db, Refund, request_id)
     if exist:
-        same_request(exist.order_id == order.id and exist.created_by == user.id
+        same_request(exist.kind == "refund" and exist.order_id == order.id and exist.created_by == user.id
+                     and exist.restock == restock and exist.reason == reason
+                     and (amount is None or exist.amount == amount)
                      and _qty_map((l.order_item_id, l.qty) for l in exist.lines)
                      == _qty_map((ln["order_item_id"], ln["qty"]) for ln in lines))
+        saved_method = next((p.method for p in order.payments if p.refund_id == exist.id), None)
+        if saved_method is None:
+            # 待确认或失败的原路退款尚未生成资金流水，按实际通道核对。
+            from ..models import PayRefundTxn, PayTxn
+            saved_method = db.scalar(select(PayTxn.provider).join(PayRefundTxn, PayRefundTxn.txn_id == PayTxn.id)
+                                     .where(PayRefundTxn.refund_id == exist.id))
+        same_request(saved_method == method)
         return exist
     if order.pay_status not in ("paid", "partial_refunded"):
         raise HTTPException(409, "订单未收款或已全额退款，不能退款")
@@ -771,9 +782,6 @@ def refund(db: Session, order: Order, user: User, lines: list[dict], restock: bo
     amount = calc_total
     if amount > order.paid_amount - order.refunded_amount:
         raise HTTPException(400, "退款金额超过了本单剩余可退金额")
-    if method is None:
-        pays = [p for p in order.payments if p.kind == "pay"]
-        method = pays[0].method if pays else "cash"
     if method not in PAY_METHODS:
         raise HTTPException(400, "退款方式错误")
     rf = Refund(no=_no("T"), order_id=order.id, amount=amount, restock=restock, reason=reason,

@@ -308,6 +308,8 @@ class BatchMove(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     move_id: Mapped[int] = mapped_column(ForeignKey("stock_moves.id"), index=True)
     batch_id: Mapped[int] = mapped_column(ForeignKey("stock_batches.id"), index=True)
+    # 合批后原流水继续指向历史批次，仅作废时按合入目标冲回。
+    reversal_batch_id: Mapped[int | None] = mapped_column(ForeignKey("stock_batches.id"), nullable=True, index=True)
     qty: Mapped[Decimal] = mapped_column(Qty)
 
 

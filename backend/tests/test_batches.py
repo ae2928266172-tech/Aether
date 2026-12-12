@@ -156,6 +156,15 @@ def test_order_line_multi_batch_snapshot(admin, world):
     assert admin.get("/api/reports/product-sales/detail")["rows"][0]["batch_no"] == "X×4、Y×6"
 
 
+def _snapshot(batch):
+    return {"expected_qty": batch["qty"], "expected_expiry_date": batch["expiry_date"],
+            "expected_production_date": batch["production_date"]}
+
+
+def _loss(batch, key="loss-1"):
+    return {**_snapshot(batch), "request_id": key}
+
+
 def test_expired_batch_write_off_and_redate(admin, world):
     """过期批次两个按钮：从库存扣除（报损单只扣这一批，可作废冲回），或换新日期（数量不变）。"""
     loc, sid = world["s1"]["location_id"], world["pad"]["id"]
@@ -165,21 +174,94 @@ def test_expired_batch_write_off_and_redate(admin, world):
         {"stock_item_id": sid, "qty": 30, "batch_no": "NEW", "expiry_date": d(100)}]})
     start = stock_of(admin, loc, sid)
     batches = {b["batch_no"]: b for b in admin.get("/api/stock-batches", location_id=loc, stock_item_id=sid)}
-    admin.post(f"/api/stock-batches/{batches['NEW']['id']}/write-off", expect=400)  # 没过期的不能扣
-    doc = admin.post(f"/api/stock-batches/{batches['OLD']['id']}/write-off")
+    admin.post(f"/api/stock-batches/{batches['NEW']['id']}/write-off", _loss(batches["NEW"]), expect=400)  # 没过期的不能扣
+    doc = admin.post(f"/api/stock-batches/{batches['OLD']['id']}/write-off", _loss(batches["OLD"]))
     assert doc["kind"] == "out" and doc["reason"] == "报损" and doc["lines"][0]["qty"] == 20
     assert stock_of(admin, loc, sid) == start - 20
     assert batch_qty(admin, loc, sid) == {("OLD2", d(-3)): 5, ("NEW", d(100)): 30}  # 只扣 OLD，不按先到期扣 OLD2
-    admin.post(f"/api/stock-batches/{batches['OLD']['id']}/write-off", expect=404)  # 已扣完
+    admin.post(f"/api/stock-batches/{batches['OLD']['id']}/write-off", _loss(batches["OLD"], "other"), expect=404)  # 已扣完
     admin.post(f"/api/stock-docs/{doc['id']}/void", {"reason": "测试冲回"})
     assert stock_of(admin, loc, sid) == start
     assert batch_qty(admin, loc, sid)[("OLD", d(-1))] == 20
     # 换新日期：新有效期不能早于今天；数量和库存不变
     bid = batches["OLD2"]["id"]
-    admin.post(f"/api/stock-batches/{bid}/redate", {"expiry_date": d(-1)}, expect=400)
-    admin.post(f"/api/stock-batches/{bid}/redate", {"production_date": d(10), "expiry_date": d(5)}, expect=400)
-    out = admin.post(f"/api/stock-batches/{bid}/redate", {"production_date": d(0), "expiry_date": d(365)})
+    admin.post(f"/api/stock-batches/{bid}/redate", {**_snapshot(batches["OLD2"]), "expiry_date": d(-1)}, expect=400)
+    admin.post(f"/api/stock-batches/{bid}/redate", {**_snapshot(batches["OLD2"]), "production_date": d(10), "expiry_date": d(5)}, expect=400)
+    out = admin.post(f"/api/stock-batches/{bid}/redate", {**_snapshot(batches["OLD2"]), "production_date": d(0), "expiry_date": d(365)})
     assert (out["qty"], out["expiry_date"], out["expired"]) == (5, d(365), False)
     assert stock_of(admin, loc, sid) == start
     assert batch_qty(admin, loc, sid) == {("OLD", d(-1)): 20, ("OLD2", d(365)): 5, ("NEW", d(100)): 30}
-    admin.post(f"/api/stock-batches/{bid}/redate", {"expiry_date": d(400)}, expect=400)  # 已不是过期批次
+    admin.post(f"/api/stock-batches/{bid}/redate", {**_snapshot(batches["OLD2"]), "expiry_date": d(400)}, expect=400)  # 已不是过期批次
+
+
+def _receive(admin, loc, sid, batch_no, qty, days):
+    return admin.post("/api/stock-docs", {"kind": "in", "to_location_id": loc, "lines": [
+        {"stock_item_id": sid, "qty": qty, "batch_no": batch_no, "expiry_date": d(days)}]})
+
+
+def _batch(admin, loc, sid, code):
+    return next(b for b in admin.get("/api/stock-batches", location_id=loc, stock_item_id=sid)
+                if b["batch_no"] == code)
+
+
+def test_writeoff_after_oversell_only_changes_selected_batch(admin, world):
+    loc, sid = world["s1"]["location_id"], world["pad"]["id"]
+    admin.put("/api/settings/rules", {"pos_allow_negative": True})
+    _receive(admin, loc, sid, "A", 10, -2)
+    _receive(admin, loc, sid, "B", 10, -1)
+    world["clerk"].post("/api/pos/checkout", {"store_id": world["s1"]["id"],
+        "lines": [{"sku_id": world["padp"]["skus"][0]["id"], "qty": 11}],
+        "payments": [{"method": "cash", "amount": 33000}]})
+    a = _batch(admin, loc, sid, "A")
+    doc = admin.post(f"/api/stock-batches/{a['id']}/write-off", _loss(a))
+    assert stock_of(admin, loc, sid) == 0
+    assert batch_qty(admin, loc, sid) == {("B", d(-1)): 10}
+    admin.post(f"/api/stock-docs/{doc['id']}/void", {"reason": "复核冲回"})
+    assert stock_of(admin, loc, sid) == 10
+    assert batch_qty(admin, loc, sid) == {("A", d(-2)): 10, ("B", d(-1)): 10}
+
+
+def test_writeoff_rejects_stale_and_replays_exactly_once(admin, world):
+    loc, sid = world["s1"]["location_id"], world["pad"]["id"]
+    _receive(admin, loc, sid, "A", 5, -1)
+    a = _batch(admin, loc, sid, "A")
+    url = f"/api/stock-batches/{a['id']}"
+    _receive(admin, loc, sid, "A", 3, -1)
+    admin.post(url + "/write-off", _loss(a), expect=409)
+    admin.post(url + "/redate", {**_snapshot(a), "expiry_date": d(90)}, expect=409)
+    assert stock_of(admin, loc, sid) == 108
+    current = _batch(admin, loc, sid, "A")
+    admin.post(url + "/write-off", dict(_loss(current), expected_expiry_date=d(-2)), expect=409)
+    admin.post(url + "/write-off", expect=422)
+    doc = admin.post(url + "/write-off", _loss(current))
+    assert doc["lines"][0]["qty"] == 8 and doc["lines"][0]["batch_no"] == "A"
+    assert admin.post(url + "/write-off", _loss(current))["id"] == doc["id"]
+    admin.post(url + "/write-off", _loss(a), expect=409)
+    _receive(admin, loc, sid, "A", 8, -1)
+    assert admin.post(url + "/write-off", _loss(current))["id"] == doc["id"]
+    assert stock_of(admin, loc, sid) == 108
+
+
+def test_redate_merge_void_follows_original_batch(admin, world):
+    loc, sid = world["s1"]["location_id"], world["pad"]["id"]
+    doc = _receive(admin, loc, sid, "A", 5, -1)
+    old = _batch(admin, loc, sid, "A")
+    _receive(admin, loc, sid, "A", 7, 60)
+    _receive(admin, loc, sid, "B", 10, 20)
+    admin.post(f"/api/stock-batches/{old['id']}/redate", {**_snapshot(old), "expiry_date": d(60)})
+    assert batch_qty(admin, loc, sid) == {("A", d(60)): 12, ("B", d(20)): 10}
+    admin.post(f"/api/stock-docs/{doc['id']}/void", {"reason": "撤销旧单"})
+    assert batch_qty(admin, loc, sid) == {("A", d(60)): 7, ("B", d(20)): 10}
+
+def test_void_cannot_take_an_unrelated_batch(admin, world):
+    loc, sid = world["s1"]["location_id"], world["pad"]["id"]
+    old = _receive(admin, loc, sid, "A", 5, -1)
+    _receive(admin, loc, sid, "B", 10, 20)
+    a = _batch(admin, loc, sid, "A")
+    loss = admin.post(f"/api/stock-batches/{a['id']}/write-off", _loss(a))
+    url = f"/api/stock-docs/{old['id']}/void"
+    admin.post(url, {"reason": "错误次序"}, expect=409)
+    assert stock_of(admin, loc, sid) == 110 and batch_qty(admin, loc, sid) == {("B", d(20)): 10}
+    admin.post(f"/api/stock-docs/{loss['id']}/void", {"reason": "撤销报损"})
+    admin.post(url, {"reason": "撤销原单"})
+    assert stock_of(admin, loc, sid) == 110 and batch_qty(admin, loc, sid) == {("B", d(20)): 10}

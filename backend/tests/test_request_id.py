@@ -171,3 +171,17 @@ def test_checkout_retry_requires_original_payments_and_discount(admin, world):
     admin.post(url, {**doc, "payments": [{"method": "wechat", "amount": 1000}]}, expect=409)
     admin.post(url, {**doc, "discount_rate": 90}, expect=409)
     assert admin.post(url, doc)["id"] == first["id"]
+
+
+def test_refund_retry_rejects_changed_payout_and_restock(admin, world):
+    from conftest import stock_of
+    w = world
+    o = admin.post("/api/pos/checkout", sale(w, "small"))
+    path = f"/api/orders/{o['id']}/refund"
+    body = {"lines": [{"order_item_id": o["items"][0]["id"], "qty": 1}],
+            "request_id": "refund-terms", "method": "cash", "restock": False, "reason": "破损"}
+    original = admin.post(path, body)["refund"]
+    for change in ({"method": "wechat"}, {"restock": True}, {"amount": 500}, {"reason": "改原因"}):
+        admin.post(path, dict(body, **change), expect=409)
+    assert admin.post(path, body)["refund"]["id"] == original["id"]
+    assert stock_of(admin, w["s1"]["location_id"], w["cup"]["id"]) == 99
