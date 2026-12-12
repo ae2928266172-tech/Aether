@@ -401,6 +401,7 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
                 b = db.get(StockBatch, key[2], populate_existing=True)
                 if not b or b.location_id != from_location_id or b.stock_item_id != sid or D(b.qty) < q:
                     raise HTTPException(400, "批次不存在或剩余数量不足，请刷新后重试")
+                line.batch_no, line.production_date, line.expiry_date = b.batch_no, b.production_date, b.expiry_date
                 alloc = [(b, -q)]
             change_stock(db, location_id=from_location_id, stock_item_id=sid, qty=-q, kind="out",
                          doc_id=doc.id, user_id=user_id, allow_negative=allow_negative, alloc=alloc)
