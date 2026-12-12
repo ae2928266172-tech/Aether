@@ -398,3 +398,38 @@ def test_mock_not_in_production(monkeypatch):
     assert not pay.mock_enabled()
     monkeypatch.setenv("SHOUYIN_ENV", "test")
     assert pay.mock_enabled()
+
+
+def test_signed_bill_requests_and_refund_queries(monkeypatch):
+    import hashlib
+    from app.services.pay import bills
+
+    raw = b"TEST"
+    def wx_handler(req):
+        if req.url.path == "/v3/bill/tradebill":
+            assert req.url.params["bill_date"] == "2026-12-01" and req.url.params["bill_type"] == "ALL"
+            return wx_signed(200, {"hash_type": "SHA1", "hash_value": hashlib.sha1(raw).hexdigest(),
+                "download_url": "https://api.mch.weixin.qq.com/v3/billdownload/file?test=1"})
+        if req.url.path == "/v3/billdownload/file":
+            return httpx.Response(200, content=raw)
+        assert req.url.path.endswith("/refunds/R1")
+        return wx_signed(200, {"status": "SUCCESS", "out_trade_no": "P1", "out_refund_no": "R1",
+                               "amount": {"refund": 125}})
+
+    def ali_handler(method, params):
+        if method == "alipay.data.dataservice.bill.downloadurl.query":
+            assert params == {"bill_date": "2026-12-01", "bill_type": "trade"}
+            return {"code": "10000", "bill_download_url": "https://download.alipay.com/test"}
+        assert method == "alipay.trade.fastpay.refund.query"
+        return {"code": "10000", "out_trade_no": "P1", "out_request_no": "R1",
+                "refund_amount": "1.25", "refund_status": "REFUND_SUCCESS"}
+
+    wechat, _ = wechat_gw(wx_handler)
+    alipay, _ = alipay_gw(ali_handler)
+    assert bills.download(wechat, "2026-12-01") == raw
+    monkeypatch.setattr(bills, "read_bytes", lambda client, url: raw)
+    assert bills.download(alipay, "2026-12-01") == raw
+    for gw in [wechat, alipay]:
+        assert gw.query_refund("P1", "R1", 125).status == "success"
+        with pytest.raises(pay.PayError):
+            gw.query_refund("P1", "R1", 130)
