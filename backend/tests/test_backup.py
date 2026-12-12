@@ -127,11 +127,22 @@ def test_backup_and_restore_with_wal(tmp_path):
     assert os.path.getsize(db + "-wal") > 0
     r = bk.backup(db, str(tmp_path / "bak"))
     assert r["counts"]["stores"] == 3
-    con.execute("INSERT INTO stores(name) VALUES ('d')"); con.commit()
+    # 先释放本进程的句柄。子进程写入后强制退出，留下真正没有连接持有的 WAL。
+    con.close()
+    import sys
+    import subprocess
+    subprocess.run([sys.executable, "-c", """
+import os, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("PRAGMA wal_autocheckpoint=0")
+con.execute("INSERT INTO stores(name) VALUES ('d')")
+con.commit()
+os._exit(0)
+""", db], check=True)
+    assert os.path.getsize(db + "-wal") > 0
     # 模拟服务已停但 -wal 还没合并（比如进程被强杀）：恢复前另存的那份要有 4 条
     out = bk.restore(r["file"], db + ".target")  # 先恢复到别处，验证备份文件本身是单文件
     assert out["counts"]["stores"] == 3 and not os.path.exists(db + ".target-wal")
     saved = bk.restore(r["file"], db)["saved_old"]
-    con.close()
     assert bk.check(saved)["stores"] == 4
     assert bk.check(db)["stores"] == 3
