@@ -1717,6 +1717,8 @@ const MENU = [
   ['dashboard', '经营概览', 'reports', Dashboard, '经营', 'home', '今天和本月的营收、待处理订单'],
   ['orders', '订单', 'reports', Orders, '经营', 'receipt', '所有门店的收银单和小程序订单'],
   ['revenue', '营收报表', 'reports', Revenue, '经营', 'chart', '按门店、日 / 周 / 月统计，可导出'],
+  ['dailyFinance', '收款对账', 'reports', FinancePage(false), '经营', 'check', '渠道账单、异常核查、交班差异'],
+  ['monthlyFinance', '供应商月结', 'reports', FinancePage(true), '经营', 'chart', '净销量、退换、实际扣减量和结算单价'],
   ['shifts', '交班记录', 'reports', Shifts, '经营', 'clock', '每个收银员每一班的收款、备用金、现金差额'],
   ['productSales', '商品销售核对', 'reports', ProductSales, '经营', 'check', '按商品或按分类查卖了多少，展开看逐单明细'],
   ['inventory', '库存总览', 'inventory', Inventory, '库存', 'warehouse', '仓库和各门店的实时库存与预警'],
