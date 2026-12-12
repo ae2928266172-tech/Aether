@@ -164,6 +164,8 @@ class Product(Base, TimestampMixin):
     image: Mapped[str] = mapped_column(String(300), default="")
     description: Mapped[str] = mapped_column(Text, default="")
     # 医疗器械等详细资料
+    is_device: Mapped[bool] = mapped_column(Boolean, default=False)
+    reg_cert_image: Mapped[str] = mapped_column(String(300), default="")
     reg_cert_no: Mapped[str] = mapped_column(String(100), default="")          # 注册证号 / 备案号
     production_license_no: Mapped[str] = mapped_column(String(100), default="")  # 生产许可证号
     registrant: Mapped[str] = mapped_column(String(200), default="")           # 注册人 / 备案人

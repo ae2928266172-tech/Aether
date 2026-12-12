@@ -130,6 +130,8 @@ def build_items(db: Session, lines: list[dict], online: bool) -> list[OrderItem]
         if not sku or not sku.active or not sku.product.active:
             raise HTTPException(400, f"商品已下架或不存在（规格 {sku_id}）")
         p: Product = sku.product
+        if online and p.is_device and not get_setting(db, "rules")["sell_devices_online"]:
+            raise HTTPException(400, "该商品暂不支持线上购买")
         if online and not p.online_visible:
             raise HTTPException(400, f"{p.name} 不支持线上购买")
         stock: StockItem | None = sku.stock_item
@@ -141,7 +143,7 @@ def build_items(db: Session, lines: list[dict], online: bool) -> list[OrderItem]
             qty=qty, unit_price=sku.price, amount=sku.price * qty, paid_share=sku.price * qty,
             unit_cost=unit_cost, stock_item_id=sku.stock_item_id, deduct_qty=sku.deduct_qty,
             medical_info={k: getattr(p, k) for k in
-                          ("reg_cert_no", "production_license_no", "registrant", "production_address")
+                          ("reg_cert_no", "production_license_no", "registrant", "production_address", "is_device")
                           if getattr(p, k)}))
     return items
 

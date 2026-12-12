@@ -241,7 +241,11 @@
               </div>
             </div>
           </div>
-          <div v-if="!kw && (area.license_no || area.service_phone)" class="lic">
+          <div v-if="!kw" class="lic">
+            <div>{{area.company_name}}</div>
+            <div v-if="area.online_sales_filing_no">网络销售备案 {{area.online_sales_filing_no}}</div>
+            <div v-if="area.info_service_filing_no">信息服务备案 {{area.info_service_filing_no}}</div>
+            <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">苏ICP备2026094475号</a>
             <div v-if="area.license_no">第二类医疗器械经营备案编号：{{area.license_no}}<a v-if="area.license_image" :href="area.license_image" target="_blank">查看凭证</a></div>
             <div v-if="area.service_phone">售后与投诉电话：<a :href="'tel:' + area.service_phone">{{area.service_phone}}</a></div>
             <div v-if="hasMed">购买和使用前请仔细阅读产品说明书或者在医务人员的指导下购买和使用</div>
@@ -259,7 +263,7 @@
     <transition name="sheet"><div v-if="spec" class="mask" @click.self="spec=null"><div class="sheet" v-drag-close="() => spec = null">
       <div class="grab"><h3>选规格</h3><button class="x" aria-label="关闭" @click="spec=null"><svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
       <div class="body">
-        <div class="spec-top"><div class="img" :style="pimg(spec) ? {backgroundImage:'url(' + JSON.stringify(thumb(pimg(spec), 240)) + ')'} : {}"><template v-if="!pimg(spec)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg></template></div><div><div class="n">{{spec.name}}</div><div class="d" v-if="spec.description || limText(spec)">{{[limText(spec), spec.description].filter(Boolean).join(' · ')}}</div><div class="d med" v-if="spec.reg_cert_no">注册证/备案编号：{{spec.reg_cert_no}}<br>购买和使用前请仔细阅读产品说明书或者在医务人员的指导下购买和使用</div></div></div>
+        <div class="spec-top"><div class="img" :style="pimg(spec) ? {backgroundImage:'url(' + JSON.stringify(thumb(pimg(spec), 240)) + ')'} : {}"><template v-if="!pimg(spec)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg></template></div><div><div class="n">{{spec.name}}</div><div class="d" v-if="spec.description || limText(spec)">{{[limText(spec), spec.description].filter(Boolean).join(' · ')}}</div><div class="d med" v-if="spec.reg_cert_no">注册证/备案编号：{{spec.reg_cert_no}}<br>注册人 {{spec.registrant}} <a v-if="spec.reg_cert_image" :href="spec.reg_cert_image" target="_blank" rel="noopener">查看注册证</a><br>购买和使用前请仔细阅读产品说明书或者在医务人员的指导下购买和使用</div></div></div>
         <div v-for="s in spec.skus" :key="s.id" class="spec" :class="{has: qty[s.id]}">
           <span class="sn"><img v-if="s.image" :src="thumb(s.image, 160)" class="simg"><span><div class="sk">{{s.name}}</div><div class="pr">¥{{yuan(s.price)}}</div></span></span>
           <span class="qty"><template v-if="qty[s.id]"><button class="minus" aria-label="减少" @click="dec(spec, s.id)"><svg viewBox="0 0 16 16"><path d="M3 8h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button><span :key="qty[s.id]" class="num">{{qty[s.id]}}</span></template><button aria-label="增加" @click="inc(spec, s.id)"><svg viewBox="0 0 16 16"><path d="M3 8h10M8 3v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></span>

@@ -123,6 +123,8 @@ const Products = {
 
         <div class="form-section">详细资料</div>
         <el-row :gutter="12">
+          <el-col :span="12"><el-form-item label="医疗器械"><el-switch v-model="form.is_device"/></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="注册证图片"><image-drop v-model="form.reg_cert_image" :size="96" hint="上传注册证"/></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="注册证号"><el-input v-model="form.reg_cert_no" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="生产许可证号"><el-input v-model="form.production_license_no" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="注册人"><el-input v-model="form.registrant" /></el-form-item></el-col>
@@ -162,7 +164,7 @@ const Products = {
       Object.keys(form).forEach(k => delete form[k]);
       Object.assign(form, row ? JSON.parse(JSON.stringify(row)) : {
         name: '', code: '', mnemonic: '', category_ids: [], min_qty: '', max_qty: '', area_limited: false, area_ids: [], unit: '件', image: '', description: '', online_visible: true, active: true,
-        reg_cert_no: '', production_license_no: '', registrant: '', production_address: '', supplier_id: null, skus: [] });
+        is_device: false, reg_cert_image: '', reg_cert_no: '', production_license_no: '', registrant: '', production_address: '', supplier_id: null, skus: [] });
       form.skus = row ? form.skus.map(s => ({ ...s, price_y: yuan(s.price), cost_y: s.cost == null ? '' : yuan(s.cost) })) : [blankSku()];
       form._name0 = row ? row.name : ''; form._mn0 = row ? row.mnemonic : '';
       if (row) { form.min_qty = row.min_qty || ''; form.max_qty = row.max_qty || ''; form.area_ids = row.area_ids || []; form.category_ids = row.category_ids || []; }
@@ -1445,6 +1447,10 @@ const Rules = {
       <el-form-item label="小程序下单必须填位置"><el-switch v-model="f.online_location_required" /></el-form-item>
       <el-form-item label="退款期限">收款后 <el-input-number v-model="f.refund_days" :min="0" :max="3650" style="margin:0 8px" /> 天内可退<span class="muted" style="margin-left:8px">0 为不限，管理员不受限</span></el-form-item>
       <el-form-item label="临期提醒"><el-input-number v-model="f.expiry_alert_days" :min="0" :max="3650" /><span style="margin-left:8px">天内到期</span></el-form-item>
+      <el-form-item label="允许线上销售医疗器械"><el-switch v-model="f.sell_devices_online"/></el-form-item>
+      <el-form-item label="经营企业"><el-input v-model="f.company_name"/></el-form-item>
+      <el-form-item label="网络销售备案编号"><el-input v-model="f.online_sales_filing_no"/></el-form-item>
+      <el-form-item label="信息服务备案编号"><el-input v-model="f.info_service_filing_no"/></el-form-item>
       <el-form-item label="医疗器械经营备案编号"><el-input v-model="f.license_no" placeholder="第二类医疗器械经营备案编号" /></el-form-item>
       <el-form-item label="备案凭证图片">
         <el-image v-if="f.license_image" :src="f.license_image" style="width:90px;height:90px;margin-right:10px" fit="contain" />

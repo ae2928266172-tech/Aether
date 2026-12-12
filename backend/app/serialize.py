@@ -76,6 +76,7 @@ def product_out(p: Product, admin: bool = True) -> dict:
     if admin:
         d["area_limited"] = p.area_limited
         d["area_ids"] = [a.id for a in p.areas]
+    d.update(is_device=p.is_device, reg_cert_image=p.reg_cert_image)
     for k in MEDICAL_FIELDS:
         d[k] = getattr(p, k)
     if admin:

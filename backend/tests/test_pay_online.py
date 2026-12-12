@@ -195,3 +195,23 @@ def test_online_complete_after_accept_only(client, world, gws):
         result = clerk.post(url + "/complete")
         assert result["status"] == "completed" and len(result["payments"]) == 1
     assert clerk.get("/api/orders", status="accepted", pay_status="unpaid")["total"] == 0
+
+
+def test_device_switch_menu_and_order_guard(client, admin, world):
+    body = {"name": "测试器械", "is_device": True, "skus": [{"price": 123}]}
+    admin.post("/api/products", body, expect=400)
+    p = admin.post("/api/products", {**body, "reg_cert_no": "test", "registrant": "厂商",
+                                     "reg_cert_image": "/media/test.jpg"})
+    code = world["a1"]["code"]
+    url = f"/api/customer/menu/{code}"
+    assert not any(x["id"] == p["id"] for x in client.get(url).json()["products"])
+    c = customer(client, "medical")
+    order = {"area_code": code, "location_note": "12", "lines": [{"sku_id": p["skus"][0]["id"], "qty": 1}]}
+    c.post("/api/customer/orders", order, expect=400)
+    admin.req("PUT", "/api/settings/rules", 400, json={"sell_devices_online": True})
+    admin.put("/api/settings/rules", {"license_no": "test", "license_image": "/media/license.jpg",
+                                      "service_phone": "12345678", "sell_devices_online": True})
+    assert any(x["id"] == p["id"] for x in client.get(url).json()["products"])
+    o = c.post("/api/customer/orders", order)
+    admin.put(f"/api/products/{p['id']}", {**p, "reg_cert_no": "new"})
+    assert admin.get(f"/api/orders/{o['id']}")["items"][0]["medical_info"]["reg_cert_no"] == "test"

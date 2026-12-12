@@ -169,6 +169,8 @@ class ProductIn(BaseModel):
     unit: str = "件"
     image: str = ""
     description: str = ""
+    is_device: bool = False
+    reg_cert_image: str = Field("", max_length=300)
     reg_cert_no: str = ""
     production_license_no: str = ""
     registrant: str = ""
@@ -191,6 +193,10 @@ def _cat_ids(body: ProductIn) -> list[int]:
 
 
 def _check_product(db: Session, body: ProductIn, pid: int | None):
+    if body.reg_cert_image and not body.reg_cert_image.startswith("/media/"):
+        raise HTTPException(400, "请重新上传注册证图片")
+    if body.is_device and not all(s.strip() for s in (body.reg_cert_no, body.registrant, body.reg_cert_image)):
+        raise HTTPException(400, "医疗器械请填写注册证号、注册人并上传注册证图片")
     for cid in _cat_ids(body):
         if not db.get(Category, cid):
             raise HTTPException(400, "分类不存在")
