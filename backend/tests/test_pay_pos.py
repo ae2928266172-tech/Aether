@@ -163,3 +163,28 @@ def test_disabled_channel(world):
         "store_id": world["s1"]["id"], "lines": [{"sku_id": world["small"]["id"], "qty": 1}], "auth_code": WX_OK})
     assert "尚未开通" in r["detail"]
     pay.reset()
+
+
+def test_single_checkout_blocks_cash_until_closed(admin, world, gws):
+    w = world
+    t = start(w, provider="wechat", request_id="try1", checkout_id="cart")
+    sale = {"store_id": w["s1"]["id"], "lines": [{"sku_id": w["small"]["id"], "qty": 2}],
+            "payments": [{"method": "cash", "amount": 2000}], "request_id": "cart"}
+    w["clerk"].post("/api/pos/checkout", sale, expect=409)
+    w["clerk"].post("/api/pay/pos/start", {**sale, "checkout_id": "cart", "request_id": "try2",
+                                            "provider": "alipay"}, expect=409)
+    w["clerk"].post(f"/api/pay/pos/txns/{t['id']}/close")
+    w["clerk"].post("/api/pos/checkout", sale)
+    assert cups(admin, w) == 98
+    w["clerk"].post("/api/pay/pos/start", {**sale, "checkout_id": "cart", "request_id": "try3",
+                                            "provider": "wechat"}, expect=409)
+
+
+def test_paid_checkout_cannot_switch(admin, world, gws):
+    w = world
+    t = start(w, auth_code=WX_OK, request_id="wx", checkout_id="cart")
+    assert t["order"]
+    w["clerk"].post("/api/pos/checkout", {"store_id": w["s1"]["id"],
+        "lines": [{"sku_id": w["small"]["id"], "qty": 2}],
+        "payments": [{"method": "cash", "amount": 2000}], "request_id": "cart"}, expect=409)
+    assert cups(admin, w) == 98

@@ -62,6 +62,8 @@ def checkout(body: CheckoutIn, db: Session = Depends(get_db), user: User = Depen
     store = db.get(Store, body.store_id)
     if not store or not store.active:
         raise HTTPException(400, "门店不存在或已停用")
+    from ..services.pay.pos import guard
+    guard(db, body.request_id)
     o = svc.once(db, lambda: svc.pos_checkout(
         db, user, db.get(Store, body.store_id), [l.model_dump() for l in body.lines], [p.model_dump() for p in body.payments],
         body.discount_rate, body.payable, body.remark, body.request_id))

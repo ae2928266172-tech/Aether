@@ -615,3 +615,10 @@ class PayRefundTxn(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class CheckoutLock(Base):
+    """同一购物车的现金和多次在线尝试共用一把持久锁。"""
+    __tablename__ = "checkout_locks"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempt: Mapped[str | None] = mapped_column(String(64), nullable=True)

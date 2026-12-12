@@ -57,7 +57,8 @@ class PosStartIn(BaseModel):
     remark: str = Field("", max_length=200)
     auth_code: str = ""  # 扫到的顾客付款码；为空时出收款码
     provider: str = ""  # 出收款码时选 wechat / alipay
-    request_id: str | None = None
+    request_id: str | None = Field(None, min_length=1, max_length=64)
+    checkout_id: str | None = Field(None, min_length=1, max_length=64)
 
 
 def notify_base(db: Session, request: Request) -> str:
@@ -83,7 +84,7 @@ def pos_start(body: PosStartIn, request: Request, db: Session = Depends(get_db),
     txn, code_url = pos.start(db, user, store, [l.model_dump() for l in body.lines], body.discount_rate, body.payable,
                               body.remark, body.request_id, body.auth_code, provider,
                               f"{base}/api/pay/notify/{provider}" if provider else "",
-                              request.client.host if request.client else "")
+                              request.client.host if request.client else "", body.checkout_id)
     db.commit()
     return _txn_view(db, txn, code_url)
 

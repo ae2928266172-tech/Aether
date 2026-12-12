@@ -105,12 +105,12 @@ const PickDialog = {
 // 优惠（打折 / 调低应收）+ 收款，收银和订单收款共用
 const PayDialog = {
   // storeId + onOnline：收银时传，微信 / 支付宝开通后走在线收款（付成功才开单），onOnline 收到开好的订单
-  props: ['modelValue', 'user', 'lines', 'title', 'onPay', 'storeId', 'onOnline', 'remark'],
+  props: ['modelValue', 'user', 'lines', 'title', 'onPay', 'storeId', 'onOnline', 'remark', 'checkoutId'],
   emits: ['update:modelValue'],
   template: `
-  <el-dialog :model-value="modelValue" @update:model-value="v => v ? $emit('update:modelValue', v) : closeDlg()" :title="title || '收款'" width="min(900px, 96vw)" class="paybox" @open="reset" @opened="focusReceived">
+  <el-dialog :model-value="modelValue" :before-close="closeDlg" :close-on-click-modal="false" :close-on-press-escape="!locked" :title="title || '收款'" width="min(900px, 96vw)" class="paybox" @open="reset" @opened="focusReceived">
     <div class="pay-grid">
-      <div class="pay-l">
+      <div class="pay-l" :inert="locked || undefined">
         <div class="total">
           <div class="k">本次应收</div>
           <div class="v money">¥{{yuan(q.payable_amount)}}</div>
@@ -123,7 +123,7 @@ const PayDialog = {
           <div class="chips"><button type="button" class="chip" @click="roundDown(100)">抹零头</button><button type="button" class="chip" @click="roundDown(1000)">抹到十元</button>
             <span class="field sm" :class="{on: field==='payable'}" @click="pickField('payable')"><el-input ref="payableRef" v-model="payableInput" data-no-osk inputmode="decimal" placeholder="不改" @focus="field='payable'" @change="quote" /><i>元</i></span></div></div>
         <div v-if="limitText" class="hint" style="margin-top:2px">{{limitText}}</div>
-        <div class="methods"><button v-for="(t,k,i) in methods" :key="k" type="button" class="m" :class="{on: method===k}" @click="method=k; field='received'">{{t}}<kbd>F{{i+1}}</kbd></button></div>
+        <div class="methods"><button v-for="(t,k,i) in methods" :key="k" type="button" class="m" :class="{on: method===k}" :disabled="locked" @click="method=k; field='received'">{{t}}<kbd>F{{i+1}}</kbd></button></div>
       </div>
       <div class="pay-r">
         <template v-if="method==='cash'">
@@ -167,11 +167,13 @@ const PayDialog = {
     const online = computed(() => !!props.onOnline && ['wechat', 'alipay'].includes(method.value)
       && Object.values(chan.value).some(c => c.mode !== 'off' && c.scenes.includes('micropay')));
     const ol = reactive({ txn: null, code: '', qr: '', msg: '', busy: false });
-    let polling = 0;
-    const olReset = () => { polling++; Object.assign(ol, { txn: null, code: '', qr: '', msg: '', busy: false }); };
+    const locked = computed(() => !!ol.txn || ol.busy || busy.value);
+    let attempt = '', polling = 0;
+    const olReset = () => { attempt = ''; polling++; Object.assign(ol, { txn: null, code: '', qr: '', msg: '', busy: false }); };
     const focusCode = () => setTimeout(() => { if (codeRef.value) codeRef.value.focus(); }, 30);
     const olDone = async (t) => {
       polling++;
+      attempt = '';
       if (t.status === 'paid') {
         if (!t.order) { ol.msg = t.message || '已收款但开单失败，请联系管理员'; ol.txn = null; return ElMessage.error({ message: ol.msg, duration: 0, showClose: true }); }
         const p = { payments: [{ method: t.provider, amount: t.amount }], change: 0, received: t.amount };
@@ -186,19 +188,20 @@ const PayDialog = {
       while (my === polling && ol.txn && Date.now() < until) {
         await new Promise(r => setTimeout(r, 2000));
         if (my !== polling || !ol.txn) return;
-        try { const t = await api.get('/api/pay/pos/txns/' + ol.txn.id); if (t.status !== 'pending') return olDone(t); } catch (e) { /* 网络抖一下接着查 */ }
+        try { const t = await api.get('/api/pay/pos/txns/' + ol.txn.id); if (my === polling && t.status !== 'pending') return olDone(t); } catch (e) { /* 网络抖一下接着查 */ }
       }
       if (my === polling && ol.txn) ol.msg = '顾客一直没有付款，可以点“不收了”';
     };
     const startOnline = async (kind) => {
-      if (ol.busy || ol.txn) return;
+      if (locked.value) return;
       const code = String(ol.code || '').trim();
       if (kind === 'code' && !code) return focusCode();
       ol.busy = true; ol.msg = '';
       try {
         if (!(await settle())) { ol.msg = qErr.value || '金额还没算好，请稍等'; return; }
+        if (!attempt) attempt = rid();
         const t = await api.post('/api/pay/pos/start', { store_id: props.storeId, lines: props.lines, discount_rate: q.discount_rate, payable: q.payable_amount, remark: props.remark || '',
-          auth_code: kind === 'code' ? code : '', provider: kind === 'qr' ? method.value : '', request_id: rid() });
+          auth_code: kind === 'code' ? code : '', provider: kind === 'qr' ? method.value : '', request_id: attempt, checkout_id: props.checkoutId });
         if (t.status !== 'pending') return olDone(t);
         ol.txn = t;
         if (t.code_url) { const qr = qrcode(0, 'M'); qr.addData(t.code_url); qr.make(); ol.qr = qr.createDataURL(6, 8); }
@@ -207,12 +210,15 @@ const PayDialog = {
       finally { ol.busy = false; }
     };
     const cancelOnline = async () => {
+      if (ol.busy || busy.value) return false;
       if (!ol.txn) return true;
+      ol.busy = true;
+      polling++;
       try {
         const t = await api.post('/api/pay/pos/txns/' + ol.txn.id + '/close');
         if (t.status === 'paid') { await olDone(t); return false; }
         olReset(); focusCode(); return true;
-      } catch (e) { err(e); return false; }
+      } catch (e) { err(e); poll(++polling); return false; } finally { ol.busy = false; }
     };
     const mockPay = () => api.post('/api/pay/mock/' + ol.txn.out_no + '/pay').catch(err);
     const closeDlg = async () => { if (await cancelOnline()) { olReset(); emit('update:modelValue', false); } };
@@ -283,7 +289,7 @@ const PayDialog = {
     const change = computed(() => { const r = Shouyin.parseMoney(received.value); return r !== null && r >= q.payable_amount ? yuan(r - q.payable_amount) : '0.00'; });
     const quick = computed(() => { const p = q.payable_amount / 100; return [...new Set([p, Math.ceil(p / 10) * 10, Math.ceil(p / 50) * 50, Math.ceil(p / 100) * 100])].map(v => v.toFixed(2)).slice(0, 4); });
     const submit = async () => {
-      if (busy.value) return;
+      if (locked.value || online.value) return;
       busy.value = true;
       try { await doSubmit(); } finally { busy.value = false; }
     };
@@ -305,7 +311,7 @@ const PayDialog = {
       if (!props.modelValue || e.isComposing || msgBoxOpen()) return;
       const c = K.combo(e);
       const m = { F1: 'cash', F2: 'wechat', F3: 'alipay', F4: 'other' }[c];
-      if (m) { e.preventDefault(); if (ol.txn) return; method.value = m; focusReceived(); return; }
+      if (m) { e.preventDefault(); if (locked.value) return; method.value = m; focusReceived(); return; }
       if (c === 'Escape' && ol.txn) { e.preventDefault(); e.stopPropagation(); cancelOnline(); return; }
       if (c === 'Enter' && online.value) return;
       if (c === 'Enter') {
@@ -318,7 +324,7 @@ const PayDialog = {
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
     return { q, qErr, rate, rateInput, payableInput, method, received, busy, canDiscount, canAdjust, limitText, quote, reset, roundDown, change, quick, submit, yuan, methods: METHODS,
       receivedRef, rateRef, payableRef, focusReceived, quoting, field, pickField, applyRate, PAD, padPress,
-      chan, online, ol, codeRef, startOnline, cancelOnline, mockPay, closeDlg };
+      locked, chan, online, ol, codeRef, startOnline, cancelOnline, mockPay, closeDlg };
   },
 };
 
@@ -385,7 +391,7 @@ const Pos = {
       <div class="chips"><button v-for="t in ['送到病房', '自取', '加急', '已电话确认']" :key="t" type="button" class="chip" @click="remark = remark ? remark + '，' + t : t">{{t}}</button></div>
       <template #footer><el-button size="large" @click="remark = ''; remarkDlg = false">清除备注</el-button><el-button size="large" type="primary" @click="remarkDlg = false">完成</el-button></template>
     </el-dialog>
-    <pay-dialog v-model="payDlg" :user="user" :lines="lines" :store-id="storeId" :remark="remark" @pay="pay" @online="paidOnline" />
+    <pay-dialog v-model="payDlg" :user="user" :lines="lines" :store-id="storeId" :remark="remark" @pay="pay" :checkout-id="checkoutId" @online="paidOnline" />
     <pick-dialog v-model="scanDlg" :matches="scanMatches" shortcuts @pick="add" />
     <el-dialog v-model="heldDlg" width="min(960px, 94vw)" class="held-dlg">
       <template #header><span class="pick-title">挂单</span><span class="muted pick-tip">共 {{held.length}} 单</span></template>
@@ -423,7 +429,7 @@ const Pos = {
     watch([cart, remark], () => { try { sessionStorage.setItem(cartKey, JSON.stringify({ cart: cart.value, remark: remark.value })); } catch (e) {} }, { deep: true });
     const scanDlg = ref(false), scanMatches = ref([]);
     const payDlg = ref(false), skuDlg = ref(false), skuProduct = ref(null), doneDlg = ref(false), last = ref({}), lastChange = ref(0), lastReceived = ref(0), scan = ref(null);
-    let reqId = rid();
+    const checkoutId = ref(rid());
     const topCats = computed(() => cats.value.filter(c => !c.parent_id && c.active));
     const shown = computed(() => {
       const t = scanText.value.trim();
@@ -551,7 +557,7 @@ const Pos = {
       let o;
       try {
         o = await api.post('/api/pos/checkout', { store_id: props.storeId, lines: lines.value, payments: p.payments, discount_rate: p.discount_rate,
-          payable: p.payable, remark: remark.value, request_id: reqId });
+          payable: p.payable, remark: remark.value, request_id: checkoutId.value });
       } catch (e) { return err(e); }
       return afterPaid(o, p);
     };
@@ -559,7 +565,7 @@ const Pos = {
     const paidOnline = (o, p) => afterPaid(o, p);
     const afterPaid = async (o, p) => {
       // 到这里收款已经成功。后面的提示音、打印出错都不能让店员误以为没收到钱
-      reqId = rid(); last.value = o; lastChange.value = p.change; lastReceived.value = p.received != null ? p.received : o.payable_amount; payDlg.value = false; resetCart();
+      checkoutId.value = rid(); last.value = o; lastChange.value = p.change; lastReceived.value = p.received != null ? p.received : o.payable_amount; payDlg.value = false; resetCart();
       // 收款成功只在顶部提示，不弹框、不用点；现金有找零时提示停留久一点（要补打小票点右侧“补打小票”或按 F8）
       ElMessage({ type: 'success', duration: p.change ? 6000 : 2500, showClose: !!p.change,
         message: '收款成功　应收 ¥' + yuan(o.payable_amount) + (lastReceived.value !== o.payable_amount ? '　实收 ¥' + yuan(lastReceived.value) : '') + (p.change ? '　找零 ¥' + yuan(p.change) : '') });
@@ -661,7 +667,7 @@ const Pos = {
     onMounted(() => { load(); setTimeout(() => scan.value && scan.value.focus(), 300); window.addEventListener('keydown', onKey, true); });
     watch(() => props.sync, load);  // 顶部“同步”：重新拉商品、价格、分类，购物车里已加的不动
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
-    return { paidOnline, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
+    return { checkoutId, paidOnline, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
       scanDlg, scanMatches, priceText, add, pick, tap, onScan, held, heldDlg, hold, takeHeld, dropHeld, askDropHeld, dropDlg, dropTarget, heldPg, heldPages, heldPage, inCart, dec, fix, clear, count, total, lines, pay, reprint, yuan,
       visible, more, thumb: Shouyin.thumb, sel, qtyEls, remarkRef, remarkDlg, openRemark, drawer, remove, icon: Shouyin.icon, posKeys: K.POS_KEYS, kbPress,
       noteQty: (l, i) => { qtyBefore = l.qty; sel.value = i; } };

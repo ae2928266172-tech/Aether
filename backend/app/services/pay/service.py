@@ -59,9 +59,18 @@ def apply_result(db: Session, txn: PayTxn, r: TradeResult) -> PayTxn:
             txn.status, txn.message = FAILED, f"金额不符：平台 {r.amount} 分，应收 {txn.amount} 分，请人工核对"
             log.error("收款金额不符 %s %s", txn.out_no, txn.message)
             return txn
+        late_pos = txn.status in (CLOSED, FAILED) and (txn.context or {}).get("kind") == "pos"
         txn.status, txn.paid_at = PAID, now()
         txn.trade_no, txn.payer, txn.message = r.trade_no or txn.trade_no, r.payer or txn.payer, ""
         db.flush()
+        if late_pos:
+            # 已允许收银员切换支付方式，迟到的付款不能再开第二张单。
+            try:
+                rt = refund(db, txn, txn.amount, "撤销后迟到付款", None, inline=True)
+                txn.message = "迟到付款已退回" if rt.status == "success" else "迟到付款退款处理中"
+            except HTTPException:
+                txn.message = "迟到付款退款失败，请人工核对"
+            return txn
         for hook in PAID_HOOKS:
             hook(db, txn)
     elif r.status in (FAILED, CLOSED):
