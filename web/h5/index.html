@@ -445,8 +445,11 @@
     }
     .err { padding: 32vh 24px 0; text-align: center; color: var(--ink-2); font-size: 15px; }
     .spin { width: 28px; height: 28px; margin: 0 auto 12px; border-radius: 50%; border: 3px solid var(--fill); border-top-color: var(--accent); animation: spin 700ms linear infinite; }
-    .lic { padding: 18px 4px 28px; font-size: 12px; line-height: 1.8; color: var(--ink-2); }
+    .lic { padding: 18px 4px 0; font-size: 12px; line-height: 1.8; color: var(--ink-2); }
     .lic a { color: inherit; text-decoration: underline; margin-left: 6px; }
+    .beian { padding: 14px 4px 28px; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 12px; line-height: 1.8; }
+    .beian a { color: var(--ink-2); text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+    .beian img { width: 14px; height: 15px; }
     .item .d.med, .spec-top .d.med { font-size: 12px; }
     .medwarn { font-size: 12px; line-height: 1.6; color: var(--ink-2); margin: 4px 2px 12px; }
     .ord .f .acts { display: flex; gap: 8px; }
@@ -563,11 +566,11 @@
             <div>{{area.company_name}}</div>
             <div v-if="area.online_sales_filing_no">网络销售备案 {{area.online_sales_filing_no}}</div>
             <div v-if="area.info_service_filing_no">信息服务备案 {{area.info_service_filing_no}}</div>
-            <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">苏ICP备2026094475号</a>
             <div v-if="area.license_no">第二类医疗器械经营备案编号：{{area.license_no}}<a v-if="area.license_image" :href="area.license_image" target="_blank">查看凭证</a></div>
             <div v-if="area.service_phone">售后与投诉电话：<a :href="'tel:' + area.service_phone">{{area.service_phone}}</a></div>
             <div v-if="hasMed">购买和使用前请仔细阅读产品说明书或者在医务人员的指导下购买和使用</div>
           </div>
+          <div v-if="!kw" class="beian"><a href="https://beian.miit.gov.cn/" rel="noreferrer" target="_blank">苏ICP备2026094475号</a><a href="https://beian.mps.gov.cn/#/query/webSearch?code=32010402002778" rel="noreferrer" target="_blank"><img src="../common/beian.png" alt="">苏公网安备32010402002778号</a></div>
         </div>
       </div>
     </div>

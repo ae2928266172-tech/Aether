@@ -1801,7 +1801,7 @@ const App = {
       <el-input v-model="lf.password" type="password" placeholder="密码" size="large" show-password @keyup.enter="login" />
       <el-button type="primary" size="large" style="width:100%;margin-top:6px" :loading="busy" @click="login">登录</el-button>
       <div class="switch">门店员工请使用 <a href="/web/store/">门店工作台</a></div>
-    </div></div>
+    </div><div class="beian"><a href="https://beian.miit.gov.cn/" rel="noreferrer" target="_blank">苏ICP备2026094475号</a><a href="https://beian.mps.gov.cn/#/query/webSearch?code=32010402002778" rel="noreferrer" target="_blank"><img src="../common/beian.png" alt="">苏公网安备32010402002778号</a></div></div>
   </div>
   <div v-else-if="!menu.length" class="login-wrap"><div class="login-side" style="width:100%"><div class="login-card" style="text-align:center">
     <h1>这是门店账号</h1><p>{{user.display_name || user.username}} 没有后台权限，请到门店工作台收银和处理订单。</p>
