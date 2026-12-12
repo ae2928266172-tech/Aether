@@ -29,7 +29,7 @@ const MobileCount = {
       </details>
       <div v-for="r in counted" :key="r.stock_item_id" style="border-top:1px solid var(--line-soft);padding:12px 0">
         <b>{{r.name}}</b>
-        <div class="m-sub">账面 {{r.qty}} {{r.unit}} · 差异 {{round(r.real-r.qty)}} · 可售 {{r.available_qty}}</div>
+        <div class="m-sub">账面 {{r.qty}} {{r.unit}} · 差异 {{round(r.real-r.qty)}}<template v-if="+r.expired_qty"> · 其中过期 {{r.expired_qty}}</template></div>
         <div class="m-line"><input class="m-inp" inputmode="decimal" v-model="r.real" :disabled="busy">
           <button class="m-btn" @click="r.real=null" :disabled="busy">移除</button></div>
       </div>
@@ -45,8 +45,10 @@ const MobileCount = {
     const uncounted=computed(()=>stock.value.filter(r=>r.real==null || String(r.real).trim()===''));
     const round=x=>Math.round(x*1000)/1000;
     const converted=computed(()=>round(Number(qty.value)*Number(sku.value?.deduct_qty)));
-    let requestId=Shouyin.rid(),stream=null;
-    async function load(){
+    let requestId=Shouyin.rid(),stream=null,loading=null;
+    // 账面数还在加载时扫码：等加载完再查，不丢掉这一枪
+    function load(){return loading=doLoad().finally(()=>{loading=null;});}
+    async function doLoad(){
       busy.value=true; choices.value=[]; sku.value=null; stock.value=[];
       try {
         if(!locations.value.length) locations.value=await api.get('/api/locations');
@@ -56,6 +58,7 @@ const MobileCount = {
     }
     function select(s){sku.value=s;choices.value=[];qty.value=1;}
     async function lookup(){
+      if(loading) await loading;
       if(!barcode.value || busy.value) return;
       busy.value=true; choices.value=[]; sku.value=null; message.value='';
       try {

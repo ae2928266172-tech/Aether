@@ -10,6 +10,12 @@ def test_pages(client, admin, world):
     from playwright.sync_api import sync_playwright
 
     errors = []
+    from datetime import timedelta
+    from app.db import now
+    gone = (now().date() - timedelta(days=2)).isoformat()
+    for loc in (world["wh"]["id"], world["s1"]["location_id"]):  # 过期批次，验证“从库存扣除”按钮
+        admin.post("/api/stock-docs", {"kind": "in", "to_location_id": loc, "lines": [
+            {"stock_item_id": world["pad"]["id"], "qty": 3, "batch_no": "EXP-UI", "expiry_date": gone}]})
 
     def send(route):
         req = route.request
@@ -45,6 +51,10 @@ def test_pages(client, admin, world):
         page.get_by_role("button", name="追溯批号").click()
         page.get_by_text("批号追溯 · DEMO").wait_for()
         page.keyboard.press("Escape")
+        page.get_by_role("button", name="换新日期").first.wait_for()
+        page.get_by_role("button", name="从库存扣除").first.click()
+        page.locator(".el-message-box").get_by_role("button", name="确定").click()
+        page.get_by_text("已扣除，报损单", exact=False).wait_for()
         page.get_by_text("入库 / 出库", exact=True).first.click()
         page.get_by_text("换算", exact=True).first.click()
         page.get_by_placeholder("箱数").fill("3")

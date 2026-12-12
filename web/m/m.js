@@ -251,9 +251,9 @@ const App = {
             <div v-for="r in shownStock.slice(0, 80)" :key="r.stock_item_id" class="m-item" style="min-height:58px">
               <div class="m-item-main">
                 <span class="m-name">{{r.name}}</span>
-                <span class="m-sub num">可售 {{r.available_qty}} · 过期 {{r.expired_qty}} · 预警量 {{r.alert_qty ?? '—'}} {{r.unit || ''}}</span>
+                <span class="m-sub num"><template v-if="+r.expired_qty"><span style="color:var(--danger)">其中过期 {{r.expired_qty}}</span> · </template>预警量 {{r.alert_qty ?? '—'}} {{r.unit || ''}}</span>
               </div>
-              <b class="num" style="font-size:20px;font-weight:600" :style="{color: r.available_qty <= 0 ? 'var(--danger)' : (r.low ? 'var(--warn)' : 'var(--text)')}">{{r.current}}</b>
+              <b class="num" style="font-size:20px;font-weight:600" :style="{color: r.current <= 0 ? 'var(--danger)' : (r.low ? 'var(--warn)' : 'var(--text)')}">{{r.current}}</b>
             </div>
           </div>
         </template>
@@ -621,12 +621,12 @@ const App = {
     const goodsSeg = ref('stock'), stockKw = ref(''), stockFilter = ref('low'), stockRows = ref([]), expiryRows = ref([]), prodKw = ref(''), prodRows = ref([]);
     const goodsAlertCount = computed(() => dash.expiry.filter(x => x.expired).length + dash.alerts.filter(x => x.qty <= 0).length);
     const stockLowCount = computed(() => stockRows.value.filter(r => r.low).length);
-    const stockZeroCount = computed(() => stockRows.value.filter(r => r.available_qty <= 0).length);
+    const stockZeroCount = computed(() => stockRows.value.filter(r => r.current <= 0).length);
     const shownStock = computed(() => {
       const k = stockKw.value.toLowerCase();
       return stockRows.value.filter(r => {
         if (stockFilter.value === 'low' && !r.low) return false;
-        if (stockFilter.value === 'zero' && r.available_qty > 0) return false;
+        if (stockFilter.value === 'zero' && r.current > 0) return false;
         if (k && !(r.name.toLowerCase().includes(k) || (r.code || '').toLowerCase().includes(k))) return false;
         return true;
       });

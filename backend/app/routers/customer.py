@@ -74,7 +74,7 @@ def area_info(code: str, db: Session = Depends(get_db)):
             "location_label": rules["location_label"], "location_required": rules["online_location_required"],
             "store_phone": a.store.phone or "",
             "license_no": rules.get("license_no", ""),
-            "license_image": rules["license_image"] if rules["sell_devices_online"] else "",
+            "license_image": rules.get("license_image", ""),
             "company_name": rules["company_name"], "online_sales_filing_no": rules["online_sales_filing_no"],
             "info_service_filing_no": rules["info_service_filing_no"],
             "service_phone": rules.get("service_phone", "") or a.store.phone or "",
@@ -133,12 +133,9 @@ def menu(code: str, db: Session = Depends(get_db)):
     rules = load_rules(db, area)
     cats = [{"id": c.id, "name": c.name, "parent_id": c.parent_id}
             for c in db.scalars(select(Category).where(Category.active.is_(True)).order_by(Category.sort, Category.id))]
-    allow_devices = get_setting(db, "rules")["sell_devices_online"]
     prods = []
     for p in db.scalars(select(Product).where(Product.active.is_(True), Product.online_visible.is_(True))
                         .order_by(Product.sort, Product.id)):
-        if p.is_device and not allow_devices:
-            continue
         rule = effective(p, area, rules)
         if not rule.allowed:  # 这个区域不能点的商品，顾客看不到
             continue

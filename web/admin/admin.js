@@ -518,10 +518,9 @@ const Inventory = {
       <el-table-column label="库存品" min-width="150"><template #default="{row}"><div class="c-main">{{row.name}}<el-tag v-if="row.low" type="danger" size="small" style="margin-left:6px">低于预警 {{row.alert_qty}}</el-tag><el-tag v-if="nearExp(row.earliest_expiry)" type="warning" size="small" style="margin-left:6px">{{ expText(row.earliest_expiry) }}</el-tag></div><div class="c-sub">{{row.unit}}<span v-if="row.earliest_expiry"> · 最早到期 {{row.earliest_expiry}}</span></div></template></el-table-column>
       <el-table-column label="预警量" min-width="90" align="right"><template #default="{row}">{{ row.alert_qty == null ? '–' : fmtN(row.alert_qty) }}</template></el-table-column>
       <el-table-column label="当前库存" min-width="110" align="right"><template #default="{row}">
-        <span v-if="row.expired_qty" class="c-sub">过期 {{fmtN(row.expired_qty)}} · </span>
         <b class="money" :style="row.current <= 0 ? 'color:var(--danger)' : ''">{{fmtN(row.current)}}</b></template></el-table-column>
-      <el-table-column label="可售库存" min-width="100" align="right"><template #default="{row}">
-        <b :style="row.available_qty <= 0 ? 'color:var(--danger)' : ''">{{fmtN(row.available_qty)}}</b>
+      <el-table-column label="其中已过期" min-width="110" align="right"><template #default="{row}">
+        <span v-if="+row.expired_qty" style="color:var(--danger);cursor:pointer" @click="openBatches()">{{fmtN(row.expired_qty)}} ›</span><span v-else class="muted">–</span>
       </template></el-table-column>
     </el-table>
     </div>
@@ -645,8 +644,19 @@ const Inventory = {
         <el-table-column label="有效期至" width="170"><template #default="{row}">{{row.expiry_date || '—'}}
           <el-tag v-if="nearExp(row.expiry_date)" :type="row.expired ? 'danger' : 'warning'" size="small" style="margin-left:4px">{{ expText(row.expiry_date) }}</el-tag></template></el-table-column>
         <el-table-column label="剩余" width="90" align="right"><template #default="{row}"><b>{{row.qty}}</b> {{row.unit}}</template></el-table-column>
+        <el-table-column label="过期处理" width="190"><template #default="{row}"><template v-if="row.expired">
+          <el-button link type="danger" @click="writeOff(row)">从库存扣除</el-button>
+          <el-button link type="primary" @click="openRedate(row)">换新日期</el-button></template></template></el-table-column>
       </el-table>
     </dlg-page>
+    <el-dialog v-model="redate.open" title="换新日期" width="420px" append-to-body>
+      <p v-if="redate.row" style="margin-top:0">{{redate.row.name}} · 批号 {{redate.row.batch_no || '无'}} · {{redate.row.location_name}}，数量 {{redate.row.qty}} {{redate.row.unit}} 不变。</p>
+      <el-form label-width="90px">
+        <el-form-item label="生产日期"><el-date-picker v-model="redate.production_date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+        <el-form-item label="有效期至"><el-date-picker v-model="redate.expiry_date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="redate.open=false">取消</el-button><el-button type="primary" :loading="redate.busy" :disabled="!redate.expiry_date" @click="saveRedate">保存</el-button></template>
+    </el-dialog>
     <dlg-page v-if="view !== 'docs' || docTab === 'docs'" v-model="lDlg" :inline="view === 'docs'" :title="view === 'docs' ? '' : '出入库单据'" width="980px" top="4vh">
       <div class="toolbar">
         <el-select v-model="lq.kind" placeholder="全部类型" clearable style="width:110px" @change="loadDocs"><el-option v-for="(t, k) in kindText" :key="k" :label="t" :value="k" /></el-select>
@@ -724,6 +734,19 @@ const Inventory = {
     const downloadTrace = () => api.download('/api/batch-trace',{batch_no:trace.no}).catch(err);
     const loadBatches = async () => { try { batches.value = await api.get('/api/stock-batches', { location_id: bq.location_id || undefined }); } catch (e) { err(e); } };
     const openBatches = () => { bq.location_id = loc.value; bDlg.value = true; loadBatches(); };
+    // 过期批次：从库存扣除（自动开报损出库单）或换新日期（数量不变）
+    const writeOff = async (row) => {
+      try { await ElMessageBox.confirm(`${Shouyin.esc(row.name)} 批号 ${Shouyin.esc(row.batch_no || '无')}（${Shouyin.esc(row.location_name)}）已过期的 ${row.qty} ${Shouyin.esc(row.unit || '')} 将报损出库，从库存扣除。确定吗？`, '从库存扣除', { type: 'warning', dangerouslyUseHTMLString: true }); } catch (e) { return; }
+      try { const d = await api.post('/api/stock-batches/' + row.id + '/write-off'); ok('已扣除，报损单 ' + d.no); loadBatches(); if (typeof load === 'function') load(); } catch (e) { err(e); }
+    };
+    const redate = reactive({ open: false, busy: false, row: null, production_date: null, expiry_date: null });
+    const openRedate = (row) => Object.assign(redate, { open: true, row, production_date: row.production_date, expiry_date: null });
+    const saveRedate = async () => {
+      redate.busy = true;
+      try { await api.post('/api/stock-batches/' + redate.row.id + '/redate', { production_date: redate.production_date || null, expiry_date: redate.expiry_date });
+        ok('日期已更新'); redate.open = false; loadBatches(); if (typeof load === 'function') load(); }
+      catch (e) { err(e); } finally { redate.busy = false; }
+    };
     const splitLine = (r) => { const i = doc.lines.indexOf(r); doc.lines.splice(i + 1, 0, { ...r, key: r.key + '-' + (++lineSeq), qty: '', batch_no: '', production_date: null, expiry_date: null, split: true }); };
     // 单据弹窗只渲染一页（每行有输入框和日期框，800 多行一次全渲染会卡几十秒）；搜索、只看已填在全部行上筛选
     const dq = ref(''), dFilled = ref(false), dPage = ref(1), dSize = 50, dLoading = ref(false), dTable = ref(null), dqInput = ref(null);
@@ -797,7 +820,7 @@ const Inventory = {
     };
     const fmtN = (v) => +(+v || 0).toFixed(3);
     const sumOf = (k) => shownRows.value.reduce((a, r) => a + (+r[k] || 0), 0);
-    const lowCount = computed(() => rows.value.filter(r => r.available_qty <= 0).length);
+    const lowCount = computed(() => rows.value.filter(r => r.current <= 0).length);
     const onlyLow = ref(false);
     const alertCount = computed(() => rows.value.filter(r => r.low).length);
     // 搜索在本地即时筛选，不用再点查询
@@ -876,7 +899,7 @@ const Inventory = {
       else if (props.view === 'docs') { let k = ''; try { k = sessionStorage.getItem('stockKind'); } catch (e) {} if (k === 'docs') { docTab.value = 'docs'; openDocs(); } else openLedger(); }
       try { sessionStorage.removeItem('stockKind'); } catch (e) {}
     });
-    return { pack, packed, openPack, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
+    return { writeOff, redate, openRedate, saveRedate, pack, packed, openPack, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
       docTab, openLedger, docInline, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
   },
 };
@@ -1492,7 +1515,6 @@ const Rules = {
       <el-form-item label="小程序下单必须填位置"><el-switch v-model="f.online_location_required" /></el-form-item>
       <el-form-item label="退款期限">收款后 <el-input-number v-model="f.refund_days" :min="0" :max="3650" style="margin:0 8px" /> 天内可退<span class="muted" style="margin-left:8px">0 为不限，管理员不受限</span></el-form-item>
       <el-form-item label="临期提醒"><el-input-number v-model="f.expiry_alert_days" :min="0" :max="3650" /><span style="margin-left:8px">天内到期</span></el-form-item>
-      <el-form-item label="允许线上销售医疗器械"><el-switch v-model="f.sell_devices_online"/></el-form-item>
       <el-form-item label="经营企业"><el-input v-model="f.company_name"/></el-form-item>
       <el-form-item label="网络销售备案编号"><el-input v-model="f.online_sales_filing_no"/></el-form-item>
       <el-form-item label="信息服务备案编号"><el-input v-model="f.info_service_filing_no"/></el-form-item>

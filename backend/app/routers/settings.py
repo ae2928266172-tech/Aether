@@ -109,11 +109,6 @@ def put_rules(body: dict, db: Session = Depends(get_db), user: User = Depends(re
     for k in ("company_name", "online_sales_filing_no", "info_service_filing_no"):
         if k in body:
             body[k] = str(body[k] or "").strip()[:100]
-    merged = {**before, **body}
-    if not isinstance(merged["sell_devices_online"], bool):
-        raise HTTPException(400, "销售开关必须为布尔值")
-    if merged["sell_devices_online"] and not all(merged.get(k) for k in ("license_no", "license_image", "service_phone")):
-        raise HTTPException(400, "请先填写备案凭证编号、上传凭证图片并填写售后电话")
     v = set_setting(db, "rules", body)
     audit.record(db, user, "业务规则", "业务规则", before, dict(v))
     db.commit()

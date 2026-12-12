@@ -129,11 +129,14 @@ def test_negative_sales_preserve_expired_batch_and_report_deficit(admin, world):
     assert batch_qty(admin, loc, sid) == {("OLD", d(-1)): 20}
     row = next(r for r in admin.get("/api/stock", location_id=loc) if r["stock_item_id"] == sid)
     assert (row["qty"], row["expired_qty"], row["available_qty"]) == (10, 20, -10)
+    # 过期仍算库存：预警按账面 10 判断，过期 20 单独列出
     admin.put(f"/api/stock-items/{sid}", {**world["pad"], "alert_qty": 5})
-    alert = next(r for r in admin.get("/api/stock-alerts", location_id=loc) if r["stock_item_id"] == sid)
-    assert alert["qty"] == -10 and alert["short"] == 15
+    assert not any(r["stock_item_id"] == sid for r in admin.get("/api/stock-alerts", location_id=loc))
     entry = next(r for r in admin.get("/api/stock-ledger", location_id=loc) if r["stock_item_id"] == sid)
-    assert (entry["current"], entry["expired_qty"], entry["available_qty"], entry["low"]) == (10, 20, -10, True)
+    assert (entry["current"], entry["expired_qty"], entry["low"]) == (10, 20, False)
+    admin.put(f"/api/stock-items/{sid}", {**world["pad"], "alert_qty": 15})
+    alert = next(r for r in admin.get("/api/stock-alerts", location_id=loc) if r["stock_item_id"] == sid)
+    assert alert["qty"] == 10 and alert["short"] == 5
     world["clerk"].post(f"/api/orders/{sale['id']}/refund", {
         "lines": [{"order_item_id": sale["items"][0]["id"], "qty": 11}]})
     assert stock_of(admin, loc, sid) == 120
@@ -151,3 +154,32 @@ def test_order_line_multi_batch_snapshot(admin, world):
     assert [(b["batch_no"], b["qty"]) for b in o["items"][0]["medical_info"]["batches"]] == [("X","4"),("Y","6")]
     assert admin.get("/api/batch-trace",batch_no="X")["moves"][-1]["no"] == o["no"]
     assert admin.get("/api/reports/product-sales/detail")["rows"][0]["batch_no"] == "X×4、Y×6"
+
+
+def test_expired_batch_write_off_and_redate(admin, world):
+    """过期批次两个按钮：从库存扣除（报损单只扣这一批，可作废冲回），或换新日期（数量不变）。"""
+    loc, sid = world["s1"]["location_id"], world["pad"]["id"]
+    admin.post("/api/stock-docs", {"kind": "in", "to_location_id": loc, "lines": [
+        {"stock_item_id": sid, "qty": 20, "batch_no": "OLD", "expiry_date": d(-1)},
+        {"stock_item_id": sid, "qty": 5, "batch_no": "OLD2", "expiry_date": d(-3)},
+        {"stock_item_id": sid, "qty": 30, "batch_no": "NEW", "expiry_date": d(100)}]})
+    start = stock_of(admin, loc, sid)
+    batches = {b["batch_no"]: b for b in admin.get("/api/stock-batches", location_id=loc, stock_item_id=sid)}
+    admin.post(f"/api/stock-batches/{batches['NEW']['id']}/write-off", expect=400)  # 没过期的不能扣
+    doc = admin.post(f"/api/stock-batches/{batches['OLD']['id']}/write-off")
+    assert doc["kind"] == "out" and doc["reason"] == "报损" and doc["lines"][0]["qty"] == 20
+    assert stock_of(admin, loc, sid) == start - 20
+    assert batch_qty(admin, loc, sid) == {("OLD2", d(-3)): 5, ("NEW", d(100)): 30}  # 只扣 OLD，不按先到期扣 OLD2
+    admin.post(f"/api/stock-batches/{batches['OLD']['id']}/write-off", expect=404)  # 已扣完
+    admin.post(f"/api/stock-docs/{doc['id']}/void", {"reason": "测试冲回"})
+    assert stock_of(admin, loc, sid) == start
+    assert batch_qty(admin, loc, sid)[("OLD", d(-1))] == 20
+    # 换新日期：新有效期不能早于今天；数量和库存不变
+    bid = batches["OLD2"]["id"]
+    admin.post(f"/api/stock-batches/{bid}/redate", {"expiry_date": d(-1)}, expect=400)
+    admin.post(f"/api/stock-batches/{bid}/redate", {"production_date": d(10), "expiry_date": d(5)}, expect=400)
+    out = admin.post(f"/api/stock-batches/{bid}/redate", {"production_date": d(0), "expiry_date": d(365)})
+    assert (out["qty"], out["expiry_date"], out["expired"]) == (5, d(365), False)
+    assert stock_of(admin, loc, sid) == start
+    assert batch_qty(admin, loc, sid) == {("OLD", d(-1)): 20, ("OLD2", d(365)): 5, ("NEW", d(100)): 30}
+    admin.post(f"/api/stock-batches/{bid}/redate", {"expiry_date": d(400)}, expect=400)  # 已不是过期批次

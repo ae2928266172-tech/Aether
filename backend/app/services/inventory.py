@@ -234,10 +234,6 @@ def low_stock(db: Session, location_id: int | None = None) -> list[dict]:
     locs = db.scalars(locs_q).all()
     bal = {(lid, sid): D(q) for lid, sid, q in db.execute(
         select(StockBalance.location_id, StockBalance.stock_item_id, StockBalance.qty))}
-    for lid, sid, expired in db.execute(select(StockBatch.location_id, StockBatch.stock_item_id,
-            func.sum(StockBatch.qty)).where(StockBatch.qty > 0, StockBatch.expiry_date < now().date())
-            .group_by(StockBatch.location_id, StockBatch.stock_item_id)):
-        bal[lid, sid] = bal.get((lid, sid), Decimal(0)) - D(expired)
     out = []
     for loc in locs:
         for it in items:
@@ -347,6 +343,8 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
             cost = item.cost
         sid = ln["stock_item_id"]
         key = (sid,)
+        if kind == "out" and ln.get("batch_id"):
+            key = (sid, "batch", int(ln["batch_id"]))
         if kind == "in":
             bno, pd, ed = (ln.get("batch_no") or "").strip(), ln.get("production_date"), ln.get("expiry_date")
             if pd and ed and ed < pd:
@@ -398,8 +396,14 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
                          doc_id=doc.id, user_id=user_id,
                          batch={"batch_no": key[1], "production_date": key[2], "expiry_date": key[3]})
         elif kind == "out":
+            alloc = None
+            if len(key) == 3:  # 指定批次出库（过期报损）：只扣这个批次
+                b = db.get(StockBatch, key[2], populate_existing=True)
+                if not b or b.location_id != from_location_id or b.stock_item_id != sid or D(b.qty) < q:
+                    raise HTTPException(400, "批次不存在或剩余数量不足，请刷新后重试")
+                alloc = [(b, -q)]
             change_stock(db, location_id=from_location_id, stock_item_id=sid, qty=-q, kind="out",
-                         doc_id=doc.id, user_id=user_id, allow_negative=allow_negative)
+                         doc_id=doc.id, user_id=user_id, allow_negative=allow_negative, alloc=alloc)
         elif kind == "transfer":
             out = change_stock(db, location_id=from_location_id, stock_item_id=sid, qty=-q, kind="transfer_out",
                                doc_id=doc.id, user_id=user_id, allow_negative=allow_negative)
@@ -512,6 +516,6 @@ def ledger(db: Session, location_id: int, begin: date, end: date, keyword: str =
         row["current"] = D(current.get(it.id) or 0)
         row["expired_qty"] = expired.get(it.id, Decimal(0))
         row["available_qty"] = row["current"] - row["expired_qty"]
-        row["low"] = is_low(row["available_qty"], it.alert_qty)
+        row["low"] = is_low(row["current"], it.alert_qty)  # 过期仍算库存，单独列出过期数量
         rows.append(row)
     return rows

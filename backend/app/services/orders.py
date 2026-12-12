@@ -130,8 +130,6 @@ def build_items(db: Session, lines: list[dict], online: bool) -> list[OrderItem]
         if not sku or not sku.active or not sku.product.active:
             raise HTTPException(400, f"商品已下架或不存在（规格 {sku_id}）")
         p: Product = sku.product
-        if online and p.is_device and not get_setting(db, "rules")["sell_devices_online"]:
-            raise HTTPException(400, "该商品暂不支持线上购买")
         if online and not p.online_visible:
             raise HTTPException(400, f"{p.name} 不支持线上购买")
         stock: StockItem | None = sku.stock_item
