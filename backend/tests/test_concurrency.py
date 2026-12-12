@@ -218,3 +218,33 @@ def test_double_click_open_shift(live):
     res = _parallel(lambda i: _post(client, w["clerk"].token, "/api/shifts/open", body))
     assert [c for c, _ in res] == [200] * N, [r for r in res if r[0] != 200][:3]
     assert len({b["id"] for _, b in res}) == 1
+
+
+def test_batch_writeoff_and_redate_are_exclusive(live):
+    from datetime import timedelta
+    from app.db import now
+    client, admin, w = live
+    loc, sid = w["s1"]["location_id"], w["pad"]["id"]
+    last = (now().date() - timedelta(days=10)).isoformat()
+    future = (now().date() + timedelta(days=90)).isoformat()
+    before = _stock(admin, loc, sid)
+    admin.post("/api/stock-docs", {"kind": "in", "to_location_id": loc, "lines": [
+        {"stock_item_id": sid, "batch_no": code, "expiry_date": last, "qty": 5} for code in ("A", "B")]})
+    batches = {r["batch_no"]: r for r in admin.get("/api/stock-batches", location_id=loc, stock_item_id=sid)}
+    snap = {"expected_qty": 5, "expected_expiry_date": last}
+    url = f"/api/stock-batches/{batches['A']['id']}/write-off"
+    repeated = _parallel(lambda _: _post(client, admin.token, url, dict(snap, request_id="once")), n=6)
+    assert all(status == 200 for status, _ in repeated)
+    assert len({r["id"] for _, r in repeated}) == 1
+
+    def compete(i):
+        url = f"/api/stock-batches/{batches['B']['id']}/"
+        if i % 2:
+            return _post(client, admin.token, url + "redate", dict(snap, expiry_date=future))
+        return _post(client, admin.token, url + "write-off", dict(snap, request_id=f"race-{i}"))
+
+    results = _parallel(compete, n=8)
+    assert all(code in (200, 400, 404, 409) for code, _ in results)
+    winners = [i for i, (code, _) in enumerate(results) if code == 200]
+    assert len(winners) == 1
+    assert _stock(admin, loc, sid) == before + (5 if winners[0] % 2 else 0)
