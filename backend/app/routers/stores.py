@@ -427,13 +427,22 @@ def stock_batches(location_id: int | None = None, stock_item_id: int | None = No
 
 
 class BatchSnapshot(BaseModel):
-    expected_qty: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
-    expected_expiry_date: date
+    # 旧版页面不带确认时的数量和日期，留空后统一提示刷新，不显示英文校验信息。
+    expected_qty: Decimal | None = Field(None, gt=0, max_digits=14, decimal_places=3)
+    expected_expiry_date: date | None = None
     expected_production_date: date | None = None
 
 
 class WriteOffIn(BatchSnapshot):
-    request_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
+    request_id: str | None = Field(None, min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
+STALE_PAGE = "页面版本已过期，请刷新页面后重新确认"
+
+
+def _require_snapshot(body: BatchSnapshot):
+    if body.expected_qty is None or body.expected_expiry_date is None or getattr(body, "request_id", "") is None:
+        raise HTTPException(409, STALE_PAGE)
 
 
 def _locked_batch(db: Session, bid: int) -> StockBatch:
@@ -459,6 +468,8 @@ def _check_expired(b: StockBatch, body: BatchSnapshot):
 def write_off_batch(bid: int, body: WriteOffIn, db: Session = Depends(get_db),
                     user: User = Depends(require("inventory"))):
     """先锁库存再核对报损快照。已成功的请求即使该批已清空也能返回原单。"""
+    _require_snapshot(body)
+
     def run():
         b = _locked_batch(db, bid)
         doc = db.scalar(select(StockDoc).where(StockDoc.request_id == body.request_id))
@@ -486,6 +497,7 @@ class RedateIn(BatchSnapshot):
 @router.post("/stock-batches/{bid}/redate")
 def redate_batch(bid: int, body: RedateIn, db: Session = Depends(get_db), user: User = Depends(require("inventory"))):
     """过期批次换新日期：数量不变，直接改生产日期和有效期至，记审计日志。"""
+    _require_snapshot(body)
     b = _locked_batch(db, bid)
     _check_expired(b, body)
     if body.expiry_date < now().date():
