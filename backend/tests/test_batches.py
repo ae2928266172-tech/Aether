@@ -232,7 +232,12 @@ def test_writeoff_rejects_stale_and_replays_exactly_once(admin, world):
     assert stock_of(admin, loc, sid) == 108
     current = _batch(admin, loc, sid, "A")
     admin.post(url + "/write-off", dict(_loss(current), expected_expiry_date=d(-2)), expect=409)
-    admin.post(url + "/write-off", expect=422)
+    # 旧版页面不带快照：提示刷新，不是英文的字段校验信息
+    stale = admin.post(url + "/write-off", expect=409)
+    assert "页面版本已过期" in stale["detail"]
+    assert "页面版本已过期" in admin.post(url + "/write-off", {"request_id": "old-page"}, expect=409)["detail"]
+    assert "页面版本已过期" in admin.post(url + "/write-off", _snapshot(current), expect=409)["detail"]
+    assert "页面版本已过期" in admin.post(url + "/redate", {"expiry_date": d(90)}, expect=409)["detail"]
     doc = admin.post(url + "/write-off", _loss(current))
     assert doc["lines"][0]["qty"] == 8 and doc["lines"][0]["batch_no"] == "A"
     assert admin.post(url + "/write-off", _loss(current))["id"] == doc["id"]
