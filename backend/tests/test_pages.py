@@ -162,3 +162,12 @@ def test_pages(client, admin, world):
         assert not page.locator(".field input").first.input_value()
         browser.close()
     assert not errors
+
+
+def test_store_entry_loads_modules_in_order(client):
+    page = client.get("/web/store/").text
+    modules = ["shared", "pay-dialog", "checkout", "orders", "shift", "store"]
+    starts = [page.index('src="'+name+'.js?v=') for name in modules]
+    assert starts == sorted(starts)
+    for name in modules:
+        assert client.get("/web/store/"+name+".js").status_code == 200
