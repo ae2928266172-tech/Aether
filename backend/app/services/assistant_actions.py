@@ -136,6 +136,7 @@ def p_stock_doc(db: Session, user: User, a: dict) -> dict:
         if kind == "adjust":
             book = db.scalar(select(StockBalance.qty).where(StockBalance.location_id == to.id,
                                                             StockBalance.stock_item_id == it.id)) or 0
+            ln["expected_qty"] = float(book)
             text = f"{it.name}：账面 {_n(book)} → 实盘 {_n(q)} {it.unit}（{'+' if q - Decimal(book) >= 0 else ''}{_n(q - Decimal(book))}）"
         else:
             text = f"{it.name}  {_n(q)} {it.unit}"
@@ -187,7 +188,7 @@ def p_create_product(db: Session, user: User, a: dict) -> dict:
             raise Bad(f"请说明规格“{sname}”的售价")
         price = _fen(r["price"], f"规格“{sname}”的售价")
         si_name = str(r.get("stock_item") or name).strip()[:100]
-        deduct = _qty(r.get("deduct_qty") or 1, f"规格“{sname}”的扣减量")
+        deduct = _qty(1 if r.get("deduct_qty") in (None, "") else r["deduct_qty"], f"规格“{sname}”的扣减量")
         exist = [i for i in items if i.name == si_name]
         sku = {"name": sname, "price": price, "barcode": str(r.get("barcode") or "").strip()[:50],
                "deduct_qty": float(deduct)}
@@ -344,7 +345,7 @@ def out(r: AssistantAction) -> dict:
 def _err(e: Exception) -> str:
     if isinstance(e, HTTPException):
         return str(e.detail)
-    return "执行失败：" + str(e)[:200]
+    return "操作未保存，请核对资料或联系管理员"
 
 
 def execute(db: Session, user: User, r: AssistantAction) -> str:
@@ -352,36 +353,34 @@ def execute(db: Session, user: User, r: AssistantAction) -> str:
     from .. import audit
     p = r.payload or {}
     if r.kind == "stock_doc":
-        from ..routers.stores import DocIn, create_doc
-        d = create_doc(DocIn(**p, request_id=f"assistant-{r.id}"), db=db, user=user)
-        res = f"已生成{d['kind_text']}单 {d['no']}"
-    elif r.kind == "create_stock_item":
-        from ..routers.catalog import StockItemIn, create_stock_item
-        it = create_stock_item(StockItemIn(**p), db=db, _=user)
-        audit.record(db, user, "库存品新增", it["name"], summary=f"单位 {it['unit']}，成本 {audit.yuan(p['cost'])}")
-        res = f"已新建库存品 {it['name']}"
-    elif r.kind == "create_product":
-        from ..routers.catalog import ProductIn, StockItemIn, create_product, create_stock_item
+        from ..routers.stores import DocIn, insert_doc
+        body = DocIn(**p, request_id=f"assistant-{r.id}")
+        if body.kind == "adjust" and any(line.expected_qty is None for line in body.lines):
+            raise HTTPException(409, "旧盘点单缺少账面数，请重新盘点")
+        d = insert_doc(db, body, user)
+        res = f"已生成{KIND_TEXT[d.kind]}单 {d.no}"
+    elif r.kind in ("create_stock_item", "create_product"):
+        from ..routers.catalog import ProductIn, StockItemIn, insert_product, insert_stock_item
         ids = {}
-        for it in p.get("new_stock_items", []):
-            ex = db.scalar(select(StockItem).where(StockItem.name == it["name"]))
-            if ex:
-                ids[it["name"]] = ex.id
-            else:
-                si = create_stock_item(StockItemIn(**it), db=db, _=user)
-                audit.record(db, user, "库存品新增", si["name"], summary=f"单位 {si['unit']}，成本 {audit.yuan(it['cost'])}")
-                ids[it["name"]] = si["id"]
+        if r.kind == "create_product" and db.scalar(select(Product.id).where(Product.name == p["product"]["name"])):
+            raise HTTPException(409, "商品已存在，请重新核对")
+        for it in ([p] if r.kind == "create_stock_item" else p.get("new_stock_items", [])):
+            si = insert_stock_item(db, StockItemIn(**it))
+            audit.record(db, user, "库存品新增", si["name"], summary=f"单位 {si['unit']}，成本 {audit.yuan(it['cost'])}")
+            ids[it["name"]] = si["id"]
+        if r.kind == "create_stock_item":
+            return f"已新建库存品 {p['name']}"
         body = dict(p["product"])
         body["skus"] = [{k: v for k, v in s.items() if k != "stock_item_name"} |
                         ({"stock_item_id": ids[s["stock_item_name"]]} if "stock_item_name" in s else {})
                         for s in body["skus"]]
-        prod = create_product(ProductIn(**body), db=db, user=user)
+        prod = insert_product(db, ProductIn(**body), user)
         res = f"已新增商品 {prod['name']}"
     elif r.kind == "set_price":
         from ..models import Sku
         prod = db.get(Product, p["product_id"])
-        s = db.get(Sku, p["sku_id"])
-        if not prod or not s or s.product_id != prod.id:
+        s = db.get(Sku, p["sku_id"], with_for_update=True, populate_existing=True)
+        if not prod or not prod.active or not s or not s.active or s.product_id != prod.id:
             raise HTTPException(400, "商品或规格已不存在")
         if s.price != p["old_price"]:
             raise HTTPException(400, f"售价已被改成 {s.price / 100:.2f} 元，请重新提问")
@@ -391,7 +390,6 @@ def execute(db: Session, user: User, r: AssistantAction) -> str:
         after = audit.product_snap(prod)
         audit.record(db, user, "改价", prod.name, summary=audit.price_summary(prod, before, after),
                      changes=audit.name_skus(prod, audit.diff(before, after)))
-        db.commit()
         res = f"已改价：{prod.name}「{s.name}」{p['old_price'] / 100:.2f} → {p['price'] / 100:.2f} 元"
     else:
         raise HTTPException(400, "未知操作")
@@ -400,7 +398,7 @@ def execute(db: Session, user: User, r: AssistantAction) -> str:
 
 def confirm(db: Session, user: User, aid: int) -> dict:
     from .. import audit
-    r = db.get(AssistantAction, aid)
+    r = db.get(AssistantAction, aid, with_for_update=True)
     if not r or r.user_id != user.id:
         raise HTTPException(404, "找不到这张待确认单")
     o = out(r)
@@ -409,22 +407,17 @@ def confirm(db: Session, user: User, aid: int) -> dict:
     perm = {"stock_doc": "inventory"}.get(r.kind, "catalog")
     if not can_write(user, perm):
         raise HTTPException(403, "你的账号已没有这个权限")
-    # 先把状态从 pending 抢成 running，防止连点两次或两台电脑同时确认
-    from sqlalchemy import update
-    n = db.execute(update(AssistantAction).where(AssistantAction.id == aid, AssistantAction.status == "pending")
-                   .values(status="running")).rowcount
-    db.commit()
-    if n != 1:
-        raise HTTPException(400, "这张单已处理")
+    # 确认和取消锁同一行。失败仅回滚业务写入，保留失败原因。
     try:
-        res = execute(db, user, r)
-    except Exception as e:  # noqa: BLE001  任何失败都记下来给人看
-        db.rollback()
-        r = db.get(AssistantAction, aid)
+        with db.begin_nested():
+            res = execute(db, user, r)
+    except Exception as e:
+        if not isinstance(e, HTTPException):
+            import logging
+            logging.getLogger("shouyin").exception("智能助手确认失败 id=%s", aid)
         r.status, r.result, r.done_at = "failed", _err(e)[:500], now()
         db.commit()
         return out(r)
-    r = db.get(AssistantAction, aid)
     r.status, r.result, r.done_at = "done", res[:500], now()
     audit.record(db, user, "智能助手操作", r.title[:100], summary=f"确认执行：{r.title}；{res}；明细：" + "；".join(r.detail or [])[:300])
     db.commit()
@@ -432,7 +425,7 @@ def confirm(db: Session, user: User, aid: int) -> dict:
 
 
 def cancel(db: Session, user: User, aid: int) -> dict:
-    r = db.get(AssistantAction, aid)
+    r = db.get(AssistantAction, aid, with_for_update=True)
     if not r or r.user_id != user.id:
         raise HTTPException(404, "找不到这张待确认单")
     if r.status != "pending":

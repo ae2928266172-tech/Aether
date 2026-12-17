@@ -313,13 +313,17 @@ def _doc_out(db: Session, d: StockDoc, ctx: dict | None = None):
 
 @router.post("/stock-docs")
 def create_doc(body: DocIn, db: Session = Depends(get_db), user: User = Depends(require("inventory"))):
+    d = svc_orders.once(db, lambda: insert_doc(db, body, user))
+    return _doc_out(db, d)
+
+
+def insert_doc(db: Session, body: DocIn, user: User):
     if body.supplier_id and not db.get(Supplier, body.supplier_id):
         raise HTTPException(400, "供应商不存在")
-    d = svc_orders.once(db, lambda: inv.create_doc(
+    return inv.create_doc(
         db, kind=body.kind, lines=[ln.model_dump() for ln in body.lines], user_id=user.id,
         from_location_id=body.from_location_id, to_location_id=body.to_location_id,
-        supplier_id=body.supplier_id, remark=body.remark, request_id=body.request_id, reason=body.reason))
-    return _doc_out(db, d)
+        supplier_id=body.supplier_id, remark=body.remark, request_id=body.request_id, reason=body.reason)
 
 
 class VoidIn(BaseModel):

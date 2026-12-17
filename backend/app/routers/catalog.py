@@ -125,11 +125,17 @@ def list_stock_items(db: Session = Depends(get_db), user: User = Depends(current
 
 @router.post("/stock-items")
 def create_stock_item(body: StockItemIn, db: Session = Depends(get_db), _: User = Depends(require("catalog"))):
+    result = insert_stock_item(db, body)
+    db.commit()
+    return result
+
+
+def insert_stock_item(db: Session, body: StockItemIn):
     if db.scalar(select(StockItem).where(StockItem.name == body.name)):
         raise HTTPException(400, "库存品名称已存在")
     i = StockItem(**body.model_dump())
     db.add(i)
-    db.commit()
+    db.flush()
     return stock_item_out(i)
 
 
@@ -319,13 +325,18 @@ def get_product(pid: int, db: Session = Depends(get_db), user: User = Depends(cu
 
 @router.post("/products")
 def create_product(body: ProductIn, db: Session = Depends(get_db), user: User = Depends(require("catalog"))):
+    result = insert_product(db, body, user)
+    db.commit()
+    return result
+
+
+def insert_product(db: Session, body: ProductIn, user: User):
     _check_product(db, body, None)
     p = Product()
     db.add(p)
     _apply_product(db, p, body)
     db.flush()
     audit.record(db, user, "商品新增", p.name, summary="、".join(f"{s.name} {audit.yuan(s.price)}" for s in p.skus))
-    db.commit()
     db.refresh(p)
     return product_out(p)
 

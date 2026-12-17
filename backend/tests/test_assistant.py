@@ -304,7 +304,10 @@ def test_write_only_for_admin_and_owner(client, admin, world, fake, monkeypatch)
     # 别人的待确认单不能确认；过期的不能确认；取消后不能确认
     fake(("propose_set_price", {"product": "杯装水", "sku": "小份", "price": 11}))
     [act] = admin.post("/api/assistant/ask", {"question": "改价"})["actions"]
-    clerk.post(f"/api/assistant/actions/{act['id']}/confirm", expect=404)
+    url = f"/api/assistant/actions/{act['id']}"
+    clerk.get(url, expect=404)
+    assert admin.get(url)["status"] == "pending"
+    clerk.post(url + "/confirm", expect=404)
     from app.models import AssistantAction
     with dbmod.SessionLocal() as db:
         db.get(AssistantAction, act["id"]).created_at = now() - timedelta(minutes=31)
@@ -324,3 +327,36 @@ def test_adjust_shows_book_qty(client, admin, world, fake):
     assert act["detail"] == ["纸杯：账面 100 → 实盘 95 个（-5）"]
     admin.post(f"/api/assistant/actions/{act['id']}/confirm")
     assert stock_of(admin, w["s1"]["location_id"], w["cup"]["id"]) == 95
+
+
+def test_adjust_stale_and_legacy_proposal(admin, world, fake):
+    from conftest import stock_of
+    from app.models import AssistantAction
+    loc, sid = world["s1"]["location_id"], world["cup"]["id"]
+    def propose():
+        fake(("propose_stock_doc", {"kind": "adjust", "to_location": "一号店",
+                                    "lines": [{"stock_item": "纸杯", "qty": 95}]}))
+        return admin.post("/api/assistant/ask", {"question": "盘点"})["actions"][0]["id"]
+
+    aid = propose()
+    admin.post("/api/stock-docs", {"kind": "out", "from_location_id": loc, "reason": "领用",
+                                   "lines": [{"stock_item_id": sid, "qty": 2}]})
+    assert admin.post(f"/api/assistant/actions/{aid}/confirm")["status"] == "failed"
+    aid = propose()
+    with dbmod.SessionLocal() as db:
+        a = db.get(AssistantAction, aid)
+        a.payload = dict(a.payload, lines=[{"stock_item_id": sid, "qty": 95}])
+        db.commit()
+    assert admin.post(f"/api/assistant/actions/{aid}/confirm")["status"] == "failed"
+    assert stock_of(admin, loc, sid) == 98
+
+
+def test_assistant_rollback_product_and_stock(admin, world, fake, monkeypatch):
+    from app.routers import catalog
+    fake(("propose_create_product", {"name": "回滚测试", "skus": [{"price": 2}]}))
+    [a] = admin.post("/api/assistant/ask", {"question": "新增商品"})["actions"]
+    def fail(*args):
+        raise RuntimeError("test rollback")
+    monkeypatch.setattr(catalog, "_apply_product", fail)
+    assert admin.post(f"/api/assistant/actions/{a['id']}/confirm")["status"] == "failed"
+    assert all(i["name"] != "回滚测试" for i in admin.get("/api/stock-items"))

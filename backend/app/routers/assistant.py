@@ -65,6 +65,14 @@ def ask(body: AskIn, db: Session = Depends(get_db), user: User = Depends(current
     return {"answer": result["answer"], "sources": result["sources"], "actions": saved["actions"]}
 
 
+@router.get("/actions/{aid}")
+def action_status(aid: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    row = db.get(AssistantAction, aid)
+    if not row or row.user_id != user.id:
+        raise HTTPException(404, "找不到这张待确认单")
+    return acts.out(row)
+
+
 @router.post("/actions/{aid}/confirm")
 def confirm_action(aid: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """管理员确认执行智能助手生成的操作。"""
