@@ -669,6 +669,7 @@ class ReviewNote(Base):
 class RefundIntent(Base):
     """调用外部退款前单独持久化。异常中断后只允许同一售后继续。"""
     __tablename__ = "refund_intents"
+    resume: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 仅保存已校验的售后请求，随预留号清除
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), primary_key=True)
     fingerprint: Mapped[str] = mapped_column(String(64))
     out_no: Mapped[str] = mapped_column(String(40), unique=True)

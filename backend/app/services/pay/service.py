@@ -199,7 +199,9 @@ def after_sale(db, oid, user, body, run):
         db.rollback()
         if not lock():
             db.add(RefundIntent(order_id=oid, fingerprint=fingerprint, out_no=new_no("R"),
-                                txn_id=request.txn_id, amount=request.amount))
+                                txn_id=request.txn_id, amount=request.amount,
+                                resume={"uid": user.id, "kind": type(body).__name__,
+                                        "body": body.model_dump(mode="json")}))
             db.commit()
             db.expire_all()
     try:
@@ -321,21 +323,28 @@ def check_refund(db: Session, rid: int):
     rf = db.get(Refund, rt.refund_id)
     if rf.settlement != "processing":  # 旧版本已记过现金流，不能重记
         return
-    from ..orders import get_order, log as record, payment_shift
+    from ..orders import get_order, log as record
     order = get_order(db, rf.order_id, lock=True)
     rf.settlement = rt.status
     if rt.status == "failed":
         order.pay_status = "refund_failed"
         record(db, order, "退款异常", "渠道退款未成功，请核对原单")
         return
+    post_refund(db, order, rf, txn.provider, rt.created_by, txn.id)
+    record(db, order, "退款成功", f"通道已确认 {rt.amount / 100:.2f} 元")
+
+
+def post_refund(db, order, rf, method, uid, txn_id=None):
+    """调用方锁定订单并核验退款状态。仅补记资金，原退货行、库存和换货单不再变更。"""
+    from ..orders import payment_shift
     xid = db.scalar(select(Exchange.id).where(Exchange.refund_id == rf.id))
-    db.add(Payment(order_id=order.id, kind="refund", method=txn.provider, amount=rt.amount, received=rt.amount,
-                   created_by=rt.created_by, refund_id=rf.id, exchange_id=xid, pay_txn_id=txn.id,
-                   shift_id=payment_shift(db, order, rt.created_by)))
-    order.refunded_amount += rt.amount
+    db.add(Payment(order_id=order.id, kind="refund", method=method, amount=rf.amount, received=rf.amount,
+                   created_by=uid, refund_id=rf.id, exchange_id=xid, pay_txn_id=txn_id,
+                   shift_id=payment_shift(db, order, uid)))
+    rf.settlement = "success"
+    order.refunded_amount += rf.amount
     order.pay_status = ("refunded" if all(i.refunded_qty == i.qty for i in order.items)
                         else "partial_refunded" if not xid else "paid")
-    record(db, order, "退款成功", f"通道已确认 {rt.amount / 100:.2f} 元")
 
 
 def check_pending(db: Session):

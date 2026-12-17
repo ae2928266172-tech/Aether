@@ -849,6 +849,15 @@ const Orders = {
           <div v-for="e in cur.exchanges" :key="e.id" class="x-rec"><span>{{e.no}}　{{e.created_at.slice(5, 16)}}　<template v-if="e.diff > 0">补收 ¥{{yuan(e.diff)}}</template><template v-else-if="e.diff < 0">应退 ¥{{yuan(-e.diff)}}</template><template v-else>差价 0</template>　{{e.condition === 'good' ? '完好回库' : '进残次品库'}}</span>
             <el-button size="small" @click="printExchange(e)">补打凭证</el-button></div>
         </div>
+        <div v-if="cur.pending_refund" class="od-x">
+          退款请求未完成 ¥{{yuan(cur.pending_refund.amount)}} · {{cur.pending_refund.no}}
+          <el-button v-if="cur.pending_refund.can_resume" :loading="repairing" @click="repairRefund()">恢复原退款</el-button>
+          <span v-else>请联系原操作员核实，勿重复退款</span>
+        </div>
+        <div v-for="rf in (cur.refunds || []).filter(r=>r.settlement==='failed')" :key="rf.id" class="od-x">
+          原路退款失败 · {{rf.no}} · ¥{{yuan(rf.amount)}}，请管理员核对渠道和现金记录
+          <el-button v-if="user.is_admin && can('refund')" :loading="repairing" @click="repairRefund(rf)">登记已现金补退</el-button>
+        </div>
         <el-timeline class="od-log"><el-timeline-item v-for="(l,i) in cur.logs" :key="i" :timestamp="l.created_at">{{l.action}} {{l.detail}}</el-timeline-item></el-timeline>
         <div class="od-btns">
           <button v-if="cur.status==='accepted' && ['paid','partial_refunded'].includes(cur.pay_status) && can('orders')" type="button" class="bigbtn ok wide" @click="act('complete')">确认已交付</button>
@@ -856,8 +865,8 @@ const Orders = {
           <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn pri" @click="payDlg=true">收款</button>
           <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn" @click="openModify">修改订单</button>
           <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn dng" @click="cancel">取消订单</button>
-          <button v-if="['paid','partial_refunded'].includes(cur.pay_status) && can('orders') && cur.items.some(i => i.qty > i.refunded_qty)" type="button" class="bigbtn pri" @click="openExchange">售后换货</button>
-          <button v-if="['paid','partial_refunded'].includes(cur.pay_status) && can('refund')" type="button" class="bigbtn dng" @click="openRefund">退货退款</button>
+          <button v-if="!cur.pending_refund && ['paid','partial_refunded'].includes(cur.pay_status) && can('orders') && cur.items.some(i => i.qty > i.refunded_qty)" type="button" class="bigbtn pri" @click="openExchange">售后换货</button>
+          <button v-if="!cur.pending_refund && ['paid','partial_refunded'].includes(cur.pay_status) && can('refund')" type="button" class="bigbtn dng" @click="openRefund">退货退款</button>
         </div>
       </template>
     </div>
@@ -1281,6 +1290,30 @@ const Orders = {
     const xSum = computed(() => ((cur.value && cur.value.exchanges) || []).reduce((a, e) => a + e.diff, 0));
     const xRefund = computed(() => ((cur.value && cur.value.exchanges) || []).reduce((a, e) => a + Math.max(0, -e.diff), 0));
     const printExchange = async (e) => { try { await outPrint(await api.post('/api/exchanges/' + e.id + '/print', { reprint: true, ...printOpts() })); } catch (er) { err(er); } };
+    const repairing = ref(false);
+    const repairRefund = async (failed) => {
+      if (repairing.value) return;
+      repairing.value = true;
+      const order = cur.value, url = '/api/orders/' + order.id;
+      try {
+        if (failed) {
+          const {value} = await ElMessageBox.prompt('仅在已核实原渠道退款失败、顾客已收到现金 ¥' + yuan(failed.amount) +
+            ' 后登记。本操作只记账，不会再次退货。请填写补退凭据或原因。', '登记现金补退 · ' + failed.no,
+            {confirmButtonText: '已核实并登记', inputPattern: /\S/, inputErrorMessage: '请填写说明'});
+          await api.post(url + '/refunds/' + failed.id + '/record-cash', {amount:failed.amount, note:value.trim()});
+        } else {
+          const p = order.pending_refund;
+          await ElMessageBox.confirm('按原单号继续处理 ¥' + yuan(p.amount) + '，请确认未另外退款。', '恢复原退款 · ' + p.no);
+          await api.post(url + '/resume-refund/' + p.no);
+        }
+        ElMessage.success('已处理，请核对原订单的退款状态');
+      } catch (e) {
+        if (e !== 'cancel' && e !== 'close') ElMessage.warning((e.message || '结果待查') + '，请刷新核查，勿重复退款');
+      } finally {
+        repairing.value = false;
+        if (cur.value && cur.value.id === order.id) await refresh().catch(err);
+      }
+    };
     const doRefund = async () => {
       const lines = rLines.value.filter(l => l.qty > 0).map(l => ({ order_item_id: l.id, qty: l.qty }));
       if (!lines.length) return ElMessage.warning('请填写退货数量');
@@ -1294,7 +1327,7 @@ const Orders = {
     const refundAll = () => rLines.value.forEach(l => { l.qty = l.max; });
     const print = async () => { try { await printOrder(cur.value.id, cur.value.print_count > 0); } catch (e) { err(e); } try { await refresh(); } catch (e) {} };
     onMounted(load);
-    return { status, source, day, kw, rows, counts, statusTabs, cur, payDlg, rDlg, rLines, rf, can, tagType, load, open, act, curLines, collect, why, cancelNow, cancel, openRefund, doRefund, refundAll, rBusy, showPending, showUnpaid,
+    return { repairRefund, repairing, status, source, day, kw, rows, counts, statusTabs, cur, payDlg, rDlg, rLines, rf, can, tagType, load, open, act, curLines, collect, why, cancelNow, cancel, openRefund, doRefund, refundAll, rBusy, showPending, showUnpaid,
       xDlg, xBack, xNew, xAlternatives, xSearch, xKw, xOptions, xSearchPanel, xPickDlg, xProduct, xMatches, xBusy, xScanning, xQ, xErr, x, xBody, xOriginal,
       xAmountOpen, xAmountDraft, xPad, PAD, xToggleAmount, xAmountKey, xReasons, xReasonInput, xReasonPanel, xReasonText, xReasonKeys, xPickReason, xReasonKey,
       priceText, xToggleSearch, xConfirmSearch, xSearchKey, xPickProduct, openExchange, xAddLine, xSetNewQty, doExchange, printExchange, xSum, xRefund,

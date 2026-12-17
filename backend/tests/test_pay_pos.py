@@ -306,3 +306,73 @@ def test_manual_recover_seals_missing_sale_and_returns_existing(admin, world):
     order = clerk.post("/api/pos/checkout", dict(sale, request_id="sale1"))
     assert recover("sale1")["order"]["id"] == order["id"]
     assert cups(admin, world) == 98
+
+
+@pytest.mark.parametrize("exchange", [False, True])
+def test_failed_refund_cash_resolution_once(admin, world, gws, exchange):
+    from app.models import Payment
+    from app.services.pay.service import check_refund
+    from app.db import now
+    clerk = world["clerk"]
+    o = start(world, auth_code=WX_OK)["order"]
+    gw = gws["wechat"]
+    gw.refund = lambda *args: pay.RefundResult("processing")
+    url = f"/api/orders/{o['id']}"
+    lines = [{"order_item_id": o["items"][0]["id"], "qty": 1}]
+    if exchange:
+        clerk.post(url + "/exchange", {"returns": lines, "items": [{"sku_id": world["ice"]["skus"][0]["id"],
+                    "qty": 1}], "method": "wechat", "request_id": "ex"})
+    else:
+        clerk.post(url + "/refund", {"lines": lines, "request_id": "rf"})
+    before = cups(admin, world)
+    rf = clerk.get(url)["refunds"][0]
+    cash = url + f"/refunds/{rf['id']}/record-cash"
+    body = {"amount": rf["amount"], "note": "已核实渠道关闭并当面补付"}
+    assert rf["amount"] == (500 if exchange else 1000)
+    admin.post(cash, body, expect=409)
+    with dbmod.SessionLocal() as db:
+        gw.query_refund = lambda *args: pay.RefundResult("failed")
+        check_refund(db, db.query(PayRefundTxn).one().id)
+        db.commit()
+    assert clerk.get(url)["pay_status"] == "refund_failed"
+    clerk.post(cash, body, expect=403)
+    admin.post(cash, dict(body, amount=1), expect=409)
+    sid = world["s1"]["id"]
+    admin.post("/api/shifts/open", {"store_id": sid})
+    for _ in range(2):
+        assert admin.post(cash, body)["ok"]
+    final = clerk.get(url)
+    assert final["refunded_amount"] == rf["amount"]
+    assert final["pay_status"] == ("paid" if exchange else "partial_refunded")
+    assert final["refunds"][0]["settlement"] == "success"
+    assert cups(admin, world) == before
+    assert admin.get("/api/shifts/current", store_id=sid)["shift"]["net"] == -rf["amount"]
+    assert not any(i["reason"] == "退款失败" for i in admin.get(f"/api/finance/daily?day={now().date()}")["issues"])
+    with dbmod.SessionLocal() as db:
+        p = db.query(Payment).filter_by(kind="refund").one()
+        assert p.method == "cash" and bool(p.exchange_id) == exchange
+        assert db.query(PayRefundTxn).one().status == "failed"
+
+
+def test_resume_interrupted_refund_by_original_operator(admin, world, gws):
+    clerk = world["clerk"]
+    o = start(world, auth_code=WX_OK)["order"]
+    url = f"/api/orders/{o['id']}"
+    real = gws["wechat"].refund
+    def interrupted(*args):
+        real(*args)
+        raise RuntimeError("lost response")
+    gws["wechat"].refund = interrupted
+    with pytest.raises(RuntimeError, match="lost response"):
+        clerk.post(url + "/refund", {"request_id": "resume", "lines": [
+            {"order_item_id": o["items"][0]["id"], "qty": 1}]})
+    gws["wechat"].refund = real
+    pending = clerk.get(url)["pending_refund"]
+    assert pending["can_resume"] and pending["amount"] == 1000
+    resume = url + "/resume-refund/" + pending["no"]
+    admin.post(resume, expect=409)
+    clerk.post(resume)
+    clerk.post(resume, expect=409)
+    assert not clerk.get(url).get("pending_refund")
+    assert cups(admin, world) == 99
+    assert len(next(iter(gws["wechat"].trades.values()))["refunds"]) == 1

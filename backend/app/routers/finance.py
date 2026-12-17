@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit
 from ..db import get_db, now, SessionLocal
-from ..models import RefundIntent, DailyReview, ReviewNote, ChannelBill, Order, Payment, PayRefundTxn, PayTxn, Shift, User
+from ..models import Refund, RefundIntent, DailyReview, ReviewNote, ChannelBill, Order, Payment, PayRefundTxn, PayTxn, Shift, User
 from ..security import require
 from ..services import pay
 from ..services.pay import bills
@@ -155,9 +155,10 @@ def reconcile(day: date, db: Session, export: bool = False):
                 issues.append({"no": t.out_no, "store_id": sid, "reason": "收款流水不一致", "amount": t.amount})
         else:
             issues.append({"no": t.out_no, "store_id": sid, "reason": "付款结果待查", "amount": t.amount})
-    for rt, t, order_no, sid in db.execute(select(PayRefundTxn, PayTxn, Order.no, Order.store_id)
+    for rt, t, order_no, sid, settlement in db.execute(select(PayRefundTxn, PayTxn, Order.no, Order.store_id, Refund.settlement)
             .select_from(PayRefundTxn).join(PayTxn, PayTxn.id == PayRefundTxn.txn_id)
             .outerjoin(Order, Order.id == PayTxn.order_id)
+            .outerjoin(Refund, Refund.id == PayRefundTxn.refund_id)
             .where(during(PayRefundTxn.finished_at) |
                    (PayRefundTxn.finished_at.is_(None) & during(PayRefundTxn.created_at)))):
         sid = sid or (t.context or {}).get("store_id")
@@ -166,7 +167,8 @@ def reconcile(day: date, db: Session, export: bool = False):
             local[(t.provider, "refund", rt.out_refund_no)] = (rt.amount, sid)
             if rt.refund_id:
                 linked[("refund", t.id)] -= rt.amount
-        else:
+        elif not (rt.status == "failed" and settlement == "success" and db.scalar(select(Payment.id).where(
+                Payment.refund_id == rt.refund_id, Payment.method == "cash", Payment.amount == rt.amount))):
             issues.append({"no": rt.out_refund_no, "store_id": sid, "reason": "退款处理中" if rt.status == "processing"
                            else "退款失败", "amount": -rt.amount})
     for (kind, tid), diff in linked.items():

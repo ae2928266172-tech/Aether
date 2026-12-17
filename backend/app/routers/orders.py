@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db, now
-from ..models import Order, Payment, PayRefundTxn, Refund, Store, User
+from ..models import Order, Payment, PayRefundTxn, Refund, RefundIntent, Store, User
 from ..security import check_store_access, current_user, has_perm, require
 from ..serialize import order_out, refund_out
 from ..services import orders as svc
@@ -152,6 +152,10 @@ def get_order(oid: int, db: Session = Depends(get_db), user: User = Depends(curr
     _can_see_orders(user)
     o = _load(db, oid, user)
     d = order_out(o)
+    intent = db.get(RefundIntent, oid)
+    if intent and has_perm(user, "refund"):
+        d["pending_refund"] = {"no": intent.out_no, "amount": intent.amount,
+                               "can_resume": (intent.resume or {}).get("uid") == user.id}
     d["refunds"] = [refund_out(r) for r in db.scalars(select(Refund).where(Refund.order_id == o.id))]
     from ..models import Exchange
     d["exchanges"] = [exchange_out(x) for x in db.scalars(select(Exchange).where(Exchange.order_id == o.id).order_by(Exchange.id))]
@@ -335,6 +339,53 @@ def refund(oid: int, body: RefundIn, db: Session = Depends(get_db), user: User =
     o = _load(db, oid, user)
     db.refresh(o)
     return {"refund": refund_out(rf), "order": order_out(o)}
+
+
+@router.post("/orders/{oid}/resume-refund/{no}")
+def resume_refund(oid: int, no: str, db: Session = Depends(get_db), user: User = Depends(require("refund"))):
+    _load(db, oid, user, lock=True)
+    intent = db.get(RefundIntent, oid)
+    saved = intent.resume if intent and intent.out_no == no else None
+    if not saved or saved.get("uid") != user.id:
+        raise HTTPException(409, "请刷新原单并由原操作员核对，勿另行退款")
+    if saved["kind"] == "ExchangeIn" and has_perm(user, "orders"):
+        return exchange(oid, ExchangeIn.model_validate(saved["body"]), db, user)
+    if saved["kind"] == "RefundIn":
+        return refund(oid, RefundIn.model_validate(saved["body"]), db, user)
+    raise HTTPException(403, "请核对原售后类型和权限")
+
+
+class CashResolution(BaseModel):
+    amount: int = Field(gt=0)
+    note: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/orders/{oid}/refunds/{rid}/record-cash")
+def record_cash(oid: int, rid: int, body: CashResolution, db: Session = Depends(get_db),
+                user: User = Depends(require("refund"))):
+    """管理员登记已实际支付的现金。仅处理通道已明确失败的售后退款。"""
+    from .. import audit
+    if not user.role.is_admin:
+        raise HTTPException(403, "仅允许有退款权限的管理员登记现金补退")
+    order = _load(db, oid, user, lock=True)
+    rf = db.get(Refund, rid)
+    if not rf or rf.order_id != oid or rf.amount != body.amount or not body.note.strip():
+        raise HTTPException(409, "请核对退货单号、金额和补退说明")
+    txns = db.scalars(select(PayRefundTxn).where(PayRefundTxn.refund_id == rid)).all()
+    if len(txns) != 1 or txns[0].status != "failed" or txns[0].amount != rf.amount:
+        raise HTTPException(409, "原路退款尚未明确失败，不可补退")
+    posted = db.scalar(select(Payment).where(Payment.refund_id == rid))
+    if posted and posted.method == "cash" and posted.amount == rf.amount and rf.settlement == "success":
+        return {"ok": True}
+    if (posted or rf.settlement != "failed" or order.pay_status != "refund_failed"
+            or db.get(RefundIntent, oid) or order.refunded_amount + rf.amount > order.paid_amount):
+        raise HTTPException(409, "退款状态或可退金额已变化，请刷新后核对")
+    pay_service.post_refund(db, order, rf, "cash", user.id)
+    detail = f"{rf.no} 原路失败 {txns[0].out_refund_no}，现金补退 {rf.amount/100:.2f} 元，{body.note.strip()}"
+    svc.log(db, order, "现金补退", detail, user)
+    audit.record(db, user, "现金补退", order.no, summary=detail)
+    db.commit()
+    return {"ok": True}
 
 
 class PrintIn(BaseModel):
