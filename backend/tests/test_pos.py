@@ -138,3 +138,24 @@ def test_shift_summary(admin, world):
     clerk.post("/api/pos/checkout", checkout(clerk, w, lines, payments=[{"method": "wechat", "amount": 1000}]))
     s = clerk.get("/api/pos/summary", store_id=w["s1"]["id"])
     assert s["methods"]["cash"]["pay"] == 1000 and s["methods"]["wechat"]["pay"] == 1000 and s["net"] == 2000
+
+
+def test_offline_cash_replay_price_and_operator(admin, world):
+    from app.db import CN_TZ, now
+    w, url = world, "/api/pos/offline-cash"
+    c = w["clerk"]
+    payload = {"store_id":w["s1"]["id"], "operator_id":c.get("/api/auth/me")["id"],
+        "request_id":"offline-1", "offline_at":now().replace(tzinfo=CN_TZ).isoformat(),
+        "lines":[{"sku_id":w["small"]["id"],"qty":1,"unit_price":1000},
+                 {"sku_id":w["big"]["id"],"qty":1,"unit_price":1800}], "amount":2800}
+    admin.post(url,payload,expect=403)
+    c.post(url,dict(payload, method="wechat"),expect=422)
+    wrong = [dict(i,unit_price=1400) for i in payload["lines"]]
+    c.post(url,dict(payload,lines=wrong),expect=409)
+    o = c.post(url,payload)
+    assert c.post(url,payload)["id"] == o["id"]
+    assert o["payments"][0]["method"] == "cash"
+    from conftest import stock_of
+    assert stock_of(admin,w["s1"]["location_id"],w["cup"]["id"]) == 97
+    issues = admin.get("/api/finance/exceptions", day=now().date().isoformat())
+    assert sum("离线现金" in i["reason"] for i in issues) == 1

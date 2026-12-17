@@ -74,6 +74,10 @@ const Shift = {
       catch (e) { err(e); } finally { busy.value = false; }
     };
     const closeShift = async () => {
+      try {
+        if (offlineKeys(props.storeId+'_'+props.user.id).length)
+          return ElMessage.warning('本机有未入账的离线现金，请先到收银页补传再交班');
+      } catch(e) { return ElMessage.warning('无法核对本机离线收款，请检查浏览器存储'); }
       const c = parse(counted.value);
       if (String(counted.value).trim() === '' || c === null) return ElMessage.warning('请先点钱箱，填实点现金');
       await loadCur();

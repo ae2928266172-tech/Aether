@@ -7,7 +7,9 @@ const Pos = {
     <div class="pos-main">
       <section class="pos-left" aria-label="商品">
         <div class="scan-bar">
-          <button type="button" class="kb-btn" @click="showRecent" :disabled="!!recovery">找回交易</button>
+          <button v-if="offline" type="button" class="kb-btn on" @click="recordCash" :disabled="!!recovery || !cart.length">离线现金</button>
+          <button v-if="cashQueue.length || cashError" type="button" class="kb-btn on" @click="cashOpen=true">待补传 {{cashQueue.length}}</button>
+          <button v-if="!offline" type="button" class="kb-btn" @click="showRecent" :disabled="!!recovery">找回交易</button>
           <div class="scan" data-no-osk>
             <el-input ref="scan" v-model="scanText" size="large" placeholder="扫条码，或输入名称 / 拼音首字母（如 ydfd 找引流管腹带）" clearable>
               <template #prefix><span class="ico" v-html="icon('scan')"></span></template>
@@ -55,7 +57,7 @@ const Pos = {
           <button v-if="remark" type="button" class="rmk" @click="openRemark"><span class="rmk-tag">备注</span><span class="rmk-txt">{{remark}}</span></button>
           <div class="sum">
             <div class="row"><span>合计<span v-if="cart.length" class="muted">共 {{count}} 件</span></span><span class="big money">¥{{yuan(total)}}</span></div>
-            <button type="button" class="paybtn" :disabled="!cart.length" @click="payDlg=true"><span>收款</span></button>
+            <button type="button" class="paybtn" :disabled="!cart.length" @click="payNow"><span>{{offline?"现金暂存":"收款"}}</span></button>
           </div>
           <div class="fn">
             <button type="button" class="fb" :disabled="!cart.length" @click="hold"><span class="ico" v-html="icon('pause')"></span>挂单</button>
@@ -101,6 +103,12 @@ const Pos = {
     <el-dialog v-model="dropDlg" title="删除挂单" width="400px" append-to-body>
       <div>确定删除 {{dropTarget && dropTarget.time}} 的挂单吗？删除后无法恢复。</div>
       <template #footer><el-button size="large" @click="dropDlg = false">取消</el-button><el-button size="large" type="danger" @click="dropHeld">删除</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="cashOpen" title="本机现金待补传" width="min(680px,95vw)" append-to-body>
+      <el-alert v-if="cashError" type="warning" :title="cashError" :closable="false"/>
+      <p>补传成功后自动移除。未完成前请保留本机记录，不要重复收款或另开新单。</p>
+      <p v-for="r in cashQueue" :key="r.k">{{new Date(r.body.offline_at).toLocaleString()}} · {{r.body.request_id}} · ¥{{yuan(r.body.amount)}}<br>{{r.items}}</p>
+      <el-button type="primary" :loading="sending" :disabled="!cashQueue.length" @click="syncCash">按原号补传</el-button>
     </el-dialog>
     <el-dialog v-model="recentOpen" title="找回交易 · 本人本店最近 24 小时" width="720px" append-to-body>
       <p>电子支付与手工收款各最多 100 笔。只查询原交易，不会再次扣款。找回后可补打小票。</p>
@@ -371,7 +379,9 @@ const Pos = {
       recovery.value=row;
       await lookup();
     }
-    const payNow = () => { if (!recovery.value && cart.value.length) payDlg.value = true; };
+    const localCash=offlineCash(props,scope,pendingKey,cart,remark,checkoutId,total,resetCart,
+      ()=>paying || payDlg.value || !!recovery.value || recentOpen.value);
+    const payNow = () => { if(localCash.offline.value) return localCash.recordCash(); if (!recovery.value && cart.value.length) payDlg.value = true; };
     const move = (d) => { if (cart.value.length) sel.value = Math.max(0, Math.min(cart.value.length - 1, (sel.value < 0 ? cart.value.length : sel.value) + d)); };
     const bump = (d) => { const l = cart.value[sel.value]; if (!l) return; if (d < 0) dec(sel.value); else l.qty++; };
     const editQty = () => { const el = qtyEls[sel.value]; if (el) { el.focus(); el.select(); } };
@@ -390,7 +400,7 @@ const Pos = {
       'Ctrl+Delete': clear, ArrowUp: () => move(-1), ArrowDown: () => move(1),
     };
     const onKey = (e) => {
-      if (e.isComposing || e.keyCode === 229 || msgBoxOpen() || recentOpen.value || recovery.value || payDlg.value) return;  // 输入法打字中、确认框、收款框（收款框自己处理）
+      if (e.isComposing || e.keyCode === 229 || msgBoxOpen() || localCash.cashOpen.value || recentOpen.value || recovery.value || payDlg.value) return;  // 输入法打字中、确认框、收款框（收款框自己处理）
       const c = K.combo(e), t = e.target, now = e.timeStamp || performance.now();
       const inScan = isEl(scan, t), inRemark = isEl(remarkRef, t), qi = qtyEls.indexOf(t);
       if (doneDlg.value) {  // 收款成功框：回车继续；直接扫下一件也行
@@ -454,7 +464,7 @@ const Pos = {
     onMounted(() => { if (recovery.value) lookup(); load(); setTimeout(() => scan.value && scan.value.focus(), 300); window.addEventListener('keydown', onKey, true); });
     watch(() => props.sync, load);  // 顶部“同步”：重新拉商品、价格、分类，购物车里已加的不动
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
-    return { recentOpen, recent, showRecent, resumeRecent, recovery, checking, pendingTid, unposted, recoveryMsg, lookup, acknowledge, saveAttempt, clearAttempt,
+    return { payNow, ...localCash, recentOpen, recent, showRecent, resumeRecent, recovery, checking, pendingTid, unposted, recoveryMsg, lookup, acknowledge, saveAttempt, clearAttempt,
       checkoutId, paidOnline, kbOpen, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
       scanDlg, scanMatches, priceText, add, pick, tap, onScan, held, heldDlg, hold, takeHeld, dropHeld, askDropHeld, dropDlg, dropTarget, heldPg, heldPages, heldPage, inCart, dec, fix, clear, count, total, lines, pay, reprint, yuan,
       visible, more, thumb: Shouyin.thumb, sel, qtyEls, remarkRef, remarkDlg, openRemark, drawer, remove, icon, posKeys: K.POS_KEYS, kbPress,

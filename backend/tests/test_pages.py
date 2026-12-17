@@ -47,7 +47,7 @@ def test_pages(client, admin, world):
             assert not errors
 
         visit("admin/", admin)
-        for menu, label in [("收款对账", "下载商户账单"), ("供应商月结", "已定价结算额")]:
+        for menu, label in [("异常中心", "待核查"), ("收款对账", "下载商户账单"), ("供应商月结", "已定价结算额")]:
             page.get_by_text(menu, exact=True).first.click()
             page.get_by_text(label, exact=True).first.wait_for()
         page.get_by_text("批次 / 有效期", exact=True).first.click()
@@ -143,6 +143,29 @@ def test_pages(client, admin, world):
                 assert admin.get(url)["pay_status"] == "refunded"
         finally:
             pay.reset()
+        page.set_viewport_size({"width": 1440, "height": 960})
+        visit("store/", world["clerk"])
+        page.get_by_text("冰水", exact=True).first.click()
+        page.evaluate("Object.defineProperty(navigator,'onLine',{value:false,configurable:true});window.dispatchEvent(new Event('offline'))")
+        page.get_by_text("离线现金", exact=True).click()
+        page.get_by_text("现金已收，暂存", exact=True).click()
+        page.get_by_text("待补传 1", exact=True).wait_for()
+        lost.add("/api/pos/offline-cash")
+        page.evaluate("delete navigator.onLine;window.dispatchEvent(new Event('online'))")
+        page.get_by_text("待补传 1", exact=True).click()
+        page.get_by_text("补传未完成", exact=False).first.wait_for()
+        with page.expect_response("**/api/pos/offline-cash") as synced:
+            page.get_by_text("按原号补传", exact=True).click()
+        assert synced.value.ok
+        synced_no = synced.value.json()["no"]
+        with dbmod.SessionLocal() as db:
+            assert db.query(Order).filter(Order.offline_at.is_not(None)).count() == 1
+        visit("store/", world["clerk"])
+        page.get_by_text("找回交易", exact=True).click()
+        page.get_by_text(synced_no, exact=True).wait_for()
+        with page.expect_response("**/api/pay/pos/recover") as recent:
+            page.locator("tr").filter(has_text=synced_no).get_by_text("找回", exact=True).click()
+        assert recent.value.json()["order"]["no"] == synced_no
         page.set_viewport_size({"width": 390, "height": 844})
         visit("h5/?area=" + world["a1"]["code"], admin)
         page.get_by_text("杯装水", exact=True).first.wait_for()
@@ -166,7 +189,7 @@ def test_pages(client, admin, world):
 
 def test_store_entry_loads_modules_in_order(client):
     page = client.get("/web/store/").text
-    modules = ["shared", "pay-dialog", "checkout", "orders", "shift", "store"]
+    modules = ["shared", "pay-dialog", "offline", "checkout", "orders", "shift", "store"]
     starts = [page.index('src="'+name+'.js?v=') for name in modules]
     assert starts == sorted(starts)
     for name in modules:

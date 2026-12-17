@@ -129,6 +129,10 @@ def add_exceptions(db, issues, start, end):
                OrderItem.sku_id, OrderItem.qty).join(OrderItem, Order.id == OrderItem.order_id).where(
         Order.source == "pos", Order.paid_at >= start - timedelta(minutes=2), Order.paid_at < end,
         Order.payable_amount > 0, OrderItem.added_at.is_(None)).order_by(Order.paid_at, Order.id)
+    for no, store, amount, at in db.execute(select(Order.no, Order.store_id, Order.payable_amount,
+            Order.offline_at).where(Order.paid_at >= start, Order.paid_at < end, Order.offline_at.is_not(None))):
+        issues.append({"no": no, "store_id": store, "amount": amount,
+                       "reason": f"离线现金补传，原收款时间 {at}，请核对班次"})
     baskets = defaultdict(lambda: defaultdict(int))
     for oid, no, paid, store, amount, sku, qty in db.execute(q):
         baskets[(oid, no, paid, store, amount)][sku] += qty

@@ -387,6 +387,7 @@ class Order(Base, TimestampMixin):
     pay_status：unpaid 未收款 / paid 已收款 / partial_refunded 部分退款 / refunded 已全额退款
     """
     __tablename__ = "orders"
+    offline_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # 报表按收款时间查，常带门店条件
     __table_args__ = (Index("ix_orders_store_paid", "store_id", "paid_at"),)
     id: Mapped[int] = mapped_column(primary_key=True)

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..db import get_db, now
+from ..db import CN_TZ, get_db, now
 from ..models import Order, Payment, PayRefundTxn, Refund, RefundIntent, Store, User
 from ..security import check_store_access, current_user, has_perm, require
 from ..serialize import order_out, refund_out
@@ -36,6 +36,58 @@ class CheckoutIn(BaseModel):
     payable: int | None = None
     remark: str = ""
     request_id: str | None = None
+
+
+class LocalLine(LineIn):
+    unit_price: int = Field(ge=0)
+    model_config = {"extra": "forbid"}
+
+
+class OfflineCash(BaseModel):
+    model_config = {"extra": "forbid"}
+    store_id: int
+    operator_id: int
+    request_id: str = Field(min_length=1, max_length=64)
+    offline_at: datetime
+    lines: list[LocalLine] = Field(min_length=1)
+    amount: int = Field(gt=0)
+    remark: str = Field(default="", max_length=200)
+
+
+@router.post("/pos/offline-cash")
+def offline_cash(body: OfflineCash, db: Session = Depends(get_db), user: User = Depends(require("pos"))):
+    from ..services.pay.pos import guard
+    check_store_access(user, body.store_id)
+    if user.id != body.operator_id:
+        raise HTTPException(403, "请由离线收款的原账号补传")
+    if not body.offline_at.tzinfo:
+        raise HTTPException(400, "请保留原收款时间和时区")
+    at = body.offline_at.astimezone(CN_TZ).replace(tzinfo=None, microsecond=0)
+    if at > now() + timedelta(minutes=5):
+        raise HTTPException(409, "设备时间异常，请核查")
+    prices = {l.sku_id: l.unit_price for l in body.lines}
+    if len(prices) != len(body.lines) or sum(l.qty*l.unit_price for l in body.lines) != body.amount:
+        raise HTTPException(409, "现金明细与实收不符，请核查")
+    lines = [dict(sku_id=l.sku_id, qty=l.qty) for l in body.lines]
+
+    def post():
+        guard(db, body.request_id)
+        store = db.get(Store, body.store_id)
+        if not store or not store.active:
+            raise HTTPException(409, "门店已停用，请核查")
+        existing = db.scalar(select(Order).where(Order.request_id == body.request_id))
+        if existing and existing.offline_at != at:
+            raise HTTPException(409, "收款编号冲突，请核对原单")
+        order = svc.pos_checkout(db, user, store, lines, [{"method":"cash", "amount":body.amount}],
+                                 remark=body.remark, request_id=body.request_id)
+        if any(i.unit_price != prices.get(i.sku_id) for i in order.items if i.exchange_id is None):
+            raise HTTPException(409, "商品单价已变化，暂未入账，请人工核查")
+        if not existing:
+            order.offline_at = at
+            svc.log(db, order, "离线现金补传", f"本机记录 {at}，按补传时间入账", user)
+        return order
+
+    return order_out(svc.once(db, post))
 
 
 class QuoteIn(BaseModel):
