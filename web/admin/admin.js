@@ -557,6 +557,11 @@ const Inventory = {
         <el-form-item v-if="doc.kind!=='out'" :label="doc.kind==='transfer' ? '调入' : (doc.kind==='adjust' ? '盘点地点' : '入库到')"><el-select v-model="doc.to" style="width:170px"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
         <el-form-item v-if="doc.kind==='out'" label="出库原因"><el-select v-model="doc.reason" clearable placeholder="选填" style="width:170px"><el-option v-for="r in outReasons" :key="r" :label="r" :value="r" /></el-select></el-form-item>
         <el-form-item v-if="doc.kind==='in' || (doc.kind==='out' && doc.reason==='退供应商')" label="供应商"><el-select v-model="doc.supplier_id" clearable filterable style="width:170px"><el-option v-for="s in meta.suppliers" :key="s.id" :label="s.name" :value="s.id" /></el-select></el-form-item>
+        <el-form-item v-if="doc.kind==='in' && doc.supplier_id" label="批次结算">
+          <el-select v-model="doc.supply_mode" clearable placeholder="跟随月结设置" style="width:170px">
+            <el-option value="owned" label="自购"/><el-option value="consignment" label="代销"/>
+          </el-select>
+        </el-form-item>
         <el-form-item label="备注"><el-input v-model="doc.remark" style="width:170px" /></el-form-item>
       </el-form>
       <div class="toolbar" style="margin-bottom:6px">
@@ -639,6 +644,9 @@ const Inventory = {
       <el-table :data="bq.onlyNear ? batches.filter(b => nearExp(b.expiry_date)) : batches" :max-height="view === 'batches' ? undefined : 520">
         <el-table-column prop="location_name" label="仓库 / 门店" width="140" />
         <el-table-column prop="name" label="库存品" min-width="150" />
+        <el-table-column label="实际供应商 / 结算" min-width="160"><template #default="{row}">
+          {{meta.suppliers.find(s=>s.id===row.supplier_id)?.name || '未指定'}} · {{({owned:'自购',consignment:'代销'})[row.supply_mode] || '月结设置'}}
+        </template></el-table-column>
         <el-table-column prop="batch_no" label="批号" width="110" />
         <el-table-column prop="production_date" label="生产日期" width="110" />
         <el-table-column label="有效期至" width="170"><template #default="{row}">{{row.expiry_date || '—'}}
@@ -844,7 +852,7 @@ const Inventory = {
     const openDoc = async (kind) => {
       Object.keys(balances).forEach(k => delete balances[k]);
       const wh = locations.value.find(l => l.kind === 'warehouse'), st = locations.value.find(l => l.kind === 'store');
-      Object.assign(doc, { kind, remark: '', reason: '', supplier_id: null, rid: rid(),
+      Object.assign(doc, { kind, supply_mode: null, remark: '', reason: '', supplier_id: null, rid: rid(),
         from: kind === 'out' ? loc.value : (kind === 'transfer' ? (wh || {}).id : null),
         to: kind === 'transfer' ? (st || {}).id : (kind === 'out' ? null : loc.value) });
       // 地点没变时 watch 不会触发，这里主动取一次现有库存
@@ -876,6 +884,7 @@ const Inventory = {
       saving.value = true;
       try {
         await api.post('/api/stock-docs', { kind: doc.kind, from_location_id: doc.kind === 'out' || doc.kind === 'transfer' ? doc.from : null,
+          supply_mode: doc.kind==='in' && doc.supplier_id ? doc.supply_mode || null : null,
           to_location_id: doc.kind === 'out' ? null : doc.to, supplier_id: doc.kind === 'in' || doc.reason === '退供应商' ? doc.supplier_id : null,
           reason: doc.kind === 'out' ? (doc.reason || '') : '', remark: doc.remark, request_id: doc.rid, lines });
         ok('已提交');

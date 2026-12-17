@@ -265,6 +265,7 @@ class DocIn(BaseModel):
     from_location_id: int | None = None
     to_location_id: int | None = None
     supplier_id: int | None = None
+    supply_mode: str | None = None
     reason: str = ""  # 出库原因：领用 / 报损 / 退供应商 / 其他
     remark: str = ""
     request_id: str | None = None
@@ -303,7 +304,7 @@ def _doc_out(db: Session, d: StockDoc, ctx: dict | None = None):
     return {"id": d.id, "no": d.no, "kind": d.kind, "kind_text": DOC_KIND_TEXT[d.kind],
             "from_location_id": d.from_location_id, "to_location_id": d.to_location_id,
             "from_location": locs.get(d.from_location_id), "to_location": locs.get(d.to_location_id),
-            "supplier_id": d.supplier_id, "supplier_name": sups.get(d.supplier_id), "reason": d.reason or "",
+            "supply_mode": d.supply_mode, "supplier_id": d.supplier_id, "supplier_name": sups.get(d.supplier_id), "reason": d.reason or "",
             "remark": d.remark, "created_at": dt(d.created_at), "created_by_name": users.get(d.created_by, ""),
             "voided": d.voided_at is not None, "voided_at": dt(d.voided_at),
             "voided_by_name": users.get(d.voided_by, ""), "void_reason": d.void_reason or "",
@@ -323,7 +324,7 @@ def insert_doc(db: Session, body: DocIn, user: User):
     return inv.create_doc(
         db, kind=body.kind, lines=[ln.model_dump() for ln in body.lines], user_id=user.id,
         from_location_id=body.from_location_id, to_location_id=body.to_location_id,
-        supplier_id=body.supplier_id, remark=body.remark, request_id=body.request_id, reason=body.reason)
+        supplier_id=body.supplier_id, supply_mode=body.supply_mode, remark=body.remark, request_id=body.request_id, reason=body.reason)
 
 
 class VoidIn(BaseModel):
@@ -416,6 +417,7 @@ def _batch_out(b, names: dict, locs: dict, today: date) -> dict:
     left = (b.expiry_date - today).days if b.expiry_date else None
     return {"id": b.id, "location_id": b.location_id, "location_name": locs.get(b.location_id, ""),
             "stock_item_id": b.stock_item_id, "name": name, "unit": unit, "batch_no": b.batch_no,
+            "supplier_id": b.supplier_id, "supply_mode": b.supply_mode,
             "production_date": b.production_date.isoformat() if b.production_date else None,
             "expiry_date": b.expiry_date.isoformat() if b.expiry_date else None,
             "days_left": left, "expired": left is not None and left < 0, "qty": num(b.qty)}
@@ -509,7 +511,8 @@ def redate_batch(bid: int, body: RedateIn, db: Session = Depends(get_db), user: 
     if body.production_date and body.production_date > body.expiry_date:
         raise HTTPException(400, "有效期至不能早于生产日期")
     before = {"生产日期": str(b.production_date or ""), "有效期至": str(b.expiry_date), "数量": str(num(b.qty))}
-    same = inv.find_batch(db, b.location_id, b.stock_item_id, b.batch_no, body.production_date, body.expiry_date)
+    same = inv.find_batch(db, b.location_id, b.stock_item_id, b.batch_no, body.production_date, body.expiry_date,
+                          supplier_id=b.supplier_id, supply_mode=b.supply_mode)
     if same and same.id != b.id:  # 已有同批号同日期的批次：数量并过去
         inv.merge_batch(db, b, same)
         before["批次ID"] = b.id

@@ -93,9 +93,10 @@ def change_stock(db: Session, *, location_id: int, stock_item_id: int, qty, kind
                 _batch_record(db, mv, b, q)
     elif qty < 0:
         _consume_fifo(db, mv, -qty, skip_expired=selling)  # 销售不扣已过期批次（过期的只能报损出库）
-    elif qty > 0 and batch and any(batch.get(k) for k in ("batch_no", "production_date", "expiry_date")):
+    elif qty > 0 and batch and any(batch.get(k) for k in ("batch_no", "production_date", "expiry_date", "supplier_id")):
         b = find_batch(db, location_id, stock_item_id, batch.get("batch_no") or "",
-                       batch.get("production_date"), batch.get("expiry_date"), create=True)
+                       batch.get("production_date"), batch.get("expiry_date"), create=True,
+                       supplier_id=batch.get("supplier_id"), supply_mode=batch.get("supply_mode"))
         _batch_record(db, mv, b, qty)
     # 允许超卖时，可售数量可为负，过期批次仍须原样保留给报损。
     # 指定批次出库及按原分配冲回不得用其他批次填补之前的超卖缺口。
@@ -118,19 +119,21 @@ def _batch_sort():
 
 
 def find_batch(db: Session, location_id: int, stock_item_id: int, batch_no: str, production_date, expiry_date,
-               create: bool = False) -> StockBatch | None:
+               create: bool = False, *, supplier_id=None, supply_mode=None) -> StockBatch | None:
     if create:
         # 先锁住这个地点这个库存品的余额行：同一库存品的批次增减都排队，不会同时建出两条同样的批次，
         # 也不会两边各自读旧数量再写回（丢失更新）
         get_balance(db, location_id, stock_item_id, lock=True)
     b = db.scalar(select(StockBatch).execution_options(populate_existing=True).where(
         StockBatch.location_id == location_id, StockBatch.stock_item_id == stock_item_id,
-        StockBatch.batch_no == (batch_no or ""),
+        StockBatch.batch_no == (batch_no or ""), StockBatch.supplier_id == supplier_id,
+        StockBatch.supply_mode == supply_mode,
         StockBatch.production_date.is_(None) if production_date is None else StockBatch.production_date == production_date,
         StockBatch.expiry_date.is_(None) if expiry_date is None else StockBatch.expiry_date == expiry_date))
     if b is None and create:
         b = StockBatch(location_id=location_id, stock_item_id=stock_item_id, batch_no=batch_no or "",
-                       production_date=production_date, expiry_date=expiry_date, qty=Decimal(0))
+                       production_date=production_date, expiry_date=expiry_date, qty=Decimal(0),
+                       supplier_id=supplier_id, supply_mode=supply_mode)
         db.add(b)
         db.flush()
     return b
@@ -164,8 +167,8 @@ def _consume_fifo(db: Session, mv: StockMove, need: Decimal, skip_expired: bool 
 
 def merge_batch(db: Session, source: StockBatch, target: StockBatch):
     """持有余额锁时合批。只改已有入库流水的冲回去向，旧日期再次入库不受影响。"""
-    if (source.location_id, source.stock_item_id, source.batch_no) != (
-            target.location_id, target.stock_item_id, target.batch_no) or source.id == target.id:
+    if (source.location_id, source.stock_item_id, source.batch_no, source.supplier_id, source.supply_mode) != (
+            target.location_id, target.stock_item_id, target.batch_no, target.supplier_id, target.supply_mode) or source.id == target.id:
         raise HTTPException(409, "批次合入目标不匹配")
     db.execute(update(BatchMove).where(
         BatchMove.qty > 0,
@@ -279,12 +282,14 @@ def _amount(qty: Decimal, unit_cost: int | None) -> int | None:
 def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None,
                from_location_id: int | None = None, to_location_id: int | None = None,
                supplier_id: int | None = None, remark: str = "", request_id: str | None = None,
-               allow_negative: bool = False, reason: str = "") -> StockDoc:
+               allow_negative: bool = False, reason: str = "", supply_mode: str | None = None) -> StockDoc:
     """入库 in（to）、出库 out（from）、调拨 transfer（from→to）、盘点 adjust（to，数量为实盘数）。
 
     每行可带 unit_cost（分）：入库填进价；不填时按库存品当前成本，用来算单据金额、盘点盈亏金额。
     同一个 request_id 只生效一次，重复提交直接返回第一次的单据。
     """
+    if supply_mode is not None and (kind != "in" or not supplier_id or supply_mode not in ("owned", "consignment")):
+        raise HTTPException(400, "入库指定自购或代销时须指定供应商")
     if request_id:
         exist = db.scalar(select(StockDoc).where(StockDoc.request_id == request_id))
         if exist:
@@ -311,7 +316,7 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
                     cost[k] = saved[k].unit_cost
             same_request(exist.kind == kind and exist.created_by == user_id
                          and exist.from_location_id == from_location_id and exist.to_location_id == to_location_id
-                         and exist.supplier_id == supplier_id and (exist.reason or "") == (reason or "")
+                         and exist.supplier_id == supplier_id and exist.supply_mode == supply_mode and (exist.reason or "") == (reason or "")
                          and (exist.remark or "") == (remark or "") and qty.keys() == saved.keys()
                          and all(qty[k] == l.qty and cost[k] == (l.unit_cost if kind == "adjust" else l.amount)
                                  for k, l in saved.items()))
@@ -373,7 +378,8 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
         raise HTTPException(400, "请至少填写一个数量")
 
     doc = StockDoc(no=_doc_no(DOC_PREFIX[kind]), kind=kind, from_location_id=from_location_id,
-                   to_location_id=to_location_id, supplier_id=supplier_id, remark=remark, reason=reason,
+                   to_location_id=to_location_id, supplier_id=supplier_id, supply_mode=supply_mode,
+                   remark=remark, reason=reason,
                    created_by=user_id, request_id=request_id)
     db.add(doc)
     db.flush()
@@ -405,7 +411,8 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
         if kind == "in":
             change_stock(db, location_id=to_location_id, stock_item_id=sid, qty=q, kind="in",
                          doc_id=doc.id, user_id=user_id,
-                         batch={"batch_no": key[1], "production_date": key[2], "expiry_date": key[3]})
+                         batch={"supplier_id": supplier_id, "supply_mode": supply_mode,
+                                "batch_no": key[1], "production_date": key[2], "expiry_date": key[3]})
         elif kind == "out":
             alloc = None
             if len(key) == 3:  # 指定批次出库（过期报损）：只扣这个批次
@@ -420,7 +427,8 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
             out = change_stock(db, location_id=from_location_id, stock_item_id=sid, qty=-q, kind="transfer_out",
                                doc_id=doc.id, user_id=user_id, allow_negative=allow_negative)
             # 批次跟着调过去
-            dest = [(find_batch(db, to_location_id, sid, b.batch_no, b.production_date, b.expiry_date, create=True), -bq)
+            dest = [(find_batch(db, to_location_id, sid, b.batch_no, b.production_date, b.expiry_date, create=True,
+                                supplier_id=b.supplier_id, supply_mode=b.supply_mode), -bq)
                     for b, bq in move_allocs(db, [out.id])]
             change_stock(db, location_id=to_location_id, stock_item_id=sid, qty=q, kind="transfer_in",
                          doc_id=doc.id, user_id=user_id, alloc=dest)

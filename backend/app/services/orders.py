@@ -220,14 +220,20 @@ def snapshot_batches(db: Session, move, lines):
         if item.stock_item_id != move.stock_item_id:
             continue
         left = item.deduct_qty * item.qty
-        used = []
+        used, sources = [], []
         for part in batches:
             qty = min(left, part[1])
             if qty > 0:
                 used.append({"batch_no": part[0].batch_no, "qty": format(qty.normalize(), "f"),
                              "expiry": str(part[0].expiry_date or "")})
+                b = part[0]
+                sources.append({"batch_id": b.id, "supplier_id": b.supplier_id or item.sale_supplier_id,
+                                "mode": b.supply_mode, "qty": str(qty)})
                 part[1] -= qty
                 left -= qty
+        if left > 0:
+            sources.append({"batch_id": None, "supplier_id": item.sale_supplier_id, "mode": None, "qty": str(left)})
+        item.supply_parts = sources
         if used:
             item.medical_info = {**(item.medical_info or {}), "batches": used}
 
@@ -247,6 +253,30 @@ def deduct_stock(db: Session, order: Order, allow_negative: bool, user: User | N
     order.stock_deducted = True
 
 
+def supply_slice(item, qty, returned=0):
+    """按原行从后往前退，跳过历史已退数量。实物回库与跨月结算共用。"""
+    skip, need = item.deduct_qty * returned, item.deduct_qty * qty
+    for part in reversed(item.supply_parts or []):
+        units = Decimal(part["qty"])
+        take = min(need, max(Decimal(0), units - skip))
+        skip = max(Decimal(0), skip - units)
+        if take:
+            yield part, take
+            need -= take
+        if need <= 0:
+            break
+
+
+def original_alloc(db, order, loc, sid, qty, returning):
+    from ..models import StockBatch
+    matches = [(it, n) for it, n in returning if it.stock_item_id == sid]
+    if not all(it.supply_parts for it, n in matches):
+        return return_alloc(db, order.id, loc, sid, qty)
+    return [(db.get(StockBatch, part["batch_id"], populate_existing=True), units)
+            for it, n in matches
+            for part, units in supply_slice(it, n, max(0, it.refunded_qty - n)) if part["batch_id"]]
+
+
 def restore_stock(db: Session, order: Order, qty_by_item: dict[int, int], user: User | None):
     if not order.stock_deducted:
         return
@@ -258,7 +288,8 @@ def restore_stock(db: Session, order: Order, qty_by_item: dict[int, int], user: 
             back[i.stock_item_id] += Decimal(i.deduct_qty) * q
     for sid, q in sorted(back.items()):
         change_stock(db, location_id=loc, stock_item_id=sid, qty=q, kind="sale_return", order_id=order.id,
-                     user_id=user.id if user else None, alloc=return_alloc(db, order.id, loc, sid, q))
+                     user_id=user.id if user else None, alloc=original_alloc(db, order, loc, sid, q,
+                     [(it, qty_by_item[it.id]) for it in order.items if it.id in qty_by_item]))
 
 
 def payment_shift(db: Session, order: Order, uid: int | None) -> int | None:
@@ -690,9 +721,10 @@ def exchange(db: Session, order: Order, user: User, returns: list[dict], items: 
     lock_balances(db, pairs)
     if order.stock_deducted:
         for sid, q in sorted(old_need.items()):
-            alloc = return_alloc(db, order.id, store_loc, sid, q)  # 尽量回到当初卖出的批次
+            alloc = original_alloc(db, order, store_loc, sid, q, [(it, n) for it, n, _ in back])  # 尽量回到当初卖出的批次
             if bad_loc:  # 拆封 / 破损：进残次品库（批次信息照搬），不回可售库存
-                alloc = [(find_batch(db, bad_loc, sid, b.batch_no, b.production_date, b.expiry_date, create=True), bq)
+                alloc = [(find_batch(db, bad_loc, sid, b.batch_no, b.production_date, b.expiry_date, create=True,
+                                     supplier_id=b.supplier_id, supply_mode=b.supply_mode), bq)
                          for b, bq in alloc]
             change_stock(db, location_id=bad_loc or store_loc, stock_item_id=sid, qty=q, kind="exchange_in",
                          order_id=order.id, user_id=user.id, alloc=alloc)

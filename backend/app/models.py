@@ -233,6 +233,7 @@ class StockBalance(Base):
 class StockDoc(Base, TimestampMixin):
     """出入库单据：入库、出库、调拨、盘点调整。"""
     __tablename__ = "stock_docs"
+    supply_mode: Mapped[str | None] = mapped_column(String(20))
     id: Mapped[int] = mapped_column(primary_key=True)
     no: Mapped[str] = mapped_column(String(32), unique=True)
     kind: Mapped[str] = mapped_column(String(20))  # in / out / transfer / adjust
@@ -289,10 +290,12 @@ class StockMove(Base):
 class StockBatch(Base, TimestampMixin):
     """批次：某地点某库存品的一个批号 / 有效期，qty 为这个批次还剩多少。
 
-    批次是库存之上的明细：入库时填了批号或日期才有批次；出库、调拨、销售先扣最早到期的批次，
+    批次是库存之上的明细：入库时填了批号、日期或供应商即有批次；出库、调拨、销售先扣最早到期的批次，
     调拨时批次跟着走到门店。没有批次信息的库存不在这里（批次合计可以小于库存）。
     """
     __tablename__ = "stock_batches"
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"))
+    supply_mode: Mapped[str | None] = mapped_column(String(20))
     id: Mapped[int] = mapped_column(primary_key=True)
     location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"), index=True)
     stock_item_id: Mapped[int] = mapped_column(ForeignKey("stock_items.id"), index=True)
@@ -439,6 +442,7 @@ class OrderNoCounter(Base):
 
 class OrderItem(Base):
     __tablename__ = "order_items"
+    supply_parts: Mapped[list | None] = mapped_column(JSON, nullable=True)
     sale_supplier_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)

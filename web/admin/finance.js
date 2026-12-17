@@ -40,15 +40,15 @@ const FinancePage = (monthly) => ({
         <el-table :data="visible" stripe :key="tab" empty-text="当前条件没有记录">
           <el-table-column v-for="[key,label,width] in views[tab][1]" :key="key" :label="label" :min-width="width||105" show-overflow-tooltip>
             <template #default="{row}">
-              <el-button v-if="!data.locked && key==='mode' && row.supplier_id && row.sid" link type="primary" @click="owned(row)">{{row.mode==='自购'?'自购':row.mode+' · 设自购'}}</el-button>
-              <el-button v-else-if="!data.locked && key==='price' && row.supplier_id && row.sid" link type="primary" @click="price(row)">{{row.mode==='自购'?'改为代销':row.price==null?'填写单价':cash(row.price)}}</el-button>
+              <el-button v-if="!data.locked && !row.batch_mode && key==='mode' && row.supplier_id && row.sid" link type="primary" @click="owned(row)">{{row.mode==='自购'?'自购':row.mode+' · 设自购'}}</el-button>
+              <el-button v-else-if="!data.locked && row.batch_mode!=='owned' && key==='price' && row.supplier_id && row.sid" link type="primary" @click="price(row)">{{row.mode==='自购'?'改为代销':row.price==null?'填写单价':cash(row.price)}}</el-button>
               <el-button v-else-if="key==='memo'" link type="primary" @click="annotate(row)">记录处理</el-button>
               <span v-else :style="warn(key,row[key])?{color:'#b54708',fontWeight:600}:{}">{{format(key,row[key])}}</span>
             </template>
           </el-table-column>
         </el-table>
         <el-pagination v-model:current-page="page" :total="data[tab].length" :page-size="50" layout="total, prev, pager, next" style="margin-top:16px"/>
-        <p class="muted" v-if="monthly">退供、调出按负数列示。按销售时供应商结算。筛选仅改变品种和筛选结算数量，库存始终按公司合计核对，跨供应商报表不可重复相加。公司差异为公司销售净出库减公司结算数量，含未付款占用和不回库退货的影响。填价即设为代销，按月、供应商和库存品共用。自购只核数量，未定价不计入结算额。</p>
+        <p class="muted" v-if="monthly">退供、调出按负数列示。优先按实际扣减批次分摊，已指定自购的批次不计应付。未指定供应商沿用销售时归属。筛选仅改变品种和筛选结算数量，库存始终按公司合计核对，跨供应商报表不可重复相加。公司差异为公司销售净出库减公司结算数量，含未付款占用和不回库退货的影响。填价即设为代销，按月、供应商和库存品共用。自购只核数量，未定价不计入结算额。</p>
         <p class="muted" v-else>按营业日核对。账单未取得时不判断为一致。人工记账请核实实际收付，异常记录请先查原交易。</p>
       </template>
     </section>`,
@@ -108,7 +108,7 @@ const FinancePage = (monthly) => ({
       if(r.mode==='自购') return;
       const month=period.value;
       try {
-        await ElMessageBox.confirm(month+' · '+r.supplier+' · '+r.stock+' 的所有规格标为自购，保留数量，不再计入应付。','确认自购');
+        await ElMessageBox.confirm(month+' · '+r.supplier+' · '+r.stock+' 的未指定结算方式的规格标为自购，保留数量，不再计入应付。','确认自购');
         await api.put('/api/finance/month/'+month+'/prices/'+r.sid,{mode:'owned',price:0,supplier_id:r.supplier_id});
         await load();
       } catch(e){ if(e?.message) err(e); }

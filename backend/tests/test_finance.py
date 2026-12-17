@@ -218,3 +218,31 @@ def test_exception_center(admin, world):
     row, = [i for i in issues if "疑似重复" in i["reason"]]
     admin.put(f"/api/finance/daily/{day}/notes/{row['key']}", {"note":"两笔销售已核对"})
     assert any("已核对" in i["note"] for i in admin.get(url, day=day))
+
+
+def test_mixed_supplier_batches_transfer_and_refund(admin, world):
+    w = world
+    sid, first = w["cup"]["id"], w["sup"]["id"]
+    other = admin.post("/api/suppliers", {"name":"批次供货方"})["id"]
+    store = w["s1"]["location_id"]
+    for supplier, mode, qty in [(first,"owned",1),(other,"consignment",2),(other,"owned",1)]:
+        admin.post("/api/stock-docs", {"kind":"in", "to_location_id":w["wh"]["id"],
+            "supplier_id":supplier, "supply_mode":mode,
+            "lines":[{"stock_item_id":sid, "qty":qty, "batch_no":"A"}]})
+    admin.post("/api/stock-docs", {"kind":"transfer", "from_location_id":w["wh"]["id"],
+        "to_location_id":store, "lines":[{"stock_item_id":sid, "qty":4}]})
+    def batches():
+        return admin.get("/api/stock-batches", location_id=store, stock_item_id=sid)
+    assert len(batches()) == 3
+    o = w["clerk"].post("/api/pos/checkout", {"store_id":w["s1"]["id"],
+        "lines":[{"sku_id":w["big"]["id"], "qty":2}], "payments":[{"method":"cash","amount":3600}]})
+    url = "/api/finance/month/"+now().strftime("%Y-%m")
+    admin.put(url+"/prices/"+str(sid), {"supplier_id":other, "price":75})
+    result = admin.get(url)
+    assert result["missing"] == 0 and result["priced_total"] == 150
+    assert sorted(r["qty"] for r in result["rows"]) == [1,1,2]
+    assert admin.get(url, supplier_id=first)["priced_total"] == 0
+    for total in [75,0]:
+        w["clerk"].post(f"/api/orders/{o['id']}/refund", {"lines":[{"order_item_id":o["items"][0]["id"],"qty":1}]})
+        assert admin.get(url, supplier_id=other)["priced_total"] == total
+    assert sorted(b["qty"] for b in batches()) == [1,1,2]

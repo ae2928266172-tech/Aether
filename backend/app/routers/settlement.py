@@ -16,6 +16,7 @@ from ..models import MonthClose
 from ..models import (Order, OrderItem, Refund, RefundLine, StockItem, StockMove, StockDoc,
                       Supplier, MonthlyPrice, User)
 from ..security import has_perm
+from ..services.orders import supply_slice
 from ..services.inventory import _insert, LEDGER_COLUMNS
 from .finance import manager
 from .reports import _xlsx
@@ -117,47 +118,71 @@ def calculate(month, db):
     at = func.coalesce(OrderItem.added_at, Order.paid_at)
     sales = select(OrderItem, Order.no).join(Order, Order.id == OrderItem.order_id).where(
         Order.paid_at.is_not(None), at >= start, at < stop)
-    returns = select(OrderItem, Order.no, RefundLine.qty, Refund.kind).select_from(RefundLine).join(
+    previous = select(RefundLine.order_item_id, func.sum(RefundLine.qty).label("qty")).join(
+        Refund, Refund.id == RefundLine.refund_id).where(Refund.created_at < start).group_by(
+        RefundLine.order_item_id).subquery()
+    returns = select(OrderItem, Order.no, RefundLine.qty, Refund.kind, previous.c.qty).select_from(RefundLine).join(
         OrderItem, OrderItem.id == RefundLine.order_item_id).join(Refund, Refund.id == RefundLine.refund_id).join(
-        Order, Order.id == Refund.order_id).where(Refund.created_at >= start, Refund.created_at < stop)
+        Order, Order.id == Refund.order_id).outerjoin(previous, previous.c.order_item_id == OrderItem.id).where(
+        Refund.created_at >= start, Refund.created_at < stop).order_by(Refund.id, RefundLine.id)
     groups = {}
     totals = defaultdict(lambda: defaultdict(Decimal))
     # 不随供应商筛选缩减公司库存口径。旧供应商的销量仍由销售时的快照归属。
     company_sold = defaultdict(Decimal)
     sale_suppliers = defaultdict(set)
 
-    def record(line, no, col, qty):
+    def record(line, no, col, qty, returned=0):
+        if line.supply_parts and line.deduct_qty:
+            for part, units in supply_slice(line, qty, returned):
+                add(line, no, col, units / line.deduct_qty, units, part)
+        else:
+            add(line, no, col, qty, qty * line.deduct_qty, {})
+
+    def add(line, no, col, qty, units, part):
         item = items.get(line.stock_item_id)
-        supplier = line.sale_supplier_id or (item.supplier_id if item else None)
+        supplier = part.get("supplier_id") or line.sale_supplier_id or (item.supplier_id if item else None)
         if item:
             sign = -1 if col in ("returned", "ex_in") else 1
-            company_sold[item.id] += sign * qty * line.deduct_qty
+            company_sold[item.id] += sign * units
             sale_suppliers[item.id].add(supplier)
-        key = (supplier, line.stock_item_id, line.sku_id, line.deduct_qty, line.sku_name, line.product_name)
+        key = (supplier, part.get("mode"), line.stock_item_id, line.sku_id, line.deduct_qty, line.sku_name, line.product_name)
         r = groups.setdefault(key, {"supplier_id": supplier, "supplier": names.get(supplier, "待定"),
             "sid": line.stock_item_id, "stock": item.name if item else "未绑定库存品", "unit": item.unit if item else "",
             "product": line.product_name, "sku": line.sku_name, "factor": line.deduct_qty,
             "sold": 0, "returned": 0, "ex_in": 0, "ex_out": 0, "orders": set()})
+        r["batch_mode"] = part.get("mode")
+        if item:
+            r["qty"] = r.get("qty", Decimal(0)) + sign * units
+        else:
+            r["qty"] = None
         r[col] += qty
         r["orders"].add(no)
     for line, no in db.execute(sales):
         record(line, no, "ex_out" if line.added_at else "sold", line.qty)
-    for line, no, qty, kind in db.execute(returns):
-        record(line, no, "ex_in" if kind == "exchange" else "returned", qty)
+    returned = {}
+    for line, no, qty, kind, prior in db.execute(returns):
+        count = returned.get(line.id, prior or 0)
+        record(line, no, "ex_in" if kind == "exchange" else "returned", qty, count)
+        returned[line.id] = count + qty
     summary = {}
     for r in groups.values():
         r["orders"] = sorted(r["orders"])
         r["net"] = r["sold"] + r["ex_out"] - r["returned"] - r["ex_in"]
-        r["qty"] = r["net"] * r["factor"] if r["sid"] else None
         rate = rates.get(f"{month}-{r['supplier_id']}-{r['sid']}")
-        r["mode"] = "待确认" if not rate else "自购" if rate.mode == "owned" else "代销"
-        r["price"] = rate.price if rate else None
+        if r["batch_mode"] == "owned":
+            r["mode"], r["price"] = "自购", 0
+        elif r["batch_mode"] == "consignment":
+            r["mode"] = "代销"
+            r["price"] = rate.price if rate and rate.mode == "consignment" else None
+        else:
+            r["mode"] = "待确认" if not rate else "自购" if rate.mode == "owned" else "代销"
+            r["price"] = rate.price if rate else None
         r["due"] = None if r["price"] is None else int((r["qty"] * r["price"]).quantize(Decimal(1), rounding=ROUND_HALF_UP))
         r["note"] = "缺库存品" if not r["sid"] else "缺供应商" if not r["supplier_id"] else "待定价" if r["price"] is None else ""
         agg = summary.setdefault(r["supplier_id"], {"supplier_id": r["supplier_id"], "supplier": r["supplier"], "due": 0, "missing": 0,
                                                       "owned": 0, "consigned": 0})
         agg["due"] += r["due"] or 0
-        agg["missing" if not rate else "owned" if rate.mode == "owned" else "consigned"] += 1
+        agg["missing" if r["price"] is None else "owned" if r["mode"] == "自购" else "consigned"] += 1
         if r["sid"]:
             totals[r["sid"]]["net_sold"] += r["qty"]
 
