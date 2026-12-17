@@ -719,14 +719,15 @@ const App = {
       if (!user.value || !user.value.is_admin) return;
       try { stores.value = await api.get('/api/stores'); } catch (e) {}
       loadDash();
+      if (window.ShouyinAssistant) ShouyinAssistant.mount({ storeId: () => (stores.value.length === 1 ? stores.value[0].id : null) });
     };
     const login = async () => {
       busy.value = true;
       try { const r = await api.post('/api/auth/login', lf); api.setToken(r.token); user.value = r.user; await afterLogin(); }
       catch (e) { tip(e.message); } finally { busy.value = false; }
     };
-    const logout = () => { if (!confirm('确定退出登录？')) return; api.setToken(''); user.value = null; sub.value = ''; };
-    window.onUnauthorized = () => { user.value = null; sub.value = ''; };
+    const logout = () => { if (!confirm('确定退出登录？')) return; api.setToken(''); user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
+    window.onUnauthorized = () => { user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await afterLogin(); } catch (e) {} } });
 
     return {

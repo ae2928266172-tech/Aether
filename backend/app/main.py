@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from . import db as dbmod
 from . import media
-from .routers import (auth, catalog, customer, finance, settlement, orders, pay, print_agent, reports, requisitions, settings, shifts,
+from .routers import (assistant, auth, catalog, customer, finance, settlement, orders, pay, print_agent, reports, requisitions, settings, shifts,
                       stores)
 from .seed import init_db
 
@@ -91,7 +91,9 @@ class MarkWrites:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         # 打印小助手的轮询是 GET，但会写“最后在线时间”、领打印任务，也按写请求处理
-        token = dbmod.writing.set(scope["method"] not in ("GET", "HEAD", "OPTIONS")
+        # 智能助手提问是 POST，但查询只读，等 DeepSeek 时不能占着写锁；记录由接口单独开写事务
+        token = dbmod.writing.set((scope["method"] not in ("GET", "HEAD", "OPTIONS")
+                                   and scope["path"] != "/api/assistant/ask")
                                   or scope["path"].startswith(("/api/print-agent/", "/api/pay/pos/txns/")))
         try:
             await self.app(scope, receive, send)
@@ -102,7 +104,7 @@ class MarkWrites:
 app.add_middleware(MarkWrites)
 app.include_router(media.router)  # 缩略图要排在 /media 静态目录前面
 
-for r in (auth, catalog, finance, settlement, stores, orders, customer, reports, settings, print_agent, requisitions, shifts, pay):
+for r in (assistant, auth, catalog, finance, settlement, stores, orders, customer, reports, settings, print_agent, requisitions, shifts, pay):
     app.include_router(r.router)
 
 

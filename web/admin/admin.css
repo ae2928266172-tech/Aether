@@ -331,7 +331,7 @@ a { color: var(--primary-text); }
 
 /* 回到顶部浮动液态玻璃胶囊 */
 .totop {
-  position: fixed; right: 24px; bottom: 24px; z-index: 20;
+  position: fixed; right: 24px; bottom: 80px; z-index: 20;  /* 下面留给“智能助手”按钮 */
   width: 44px; height: 44px; border-radius: var(--lenso-shape-pill, 9999px);
   border: 0; cursor: pointer;
   background: var(--lenso-glass-small-bg);

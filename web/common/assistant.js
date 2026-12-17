@@ -1,0 +1,177 @@
+// 智能助手：右下角按钮 + 右侧对话面板。后台、手机管理、门店工作台共用，不依赖 Vue。
+// 服务器调用 DeepSeek，只能查账号本来能看的数据，见 backend/app/services/assistant.py。
+// 用法：await ShouyinAssistant.mount({ storeId: () => 当前门店 id, touch, fab })，能用时返回 true；fab:false 时页面自己放入口调 open()。
+// 退出登录时 ShouyinAssistant.unmount()。
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.ShouyinAssistant = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  const escH = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // 极简 Markdown：粗体、行内代码、列表、表格、标题，其余按段落。先转义再排版，不会插入任意 HTML。
+  function inline(s) {
+    return escH(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+  function markdown(text) {
+    const lines = String(text || '').replace(/\r/g, '').split('\n');
+    const out = [];
+    let i = 0;
+    const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+    while (i < lines.length) {
+      const l = lines[i];
+      if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+        const head = cells(l);
+        i += 2;
+        const body = [];
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) body.push(cells(lines[i++]));
+        out.push('<div class="ai-table"><table><thead><tr>' + head.map(c => '<th>' + inline(c) + '</th>').join('') + '</tr></thead><tbody>' +
+          body.map(r => '<tr>' + r.map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>');
+        continue;
+      }
+      if (/^\s*([-*•]|\d+[.、])\s+/.test(l)) {
+        const ordered = /^\s*\d/.test(l);
+        const items = [];
+        while (i < lines.length && /^\s*([-*•]|\d+[.、])\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*•]|\d+[.、])\s+/, ''));
+        out.push((ordered ? '<ol>' : '<ul>') + items.map(t => '<li>' + inline(t) + '</li>').join('') + (ordered ? '</ol>' : '</ul>'));
+        continue;
+      }
+      const h = l.match(/^#{1,4}\s+(.*)$/);
+      if (h) { out.push('<p class="ai-h">' + inline(h[1]) + '</p>'); i++; continue; }
+      if (!l.trim()) { i++; continue; }
+      const para = [];
+      while (i < lines.length && lines[i].trim() && !/^\s*([-*•]|\d+[.、])\s+/.test(lines[i]) && !/^\s*\|/.test(lines[i]) && !/^#{1,4}\s/.test(lines[i])) para.push(inline(lines[i++]));
+      out.push('<p>' + para.join('<br>') + '</p>');
+    }
+    return out.join('');
+  }
+
+  const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg>';
+  let state = null;
+
+  function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+
+  async function mount(opts) {
+    unmount();
+    const o = Object.assign({ storeId: () => null, touch: false, fab: true }, opts || {});
+    const api = window.Shouyin && window.Shouyin.api;
+    if (!api) return false;
+    let st;
+    try { st = await api.get('/api/assistant/status'); } catch (e) { return false; }
+    if (!st.allowed || !st.enabled) return false;
+    unmount();  // 等状态期间可能又调用过一次
+    const s = state = { o, st, history: [], busy: false };
+    const btn = s.btn = el('button', 'ai-fab' + (o.touch ? ' touch' : ''), ICON + '<span>智能助手</span>');
+    btn.type = 'button';
+    if (!o.fab) btn.style.display = 'none';  // 页面自己放入口，调用 open()
+    const panel = s.panel = el('div', 'ai-panel' + (o.touch ? ' touch' : ''));
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', '智能助手');
+    panel.innerHTML = `
+      <div class="ai-head"><span class="ai-title">智能助手</span><span class="ai-quota"></span>
+        <button type="button" class="ai-icon ai-clear" title="清空对话">清空</button>
+        <button type="button" class="ai-icon ai-close" aria-label="关闭">×</button></div>
+      <div class="ai-body"></div>
+      <form class="ai-input"><input type="text" maxlength="500" placeholder="输入问题，如：今天卖了多少？" autocomplete="off">
+        <button type="submit" class="ai-send">发送</button></form>`;
+    document.body.appendChild(btn);
+    document.body.appendChild(panel);
+    const body = panel.querySelector('.ai-body'), input = panel.querySelector('input'), form = panel.querySelector('form');
+    s.body = body; s.input = input;
+    btn.addEventListener('click', () => toggle(true));
+    panel.querySelector('.ai-close').addEventListener('click', () => toggle(false));
+    panel.querySelector('.ai-clear').addEventListener('click', () => { s.history = []; welcome(); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); send(input.value); });
+    s.onKey = (e) => { if (e.key === 'Escape' && panel.classList.contains('open')) toggle(false); };
+    window.addEventListener('keydown', s.onKey);
+    welcome();
+    return true;
+  }
+
+  function quota() {
+    const s = state;
+    if (!s) return;
+    const q = s.panel.querySelector('.ai-quota');
+    q.textContent = s.st.daily_limit ? `今天还可问 ${Math.max(0, s.st.daily_limit - s.st.used_today)} 次` : '';
+  }
+
+  function welcome() {
+    const s = state;
+    s.body.innerHTML = '';
+    if (!s.st.configured) {
+      s.body.appendChild(el('div', 'ai-note', '智能助手还没有配置。请管理员在服务器上填写 DeepSeek 密钥（见 docs/上线配置.md）。'));
+      s.input.disabled = true;
+    } else if (s.st.over_budget) {
+      s.body.appendChild(el('div', 'ai-note', '本月费用已到上限，智能助手暂停使用。可在后台“业务规则”里调整上限。'));
+      s.input.disabled = true;
+    } else {
+      s.body.appendChild(el('div', 'ai-note', '可以问经营数据和系统操作。只能查到你的账号本来能看的数据，不会修改任何数据。'));
+    }
+    const sug = el('div', 'ai-sugs');
+    (s.st.suggestions || []).forEach(t => {
+      const b = el('button', 'ai-sug', escH(t)); b.type = 'button';
+      b.disabled = s.input.disabled;
+      b.addEventListener('click', () => send(t));
+      sug.appendChild(b);
+    });
+    s.body.appendChild(sug);
+    quota();
+  }
+
+  function toggle(open) {
+    const s = state;
+    if (!s) return;
+    s.panel.classList.toggle('open', open);
+    s.btn.classList.toggle('hidden', open);
+    if (!open && document.activeElement === s.input) s.input.blur();
+    if (open && !s.o.touch && !s.input.disabled) setTimeout(() => s.input.focus(), 50);
+  }
+
+  function bubble(role, html) {
+    const b = el('div', 'ai-msg ' + role, html);
+    state.body.appendChild(b);
+    state.body.scrollTop = state.body.scrollHeight;
+    return b;
+  }
+
+  async function send(text) {
+    const s = state;
+    text = String(text || '').trim();
+    if (!s || s.busy || !text || s.input.disabled) return;
+    s.busy = true;
+    s.input.value = '';
+    s.input.blur();
+    const sug = s.body.querySelector('.ai-sugs');
+    if (sug) sug.remove();
+    bubble('user', escH(text));
+    const wait = bubble('bot pending', '<span class="ai-dots"><i></i><i></i><i></i></span>正在查询');
+    const send = s.panel.querySelector('.ai-send');
+    send.disabled = true;
+    try {
+      const r = await window.Shouyin.api.post('/api/assistant/ask', { question: text, store_id: s.o.storeId(), history: s.history });
+      if (state !== s) return;
+      wait.classList.remove('pending');
+      wait.innerHTML = markdown(r.answer) + (r.sources && r.sources.length ? '<div class="ai-src">数据来源：' + r.sources.map(escH).join('；') + '</div>' : '');
+      s.history.push({ role: 'user', content: text }, { role: 'assistant', content: r.answer });
+      s.history = s.history.slice(-6);
+      s.st.used_today += 1;
+    } catch (e) {
+      if (state !== s) return;
+      wait.className = 'ai-msg bot error';
+      wait.textContent = e.message || '出错了，请稍后再试';
+    } finally {
+      if (state === s) {
+        s.busy = false; send.disabled = false; quota();
+        s.body.scrollTop = s.body.scrollHeight;
+      }
+    }
+  }
+
+  function unmount() {
+    if (!state) return;
+    state.btn.remove(); state.panel.remove();
+    window.removeEventListener('keydown', state.onKey);
+    state = null;
+  }
+
+  return { mount, unmount, markdown, open: () => toggle(true) };
+});

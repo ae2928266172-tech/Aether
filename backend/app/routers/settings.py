@@ -93,6 +93,17 @@ def put_rules(body: dict, db: Session = Depends(get_db), user: User = Depends(re
             raise HTTPException(400, "退款期限天数请填整数")
         if not 0 <= body["refund_days"] <= 3650:
             raise HTTPException(400, "退款期限天数要在 0 到 3650 之间（0 表示不限）")
+    for k, lo, hi, name in (("assistant_daily_limit", 0, 10000, "智能助手每人每天提问次数"),
+                            ("assistant_monthly_budget", 0, 100000, "智能助手每月费用上限")):
+        if k in body:
+            try:
+                body[k] = int(body[k])
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{name}请填整数")
+            if not lo <= body[k] <= hi:
+                raise HTTPException(400, f"{name}要在 {lo} 到 {hi} 之间")
+    if "assistant_enabled" in body:
+        body["assistant_enabled"] = bool(body["assistant_enabled"])
     if "public_url" in body:
         body["public_url"] = str(body["public_url"] or "").strip().rstrip("/")
         if body["public_url"] and not body["public_url"].startswith(("http://", "https://")):

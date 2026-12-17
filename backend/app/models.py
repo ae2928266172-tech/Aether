@@ -672,3 +672,20 @@ class RefundIntent(Base):
     txn_id: Mapped[int] = mapped_column(ForeignKey("pay_txns.id"))
     amount: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class AssistantLog(Base):
+    """智能助手提问记录：谁、何时、问了什么、调了哪些查询、花了多少钱。保留 90 天。"""
+    __tablename__ = "assistant_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    user_name: Mapped[str] = mapped_column(String(50), default="")
+    store_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    question: Mapped[str] = mapped_column(String(600), default="")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    tools: Mapped[list] = mapped_column(JSON, default=list)  # [{"name": 查询名, "args": {...}}]
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[int] = mapped_column(Integer, default=0)  # 费用，单位：0.0001 元
