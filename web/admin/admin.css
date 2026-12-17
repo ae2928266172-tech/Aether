@@ -479,6 +479,8 @@ a { color: var(--primary-text); }
   .topbar .txt { display: none; }
   .content { padding: 12px 10px 88px; }
   .content .panel { padding: 14px 12px; margin-bottom: 12px; }
+  .panel-head { flex-wrap: wrap; }
+  .panel-head > .panel-title { flex: 1 0 100%; white-space: nowrap; }
   .content .el-input, .content .el-textarea, .content .el-select, .content .el-input-number, .content .el-date-editor { max-width: 100% !important; }
 
   /* 弹窗、抽屉：宽度跟屏幕走 */
@@ -498,4 +500,9 @@ a { color: var(--primary-text); }
   .el-pagination .el-pagination__sizes, .el-pagination .el-pagination__jump { display: none; }
   .el-date-picker, .el-picker-panel.has-sidebar { max-width: 96vw; overflow: auto; }
   .el-picker-panel__body-wrapper { overflow: auto; }
+}
+
+/* 触屏：输入框字号不小于 16px，否则 iPhone 点输入框会自动放大页面且不缩回 */
+@media (pointer: coarse) {
+  input, textarea, select, .el-input__inner, .el-textarea__inner { font-size: 16px !important; }
 }
