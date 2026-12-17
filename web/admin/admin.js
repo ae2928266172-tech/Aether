@@ -1829,10 +1829,6 @@ const Dashboard = {
 // ---------------- 主框架 ----------------
 // [键, 名称, 权限, 组件, 分组, 图标, 说明]
 const MENU = [
-  ['products', '商品档案', 'catalog', Products, '商品资料', 'package', '名称、规格、售价、图片、医疗器械资料'],
-  ['categories', '商品分类', 'catalog', Categories, '商品资料', 'tag', '大类、小类'],
-  ['stockItems', '库存品', 'catalog', StockItems, '商品资料', 'layers', '实际占库存的东西，多个规格可共用'],
-  ['suppliers', '供应商', 'catalog', Suppliers, '商品资料', 'truck', '供货单位和联系方式'],
   ['dashboard', '经营概览', 'reports', Dashboard, '经营', 'home', '今天和本月的营收、待处理订单'],
   ['orders', '订单', 'reports', Orders, '经营', 'receipt', '所有门店的收银单和小程序订单'],
   ['revenue', '营收报表', 'reports', Revenue, '经营', 'chart', '按门店、日 / 周 / 月统计，可导出'],
@@ -1847,6 +1843,10 @@ const MENU = [
   ['requests', '要货与调拨', 'inventory', Inventory, '库存', 'refresh', '处理门店要货申请，仓库调拨到门店'],
   ['batches', '批次 / 有效期', 'inventory', Inventory, '库存', 'clock', '按批次查看生产日期、有效期和剩余数量'],
   ['docs', '单据与台账', 'inventory', Inventory, '库存', 'inbox', '库存台账（期间进出）、入库、出库、盘点、调拨单据和库存流水'],
+  ['products', '商品档案', 'catalog', Products, '商品资料', 'package', '名称、规格、售价、图片、医疗器械资料'],
+  ['categories', '商品分类', 'catalog', Categories, '商品资料', 'tag', '大类、小类'],
+  ['stockItems', '库存品', 'catalog', StockItems, '商品资料', 'layers', '实际占库存的东西，多个规格可共用'],
+  ['suppliers', '供应商', 'catalog', Suppliers, '商品资料', 'truck', '供货单位和联系方式'],
   ['stores', '门店与区域', 'stores', Stores, '门店', 'store', '门店设置、区域二维码、出票方式'],
   ['receipt', '小票设置', 'receipt_config', ReceiptSettings, '门店', 'printer', '小票文字、字段、排版、底部图片'],
   ['rules', '业务规则', 'stores', Rules, '门店', 'sliders', '扣库存时机、库存不够能否卖'],

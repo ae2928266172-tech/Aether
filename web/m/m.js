@@ -716,17 +716,16 @@ const App = {
     // “更多”页：按分类排的功能图标。手机版已有的打开手机页面，其余打开后台对应页（手机排版）；按权限显示
     const A = (name, icon, perm, k) => ({ name, icon, perm, href: '/web/admin/#' + k });
     const APPS = [
-      ['常用', [{ name: '扫码盘点', icon: 'scan', perm: 'inventory', go: () => { sub.value = 'count'; } },
+      ['经营', [{ name: '经营概况', icon: 'home', perm: 'reports', go: () => goTab('dash') }, A('订单管理', 'receipt', 'reports', 'orders'),
+        A('营收报表', 'chart', 'reports', 'revenue'), A('异常中心', 'check', 'reports', 'exceptions'), A('收款对账', 'cash', 'reports', 'dailyFinance'),
         { name: '收款异常', icon: 'check', perm: 'reports', go: () => exceptions() },
         { name: '交班记录', icon: 'clock', perm: 'reports', go: () => openShifts() },
-        { name: '销售核对', icon: 'chart', perm: 'reports', go: () => openSales() }]],
-      ['商品资料', [A('商品档案', 'package', 'catalog', 'products'), A('商品分类', 'tag', 'catalog', 'categories'),
-        A('库存品', 'layers', 'catalog', 'stockItems'), A('供应商', 'truck', 'catalog', 'suppliers')]],
-      ['经营', [A('订单管理', 'receipt', 'reports', 'orders'), A('营收报表', 'chart', 'reports', 'revenue'),
-        A('异常中心', 'check', 'reports', 'exceptions'), A('收款对账', 'cash', 'reports', 'dailyFinance'), A('供应商月结', 'note', 'reports', 'monthlyFinance')]],
-      ['库存', [A('库存总览', 'warehouse', 'inventory', 'inventory'), A('入库出库', 'box', 'inventory', 'stockIn'),
+        { name: '销售核对', icon: 'list', perm: 'reports', go: () => openSales() }, A('供应商月结', 'note', 'reports', 'monthlyFinance')]],
+      ['库存', [{ name: '扫码盘点', icon: 'scan', perm: 'inventory', go: () => { sub.value = 'count'; } }, A('库存总览', 'warehouse', 'inventory', 'inventory'), A('入库出库', 'box', 'inventory', 'stockIn'),
         A('盘点', 'scan', 'inventory', 'stockCount'), A('要货调拨', 'refresh', 'inventory', 'requests'),
         A('批次效期', 'clock', 'inventory', 'batches'), A('单据台账', 'inbox', 'inventory', 'docs')]],
+      ['商品资料', [A('商品档案', 'package', 'catalog', 'products'), A('商品分类', 'tag', 'catalog', 'categories'),
+        A('库存品', 'layers', 'catalog', 'stockItems'), A('供应商', 'truck', 'catalog', 'suppliers')]],
       ['门店设置', [A('门店与区域', 'store', 'stores', 'stores'), A('小票设置', 'printer', 'receipt_config', 'receipt'),
         A('业务规则', 'sliders', 'stores', 'rules')]],
       ['系统', [{ name: '账号管理', icon: 'users', perm: 'users', go: () => openAccounts() }, A('角色权限', 'lock', 'users', 'accounts'),
