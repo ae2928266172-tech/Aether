@@ -40,7 +40,7 @@ const App = {
         <button type="button" class="m-btn pri block" :disabled="busy" @click="login">{{busy ? '正在登录…' : '登录'}}</button>
         <div style="display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-top:4px">
           <a href="/web/store/" style="color:var(--primary)">门店收银台</a>
-          <a href="/web/admin/" style="color:var(--primary)">电脑版后台</a>
+          <a href="/web/admin/?ui=pc" style="color:var(--primary)">电脑版后台</a>
         </div>
       </div>
     </div>
@@ -326,10 +326,6 @@ const App = {
       </main>
       <main v-if="!sub && tab==='more'" class="m-body">
         <div class="m-list">
-          <button v-if="can('inventory')" class="m-item" @click="sub='count'">扫码盘点</button>
-          <button v-if="can('reports')" class="m-item" @click="exceptions">收款异常与交班差异</button>
-        </div>
-        <div class="m-list">
           <div class="m-item" style="min-height:68px">
             <span class="m-av">{{(user.display_name || user.username).slice(0, 1)}}</span>
             <div class="m-item-main">
@@ -339,41 +335,29 @@ const App = {
           </div>
         </div>
 
+        <section v-for="g in appGroups" :key="g.name" class="m-apps">
+          <h3>{{g.name}}</h3>
+          <div class="m-apps-grid">
+            <component :is="x.href ? 'a' : 'button'" v-for="x in g.items" :key="x.name" class="m-app" :href="x.href" :type="x.href ? null : 'button'" @click="x.go && x.go()">
+              <span class="m-app-ico" v-html="appIcon(x.icon)"></span>{{x.name}}
+            </component>
+          </div>
+        </section>
+
         <template v-if="stores.length">
-          <div class="m-sectitle">门店</div>
+          <div class="m-sectitle">线上接单</div>
           <div class="m-list">
             <div v-for="s in stores" :key="s.id" class="m-item">
               <div class="m-item-main">
-                <span class="m-name">{{s.name}} · 线上接单</span>
+                <span class="m-name">{{s.name}}</span>
                 <span class="m-sub">关闭后病人扫码不可下单</span>
               </div>
               <button type="button" class="m-switch" :class="{on: s.accept_online_orders !== false}" role="switch" :aria-checked="s.accept_online_orders !== false" @click="toggleStoreOnline(s)"></button>
             </div>
-            <button v-if="can('reports')" type="button" class="m-item" @click="openShifts">
-              <span class="m-item-main"><span class="m-name">交班记录</span></span>
-              <span class="m-chev">›</span>
-            </button>
           </div>
         </template>
 
-        <div class="m-sectitle">查询</div>
         <div class="m-list">
-          <button v-if="can('reports')" type="button" class="m-item" @click="openSales">
-            <span class="m-item-main"><span class="m-name">商品销售核对</span></span>
-            <span class="m-chev">›</span>
-          </button>
-          <button v-if="can('users')" type="button" class="m-item" @click="openAudit">
-            <span class="m-item-main"><span class="m-name">操作日志</span></span>
-            <span class="m-chev">›</span>
-          </button>
-        </div>
-
-        <div class="m-sectitle">账号与入口</div>
-        <div class="m-list">
-          <button v-if="can('users')" type="button" class="m-item" @click="openAccounts">
-            <span class="m-item-main"><span class="m-name">账号管理</span><span class="m-sub">重置密码 / 停用启用</span></span>
-            <span class="m-chev">›</span>
-          </button>
           <button type="button" class="m-item" @click="changeMyPw">
             <span class="m-item-main"><span class="m-name">修改我的密码</span></span>
             <span class="m-chev">›</span>
@@ -382,7 +366,7 @@ const App = {
             <span class="m-item-main"><span class="m-name">进入门店收银台</span></span>
             <span class="m-chev">›</span>
           </a>
-          <a class="m-item" href="/web/admin/">
+          <a class="m-item" href="/web/admin/?ui=pc">
             <span class="m-item-main"><span class="m-name">切到电脑版后台</span></span>
             <span class="m-chev">›</span>
           </a>
@@ -729,8 +713,30 @@ const App = {
     const logout = () => { if (!confirm('确定退出登录？')) return; api.setToken(''); user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     window.onUnauthorized = () => { user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await afterLogin(); } catch (e) {} } });
+    // “更多”页：按分类排的功能图标。手机版已有的打开手机页面，其余打开后台对应页（手机排版）；按权限显示
+    const A = (name, icon, perm, k) => ({ name, icon, perm, href: '/web/admin/#' + k });
+    const APPS = [
+      ['常用', [{ name: '扫码盘点', icon: 'scan', perm: 'inventory', go: () => { sub.value = 'count'; } },
+        { name: '收款异常', icon: 'check', perm: 'reports', go: () => exceptions() },
+        { name: '交班记录', icon: 'clock', perm: 'reports', go: () => openShifts() },
+        { name: '销售核对', icon: 'chart', perm: 'reports', go: () => openSales() }]],
+      ['商品资料', [A('商品档案', 'package', 'catalog', 'products'), A('商品分类', 'tag', 'catalog', 'categories'),
+        A('库存品', 'layers', 'catalog', 'stockItems'), A('供应商', 'truck', 'catalog', 'suppliers')]],
+      ['经营', [A('订单管理', 'receipt', 'reports', 'orders'), A('营收报表', 'chart', 'reports', 'revenue'),
+        A('异常中心', 'check', 'reports', 'exceptions'), A('收款对账', 'cash', 'reports', 'dailyFinance'), A('供应商月结', 'note', 'reports', 'monthlyFinance')]],
+      ['库存', [A('库存总览', 'warehouse', 'inventory', 'inventory'), A('入库出库', 'box', 'inventory', 'stockIn'),
+        A('盘点', 'scan', 'inventory', 'stockCount'), A('要货调拨', 'refresh', 'inventory', 'requests'),
+        A('批次效期', 'clock', 'inventory', 'batches'), A('单据台账', 'inbox', 'inventory', 'docs')]],
+      ['门店设置', [A('门店与区域', 'store', 'stores', 'stores'), A('小票设置', 'printer', 'receipt_config', 'receipt'),
+        A('业务规则', 'sliders', 'stores', 'rules')]],
+      ['系统', [{ name: '账号管理', icon: 'users', perm: 'users', go: () => openAccounts() }, A('角色权限', 'lock', 'users', 'accounts'),
+        { name: '操作日志', icon: 'list', perm: 'users', go: () => openAudit() }, A('助手记录', 'note', 'users', 'assistantLogs')]],
+    ];
+    const appGroups = computed(() => APPS.map(([name, items]) => ({ name, items: items.filter(x => can(x.perm)) })).filter(g => g.items.length));
+    const appIcon = (n) => Shouyin.icon(n);
 
     return {
+      appGroups, appIcon,
       user, lf, busy, saving, tab, sub, subTitle, toast, can, svg, yuan, wan, shortTime, thumb: Shouyin.thumb, dateText,
       stores, storeId, storeSheet, curStoreName, pickStore, locations, locId, locSheet, curLocName,
       dash, dashAlerts, todayDelta, revPeriod, rev, revRangeText, posPct, openRevenue, loadRevenue,

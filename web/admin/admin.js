@@ -59,33 +59,24 @@ const Products = {
       <el-button type="primary" @click="edit()">＋ 新增商品</el-button>
     </div>
     <div class="muted" style="margin:-2px 0 12px">共 <b style="color:var(--text)">{{rows.length}}</b> 个商品 · 在售 {{rows.filter(r => r.active).length}} · 仅门店 {{rows.filter(r => r.active && !r.online_visible).length}}</div>
-    <el-table :data="rows" @row-click="edit" row-class-name="clickable" class="prod-table">
-      <el-table-column label="商品" min-width="220"><template #default="{row}">
-        <div style="display:flex;align-items:center;gap:12px">
-          <div class="thumb"><img v-if="row.image" :src="thumb(row.image, 160)" loading="lazy"><span v-else><svg class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></span></div>
-          <div style="min-width:0"><div class="c-main">{{row.name}}</div>
-            <div class="c-sub">{{[row.code && '货号 ' + row.code, row.mnemonic && '助记码 ' + row.mnemonic, row.supplier_name].filter(Boolean).join(' · ') || '—'}}</div></div>
-        </div></template></el-table-column>
-      <el-table-column label="分类" min-width="110"><template #default="{row}">
-        <span v-for="n in (row.category_name || '').split('、').filter(Boolean)" :key="n" class="chip">{{n}}</span>
-        <span v-if="!row.category_name" class="muted">未分类</span></template></el-table-column>
-      <el-table-column label="规格与售价" min-width="340"><template #default="{row}">
-        <div v-if="showDeduct" class="spec-lines"><div v-for="s in row.skus.filter(x => x.active)" :key="s.id">{{s.name === '默认' ? '' : s.name}} <b>¥{{yuan(s.price)}}</b>
-          <span class="muted">{{ s.stock_item_name ? '扣 ' + s.stock_item_name + ' ×' + s.deduct_qty : '不扣库存' }}</span></div></div>
-        <div v-else class="skus"><span v-for="s in row.skus.filter(x => x.active)" :key="s.id" class="sku-chip" :class="{nostock: !s.stock_item_id}"
-          :title="s.stock_item_name ? '扣 ' + s.stock_item_name + ' −' + s.deduct_qty : '不扣库存'">{{s.name === '默认' ? '' : s.name + ' '}}<b>¥{{yuan(s.price)}}</b></span></div></template></el-table-column>
-      <el-table-column label="扫码点单" min-width="100"><template #default="{row}">
-        <el-tag v-if="!row.online_visible" type="info">不显示</el-tag>
-        <template v-else>
-          <el-tag>显示</el-tag>
-          <div class="c-sub">{{qtyText(row)}}</div>
-          <div class="c-sub" style="margin:0" v-if="row.area_limited">仅 {{row.area_ids.length}} 个区域</div></template></template></el-table-column>
-      <el-table-column label="状态" width="76"><template #default="{row}">
-        <el-tag v-if="!row.active" type="info" size="small">已下架</el-tag>
-        <el-tag v-else-if="!row.online_visible" type="warning" size="small">仅门店</el-tag>
-        <el-tag v-else type="success" size="small">在售</el-tag></template></el-table-column>
-      <el-table-column width="64" align="right"><template #default><a style="white-space:nowrap">编辑 ›</a></template></el-table-column>
-    </el-table>
+    <div class="plist">
+      <div v-for="row in rows" :key="row.id" class="plist-row" :class="{off: !row.active}" @click="edit(row)">
+        <div class="thumb plist-img"><img v-if="rowImage(row)" :src="thumb(rowImage(row), 160)" loading="lazy" alt=""><svg v-else class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></div>
+        <div class="plist-main">
+          <div class="plist-top"><span class="c-main">{{row.name}}</span>
+            <el-tag v-if="!row.active" type="info" size="small">已下架</el-tag>
+            <el-tag v-else-if="!row.online_visible" type="warning" size="small">仅门店</el-tag>
+            <el-tag v-else type="success" size="small">在售</el-tag></div>
+          <div class="c-sub">{{[row.category_name || '未分类', row.code && '货号 ' + row.code, row.supplier_name].filter(Boolean).join(' · ')}}<template v-if="row.online_visible && row.active && (qtyText(row) !== '不限数量' || row.area_limited)"> · 扫码{{qtyText(row) !== '不限数量' ? ' ' + qtyText(row) : ''}}{{row.area_limited ? ' 仅 ' + row.area_ids.length + ' 个区域' : ''}}</template></div>
+          <div v-if="showDeduct" class="spec-lines"><div v-for="s in row.skus.filter(x => x.active)" :key="s.id">{{s.name === '默认' ? '' : s.name}} <b>¥{{yuan(s.price)}}</b>
+            <span class="muted">{{ s.stock_item_name ? '扣 ' + s.stock_item_name + ' ×' + s.deduct_qty : '不扣库存' }}</span></div></div>
+          <div v-else class="skus"><span v-for="s in row.skus.filter(x => x.active)" :key="s.id" class="sku-chip" :class="{nostock: !s.stock_item_id}"
+            :title="s.stock_item_name ? '扣 ' + s.stock_item_name + ' −' + s.deduct_qty : '不扣库存'">{{s.name === '默认' ? '' : s.name + ' '}}<b>¥{{yuan(s.price)}}</b></span></div>
+        </div>
+        <span class="plist-chev">›</span>
+      </div>
+      <div v-if="!rows.length" class="muted" style="padding:32px 0;text-align:center">暂无商品</div>
+    </div>
 
     <el-dialog v-model="dlg" :title="form.id ? '编辑商品' : '新增商品'" width="900px" top="4vh">
       <el-form :model="form" label-width="110px">
@@ -204,7 +195,9 @@ const Products = {
     onMounted(load);
     const qtyText = (r) => [r.min_qty > 1 ? r.min_qty + ' 件起' : '', r.max_qty ? '限 ' + r.max_qty + ' 件' : ''].filter(Boolean).join('，') || '不限数量';
     const exp = async () => { try { await api.download('/api/products', { keyword: kw.value, category_id: cat.value, include_inactive: showOff.value }); } catch (e) { err(e); } };
-    return { exp, rows, kw, cat, showOff, showDeduct, dlg, form, saving, load, edit, addSku, save, catLabel, qtyText, yuan };
+    // 列表缩略图：商品图片，没有就用第一个有图的规格图片
+    const rowImage = (r) => r.image || ((r.skus || []).find(x => x.active && x.image) || {}).image || '';
+    return { exp, rows, kw, cat, showOff, showDeduct, dlg, form, saving, load, edit, addSku, save, catLabel, qtyText, yuan, rowImage };
   },
 };
 
@@ -1884,7 +1877,8 @@ const App = {
     <h1>这是门店账号</h1><p>{{user.display_name || user.username}} 没有后台权限，请到门店工作台收银和处理订单。</p>
     <el-button type="primary" size="large" @click="toStore">进入门店工作台</el-button>
     <div class="switch"><el-button link @click="logout">换个账号登录</el-button></div></div></div></div>
-  <div v-else class="layout">
+  <div v-else class="layout" :class="{'nav-open': navOpen}">
+    <div class="nav-mask" @click="navOpen = false"></div>
     <div class="aside">
       <div class="brand"><div>{{shop.name || '收银系统'}}</div></div>
       <label class="nav-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -1892,20 +1886,21 @@ const App = {
       <div class="nav">
         <template v-for="g in navGroups" :key="g">
           <div class="group">{{g}}</div>
-          <div v-for="m in navMenu.filter(x => x[4] === g)" :key="m[0]" class="item" :class="{on: tab === m[0]}" @click="tab = m[0]"><span class="ico" v-html="icon(m[5])"></span>{{m[1]}}</div>
+          <div v-for="m in navMenu.filter(x => x[4] === g)" :key="m[0]" class="item" :class="{on: tab === m[0]}" @click="tab = m[0]; navOpen = false"><span class="ico" v-html="icon(m[5])"></span>{{m[1]}}</div>
         </template>
         <div v-if="shop.address" class="shop">{{shop.address}}<template v-if="shop.phone"><br>电话 {{shop.phone}}</template></div>
       </div>
     </div>
     <div class="main">
       <div class="topbar">
+        <button type="button" class="nav-btn" aria-label="菜单" @click="navOpen = true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
         <div v-if="tab === 'dashboard'" class="title hello">经营概览<small>{{dateText}}</small></div>
         <div v-else class="title">{{cur[1]}}</div>
         <div class="who">
-          <a class="pill ghost" href="/web/m/"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg></span>手机管理</a>
-          <a class="pill" href="/web/store/"><span class="ico" v-html="icon('cart')"></span>门店工作台</a>
+          <a class="pill ghost" href="/web/m/?ui=m" title="手机版"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg></span><span class="txt">手机版</span></a>
+          <a class="pill" href="/web/store/" title="门店工作台"><span class="ico" v-html="icon('cart')"></span><span class="txt">门店工作台</span></a>
           <el-dropdown @command="c => c === 'pw' ? changePw() : logout()">
-            <span class="me"><span class="avatar">{{(user.display_name || user.username).slice(0,1)}}</span><span>{{user.display_name || user.username}}</span></span>
+            <span class="me"><span class="avatar">{{(user.display_name || user.username).slice(0,1)}}</span><span class="txt">{{user.display_name || user.username}}</span></span>
             <template #dropdown><el-dropdown-menu><el-dropdown-item disabled>{{user.role_name}}</el-dropdown-item><el-dropdown-item command="pw">修改密码</el-dropdown-item><el-dropdown-item command="out" divided>退出登录</el-dropdown-item></el-dropdown-menu></template>
           </el-dropdown></div>
       </div>
@@ -1916,7 +1911,11 @@ const App = {
     </div>
   </div>`,
   setup() {
-    const user = ref(null), lf = reactive({ username: '', password: '' }), busy = ref(false), tab = ref('dashboard'), ready = ref(false);
+    const user = ref(null), lf = reactive({ username: '', password: '' }), busy = ref(false), ready = ref(false), navOpen = ref(false);
+    // 当前页记在网址 # 后面：刷新不丢页，手机版“更多”可以直接打开某一页
+    const tab = ref(decodeURIComponent(location.hash.slice(1)) || 'dashboard');
+    watch(tab, k => { if (location.hash.slice(1) !== k) history.replaceState(null, '', '#' + k); });
+    window.addEventListener('hashchange', () => { const k = decodeURIComponent(location.hash.slice(1)); if (k && menu.value.find(m => m[0] === k)) tab.value = k; });
     const meta = reactive({ categories: [], suppliers: [], stockItems: [], stores: [], areas: [] });
     const menu = computed(() => user.value ? MENU.filter(m => user.value.is_admin && user.value.permissions.includes(m[2])) : []);
     const groups = computed(() => [...new Set(menu.value.map(m => m[4]))]);
@@ -1965,7 +1964,7 @@ const App = {
     };
     window.onUnauthorized = () => { user.value = null; ready.value = false; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await loadMeta(); } catch (e) {} } });
-    return { user, lf, busy, tab, menu, groups, cur, shop, navKw, navQ, navMenu, navGroups, navGo, greet, dateText, meta, ready, login, logout, changePw, toStore, contentEl, showTop, onScroll, toTop, viewProps, icon: Shouyin.icon };
+    return { user, lf, busy, tab, navOpen, menu, groups, cur, shop, navKw, navQ, navMenu, navGroups, navGo, greet, dateText, meta, ready, login, logout, changePw, toStore, contentEl, showTop, onScroll, toTop, viewProps, icon: Shouyin.icon };
   },
 };
 

@@ -94,3 +94,6 @@
 .ai-act.done .ai-act-st { color: #217F39; }
 .ai-act.failed .ai-act-st { color: #C2272B; }
 .ai-panel.touch .ai-act-btns button { height: 44px; padding: 0 20px; font-size: 16px; }
+
+/* 触屏：输入框字号不小于 16px，否则 iPhone 点输入框会自动放大页面且不缩回 */
+@media (pointer: coarse) { .ai-panel input, .ai-panel textarea { font-size: 16px !important; } }
