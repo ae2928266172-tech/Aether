@@ -1557,18 +1557,22 @@ const AssistantLogs = {
       <span class="muted">本月费用 ¥{{d.month_cost.toFixed(2)}} · 共 {{d.total}} 条 · 记录保留 90 天</span>
     </div>
     <el-table :data="d.items" size="small">
-      <el-table-column type="expand"><template #default="{row}"><div class="ai-log-answer" v-html="md(row.answer)"></div></template></el-table-column>
+      <el-table-column type="expand"><template #default="{row}"><div class="ai-log-answer"><div v-html="md(row.answer)"></div>
+        <div v-for="a in row.actions" :key="a.id" class="ai-act" :class="a.status"><div class="ai-act-title">{{a.title}}</div>
+          <ul><li v-for="(d, i) in a.detail" :key="i">{{d}}</li></ul>
+          <div class="ai-act-st">{{a.status_text}}<template v-if="a.result">：{{a.result}}</template><template v-if="a.done_at">（{{a.done_at}}）</template></div></div></div></template></el-table-column>
       <el-table-column prop="at" label="时间" width="160" />
       <el-table-column prop="user_name" label="提问人" width="110" />
       <el-table-column label="问题" min-width="260"><template #default="{row}"><span :style="row.ok ? '' : 'color:var(--danger)'">{{row.question}}</span></template></el-table-column>
-      <el-table-column label="查询" min-width="160"><template #default="{row}">{{row.tools.map(t => TOOL[t] || t).join('、') || '—'}}</template></el-table-column>
+      <el-table-column label="查询 / 操作" min-width="180"><template #default="{row}">{{row.tools.map(t => TOOL[t] || t).join('、') || '—'}}
+        <div v-for="a in row.actions" :key="a.id" class="c-sub">{{a.status_text}}：{{a.title}}</div></template></el-table-column>
       <el-table-column label="费用（元）" width="100" align="right"><template #default="{row}">{{row.cost.toFixed(4)}}</template></el-table-column>
     </el-table>
     <el-pagination v-if="d.total > 50" style="margin-top:12px" layout="prev, pager, next" :page-size="50" :total="d.total" :current-page="page" @current-change="load" />
   </div>`,
   setup() {
     const q = reactive({ range: null }), d = reactive({ items: [], total: 0, month_cost: 0 }), page = ref(1);
-    const TOOL = { revenue_summary: '营收', product_sales: '商品销量', stock_query: '库存', expiring_batches: '批次效期', low_stock: '低库存', find_orders: '订单', requisitions: '要货单', my_shift: '本班' };
+    const TOOL = { revenue_summary: '营收', product_sales: '商品销量', stock_query: '库存', expiring_batches: '批次效期', low_stock: '低库存', find_orders: '订单', requisitions: '要货单', my_shift: '本班', propose_stock_doc: '出入库单', propose_create_product: '新增商品', propose_set_price: '改价', propose_create_stock_item: '新建库存品' };
     const load = async (p) => {
       page.value = p || 1;
       try { Object.assign(d, await api.get('/api/assistant/logs', { begin: (q.range || [])[0], end: (q.range || [])[1], page: page.value })); } catch (e) { err(e); }
@@ -1845,7 +1849,7 @@ const MENU = [
   ['rules', '业务规则', 'stores', Rules, '门店', 'sliders', '扣库存时机、库存不够能否卖'],
   ['accounts', '账号与权限', 'users', Accounts, '系统', 'users', '角色权限、优惠上限、门店分配'],
   ['audit', '操作日志', 'users', Audit, '系统', 'list', '谁在什么时候改了价格、权限、库存，作废了什么单、退了什么款'],
-  ['assistantLogs', '智能助手记录', 'users', AssistantLogs, '系统', 'list', '谁问了什么、用了哪些查询、花了多少钱'],
+  ['assistantLogs', '智能助手记录', 'users', AssistantLogs, '系统', 'list', '谁问了什么、用了哪些查询、代办了哪些操作、花了多少钱'],
 ];
 
 const App = {

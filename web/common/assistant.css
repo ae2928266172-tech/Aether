@@ -77,3 +77,20 @@
 .ai-log-answer { padding: 4px 16px 10px 48px; line-height: 1.6; }
 .ai-log-answer p { margin: 0 0 6px; }
 .ai-log-answer ul, .ai-log-answer ol { margin: 0 0 6px; padding-left: 20px; }
+
+/* 待确认单 */
+.ai-act { margin-top: 8px; padding: 10px 12px; border-radius: 6px; background: #F7F8FA; box-shadow: inset 0 0 0 1px #E5E6EB; }
+.ai-act.pending { background: #FFF8EC; box-shadow: inset 0 0 0 1px #F5D9A8; }
+.ai-act.done { background: #EFF8F1; box-shadow: inset 0 0 0 1px #B9E0C2; }
+.ai-act.failed { background: #FFF2F2; box-shadow: inset 0 0 0 1px #F5C2C2; }
+.ai-act-title { font-weight: 600; margin-bottom: 4px; }
+.ai-act ul { margin: 0 0 8px; padding-left: 18px; font-size: 13px; }
+.ai-act-btns { display: flex; gap: 8px; }
+.ai-act-btns button { height: 32px; padding: 0 14px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px;
+  border: 1px solid var(--lenso-separator, rgba(0,0,0,.1)); background: #fff; color: var(--lenso-label-primary, #1D2129); }
+.ai-act-btns .ai-act-ok { border: 0; background: var(--lenso-tint, #0A7F79); color: #fff; }
+.ai-act-btns button:disabled { opacity: .6; cursor: default; }
+.ai-act-st { font-size: 13px; color: var(--lenso-label-secondary, #4E5969); }
+.ai-act.done .ai-act-st { color: #217F39; }
+.ai-act.failed .ai-act-st { color: #C2272B; }
+.ai-panel.touch .ai-act-btns button { height: 44px; padding: 0 20px; font-size: 16px; }

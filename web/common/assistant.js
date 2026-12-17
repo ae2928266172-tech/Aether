@@ -141,6 +141,7 @@
       if (state !== s) return;
       wait.classList.remove('pending');
       wait.innerHTML = markdown(r.answer) + (r.sources && r.sources.length ? '<div class="ai-src">数据来源：' + r.sources.map(escH).join('；') + '</div>' : '');
+      (r.actions || []).forEach(a => wait.appendChild(actionCard(a)));
       s.history.push({ role: 'user', content: text }, { role: 'assistant', content: r.answer });
       s.history = s.history.slice(-6);
       s.st.used_today += 1;
@@ -154,6 +155,30 @@
         s.body.scrollTop = s.body.scrollHeight;
       }
     }
+  }
+
+  // 待确认单：智能助手提出的新增商品、改价、出入库，点“确认执行”后服务器才执行
+  function actionCard(a) {
+    const box = el('div', 'ai-act');
+    const draw = (x) => {
+      const pending = x.status === 'pending';
+      box.className = 'ai-act ' + x.status;
+      box.innerHTML = '<div class="ai-act-title">' + escH(x.title) + '</div>' +
+        '<ul>' + (x.detail || []).map(d => '<li>' + escH(d) + '</li>').join('') + '</ul>' +
+        (pending ? '<div class="ai-act-btns"><button type="button" class="ai-act-ok">确认执行</button><button type="button" class="ai-act-no">取消</button></div>'
+          : '<div class="ai-act-st">' + escH(x.status_text) + (x.result ? '：' + escH(x.result) : '') + '</div>');
+      if (!pending) return;
+      const go = async (what, btn) => {
+        box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+        btn.textContent = what === 'confirm' ? '执行中…' : '取消中…';
+        try { draw(await window.Shouyin.api.post('/api/assistant/actions/' + x.id + '/' + what)); }
+        catch (e) { draw(Object.assign({}, x, { status: 'failed', status_text: '未执行', result: e.message || '出错了' })); }
+      };
+      box.querySelector('.ai-act-ok').addEventListener('click', (e) => go('confirm', e.target));
+      box.querySelector('.ai-act-no').addEventListener('click', (e) => go('cancel', e.target));
+    };
+    draw(a);
+    return box;
   }
 
   function unmount() {
