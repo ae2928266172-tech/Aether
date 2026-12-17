@@ -67,7 +67,7 @@
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', '智能助手');
     panel.innerHTML = `
-      <div class="ai-head"><span class="ai-title">智能助手</span><span class="ai-quota"></span>
+      <div class="ai-head"><span class="ai-title">智能助手</span><span class="ai-grow"></span>
         <button type="button" class="ai-icon ai-clear" title="清空对话">清空</button>
         <button type="button" class="ai-icon ai-close" aria-label="关闭">×</button></div>
       <div class="ai-body"></div>
@@ -87,13 +87,6 @@
     return true;
   }
 
-  function quota() {
-    const s = state;
-    if (!s) return;
-    const q = s.panel.querySelector('.ai-quota');
-    q.textContent = s.st.daily_limit ? `今天还可问 ${Math.max(0, s.st.daily_limit - s.st.used_today)} 次` : '';
-  }
-
   function welcome() {
     const s = state;
     s.body.innerHTML = '';
@@ -103,8 +96,6 @@
     } else if (s.st.over_budget) {
       s.body.appendChild(el('div', 'ai-note', '本月费用已到上限，智能助手暂停使用。可在后台“业务规则”里调整上限。'));
       s.input.disabled = true;
-    } else {
-      s.body.appendChild(el('div', 'ai-note', '可以问经营数据和系统操作。只能查到你的账号本来能看的数据，不会修改任何数据。'));
     }
     const sug = el('div', 'ai-sugs');
     (s.st.suggestions || []).forEach(t => {
@@ -114,7 +105,6 @@
       sug.appendChild(b);
     });
     s.body.appendChild(sug);
-    quota();
   }
 
   function toggle(open) {
@@ -160,7 +150,7 @@
       wait.textContent = e.message || '出错了，请稍后再试';
     } finally {
       if (state === s) {
-        s.busy = false; send.disabled = false; quota();
+        s.busy = false; send.disabled = false;
         s.body.scrollTop = s.body.scrollHeight;
       }
     }

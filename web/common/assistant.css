@@ -23,7 +23,7 @@
 .ai-panel.open { display: flex; }
 .ai-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 16px; border-bottom: 1px solid var(--lenso-separator-soft, rgba(0,0,0,.06)); }
 .ai-title { font-weight: 600; font-size: 15px; }
-.ai-quota { flex: 1; color: var(--lenso-label-tertiary, #86909C); font-size: 12px; }
+.ai-grow { flex: 1; }
 .ai-icon { border: 0; background: none; cursor: pointer; color: var(--lenso-label-secondary, #4E5969); font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; }
 .ai-icon:hover { background: var(--lenso-fill-quaternary, rgba(116,116,128,.08)); }
 .ai-close { font-size: 20px; line-height: 1; }
