@@ -40,7 +40,7 @@ const App = {
         <button type="button" class="m-btn pri block" :disabled="busy" @click="login">{{busy ? '正在登录…' : '登录'}}</button>
         <div style="display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-top:4px">
           <a href="/web/store/" style="color:var(--primary)">门店收银台</a>
-          <a href="/web/admin/" style="color:var(--primary)">电脑版后台</a>
+          <a href="/web/admin/?ui=pc" style="color:var(--primary)">电脑版后台</a>
         </div>
       </div>
     </div>
@@ -368,6 +368,16 @@ const App = {
           </button>
         </div>
 
+        <template v-for="g in fullGroups" :key="g[0]">
+          <div class="m-sectitle">{{g[0]}}</div>
+          <div class="m-list">
+            <a v-for="x in g[1]" :key="x[0]" class="m-item" :href="'/web/admin/#' + x[0]">
+              <span class="m-item-main"><span class="m-name">{{x[1]}}</span></span>
+              <span class="m-chev">›</span>
+            </a>
+          </div>
+        </template>
+
         <div class="m-sectitle">账号与入口</div>
         <div class="m-list">
           <button v-if="can('users')" type="button" class="m-item" @click="openAccounts">
@@ -382,7 +392,7 @@ const App = {
             <span class="m-item-main"><span class="m-name">进入门店收银台</span></span>
             <span class="m-chev">›</span>
           </a>
-          <a class="m-item" href="/web/admin/">
+          <a class="m-item" href="/web/admin/?ui=pc">
             <span class="m-item-main"><span class="m-name">切到电脑版后台</span></span>
             <span class="m-chev">›</span>
           </a>
@@ -729,8 +739,19 @@ const App = {
     const logout = () => { if (!confirm('确定退出登录？')) return; api.setToken(''); user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     window.onUnauthorized = () => { user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await afterLogin(); } catch (e) {} } });
+    // 电脑版后台的其余页面（手机版已有的看板、交班、销售核对、操作日志不重复列），按权限显示；点开是后台对应页的手机排版
+    const FULL = [
+      ['商品资料', [['products', '商品档案', 'catalog'], ['categories', '商品分类', 'catalog'], ['stockItems', '库存品', 'catalog'], ['suppliers', '供应商', 'catalog']]],
+      ['经营', [['orders', '订单管理', 'reports'], ['revenue', '营收报表', 'reports'], ['dailyFinance', '收款对账', 'reports'], ['monthlyFinance', '供应商月结', 'reports']]],
+      ['库存', [['inventory', '库存总览', 'inventory'], ['stockIn', '入库 / 出库', 'inventory'], ['stockCount', '盘点', 'inventory'], ['requests', '要货与调拨', 'inventory'],
+        ['batches', '批次 / 有效期', 'inventory'], ['docs', '单据与台账', 'inventory']]],
+      ['门店设置', [['stores', '门店与区域', 'stores'], ['receipt', '小票设置', 'receipt_config'], ['rules', '业务规则', 'stores']]],
+      ['系统', [['accounts', '账号与权限', 'users'], ['assistantLogs', '智能助手记录', 'users']]],
+    ];
+    const fullGroups = computed(() => FULL.map(g => [g[0], g[1].filter(x => can(x[2]))]).filter(g => g[1].length));
 
     return {
+      fullGroups,
       user, lf, busy, saving, tab, sub, subTitle, toast, can, svg, yuan, wan, shortTime, thumb: Shouyin.thumb, dateText,
       stores, storeId, storeSheet, curStoreName, pickStore, locations, locId, locSheet, curLocName,
       dash, dashAlerts, todayDelta, revPeriod, rev, revRangeText, posPct, openRevenue, loadRevenue,
