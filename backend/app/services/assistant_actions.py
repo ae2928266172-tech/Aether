@@ -105,7 +105,7 @@ def p_stock_doc(db: Session, user: User, a: dict) -> dict:
     if kind == "transfer" and frm.id == to.id:
         raise Bad("调出和调入不能是同一个地点")
     supplier = None
-    if kind == "in" and a.get("supplier"):
+    if (kind == "in" or (kind == "out" and a.get("reason") == "退供应商")) and a.get("supplier"):
         supplier = _find(list(db.scalars(select(Supplier).where(Supplier.active.is_(True)))), a["supplier"], "供应商")
     reason = ""
     if kind == "out":

@@ -95,3 +95,18 @@ def test_mobile_count_detects_change_and_preserves_zero(admin, world):
     doc = admin.post("/api/stock-docs",body)
     assert doc["lines"][0]["diff"] == -100
     assert admin.post("/api/stock-docs",body)["id"] == doc["id"]
+
+
+def test_return_only_deducts_actual_supplier(admin, world):
+    first, wh, sid = world["sup"]["id"], world["wh"]["id"], world["cup"]["id"]
+    second = admin.post("/api/suppliers", {"name":"实际供货商"})["id"]
+    for supplier in (first, second):
+        admin.post("/api/stock-docs", {"kind":"in", "supplier_id":supplier, "to_location_id":wh,
+            "lines":[{"stock_item_id":sid,"qty":5}]})
+    body = {"kind":"out","reason":"退供应商","from_location_id":wh,"lines":[{"stock_item_id":sid,"qty":3}]}
+    admin.post("/api/stock-docs",body,expect=400)
+    body["supplier_id"] = second
+    admin.post("/api/stock-docs",body)
+    admin.post("/api/stock-docs",body,expect=409)
+    rows = admin.get("/api/stock-batches", location_id=wh,stock_item_id=sid)
+    assert {r["supplier_id"]:r["qty"] for r in rows} == {first:5,second:2}

@@ -151,6 +151,26 @@ def _expired_qty(db: Session, location_id: int, stock_item_id: int) -> Decimal:
         StockBatch.expiry_date < now().date())) or 0)
 
 
+def supplier_return(db, location_id, sid, qty, supplier_id):
+    """只退给实际供应商。没有任何来源记录的旧库存保留原处理方式。"""
+    known = select(StockBatch).where(StockBatch.location_id == location_id,
+        StockBatch.stock_item_id == sid, StockBatch.qty > 0, StockBatch.supplier_id.is_not(None))
+    batches = list(db.scalars(known.order_by(*_batch_sort()).with_for_update(of=StockBatch)))
+    if not batches:
+        return None
+    if not supplier_id:
+        raise HTTPException(400, "库存有实际供货批次，退供时请选择供应商")
+    result = []
+    for batch in batches:
+        if batch.supplier_id == supplier_id:
+            take = min(qty, batch.qty)
+            result.append((batch, -take))
+            qty -= take
+            if not qty:
+                return result
+    raise HTTPException(409, "该供应商可退批次数量不足，请核实来源，未扣其他供应商库存")
+
+
 def _consume_fifo(db: Session, mv: StockMove, need: Decimal, skip_expired: bool = False):
     db.flush()
     q = select(StockBatch).where(
@@ -420,7 +440,11 @@ def create_doc(db: Session, *, kind: str, lines: list[dict], user_id: int | None
                 if not b or b.location_id != from_location_id or b.stock_item_id != sid or D(b.qty) < q:
                     raise HTTPException(400, "批次不存在或剩余数量不足，请刷新后重试")
                 line.batch_no, line.production_date, line.expiry_date = b.batch_no, b.production_date, b.expiry_date
+                if reason == "退供应商" and b.supplier_id and b.supplier_id != supplier_id:
+                    raise HTTPException(409, "批次实际供应商与退货对象不一致")
                 alloc = [(b, -q)]
+            elif reason == "退供应商":
+                alloc = supplier_return(db, from_location_id, sid, q, supplier_id)
             change_stock(db, location_id=from_location_id, stock_item_id=sid, qty=-q, kind="out",
                          doc_id=doc.id, user_id=user_id, allow_negative=allow_negative, alloc=alloc)
         elif kind == "transfer":
