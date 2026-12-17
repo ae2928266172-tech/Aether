@@ -33,9 +33,11 @@ def _fen(v, label: str) -> int:
         d = Decimal(str(v))
     except (InvalidOperation, ValueError):
         raise Bad(f"{label}不是数字：{v}")
-    if d < 0:
-        raise Bad(f"{label}不能是负数")
-    return int((d * 100).quantize(Decimal(1)))
+    if not d.is_finite() or d < 0 or d > Decimal("21474836.47"):
+        raise Bad(f"{label}超出范围")
+    if d != d.quantize(Decimal("0.01")):
+        raise Bad(f"{label}最多 2 位小数，请确认金额")
+    return int(d * 100)
 
 
 def _qty(v, label: str, allow_zero=False) -> Decimal:
@@ -43,6 +45,8 @@ def _qty(v, label: str, allow_zero=False) -> Decimal:
         d = Decimal(str(v))
     except (InvalidOperation, ValueError):
         raise Bad(f"{label}不是数字：{v}")
+    if not d.is_finite() or d >= Decimal("100000000000"):
+        raise Bad(f"{label}超出库存数量范围")
     if d < 0 or (d == 0 and not allow_zero):
         raise Bad(f"{label}要大于 0")
     if d != d.quantize(Decimal("0.001")):
@@ -379,7 +383,9 @@ def execute(db: Session, user: User, r: AssistantAction) -> str:
     elif r.kind == "set_price":
         from ..models import Sku
         prod = db.get(Product, p["product_id"])
-        s = db.get(Sku, p["sku_id"], with_for_update=True, populate_existing=True)
+        # SKU 默认会外连接可选库存品，PostgreSQL 仅对规格行加锁。
+        s = db.scalar(select(Sku).where(Sku.id == p["sku_id"]).with_for_update(of=Sku)
+                      .execution_options(populate_existing=True))
         if not prod or not prod.active or not s or not s.active or s.product_id != prod.id:
             raise HTTPException(400, "商品或规格已不存在")
         if s.price != p["old_price"]:

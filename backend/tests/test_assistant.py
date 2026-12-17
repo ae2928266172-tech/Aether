@@ -379,3 +379,28 @@ def test_fulfilled_request_and_no_transaction_during_model(admin, world, fake, m
             monkeypatch.setattr(svc, "call_model", check)
             svc.ask(db, user, "已调拨", None, [])
             assert "已调拨" in model.tool_results[0]
+
+
+def test_assistant_price_and_quantity_precision(admin, world, fake):
+    for price in ("0.001", "NaN", "21474836.48"):
+        fake(("propose_set_price", {"product": "杯装水", "sku": "小份", "price": price}))
+        assert not admin.post("/api/assistant/ask", {"question": "改价"})["actions"]
+    for qty in (0, "Infinity", "0.0001"):
+        fake(("propose_create_product", {"name": "错扣减", "skus": [{"price": 1, "deduct_qty": qty}]}))
+        assert not admin.post("/api/assistant/ask", {"question": "新增"})["actions"]
+
+
+def test_price_lock_targets_sku_only(admin, world, fake, monkeypatch):
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.orm import Session
+    fake(("propose_set_price", {"product": "杯装水", "sku": "小份", "price": 11}))
+    [a] = admin.post("/api/assistant/ask", {"question": "改价"})["actions"]
+    sql = []
+    scalar = Session.scalar
+    def capture(self, statement, *args, **kwargs):
+        if getattr(statement, "is_select", False):
+            sql.append(str(statement.compile(dialect=postgresql.dialect())))
+        return scalar(self, statement, *args, **kwargs)
+    monkeypatch.setattr(Session, "scalar", capture)
+    assert admin.post(f"/api/assistant/actions/{a['id']}/confirm")["status"] == "done"
+    assert any("FOR UPDATE OF skus" in stmt for stmt in sql)
