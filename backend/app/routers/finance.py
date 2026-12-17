@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit
 from ..db import get_db, now, SessionLocal
-from ..models import Refund, RefundIntent, DailyReview, ReviewNote, ChannelBill, Order, Payment, PayRefundTxn, PayTxn, Shift, User
+from ..models import OrderItem, StockDoc, StockDocLine, StockItem, Refund, RefundIntent, DailyReview, ReviewNote, ChannelBill, Order, Payment, PayRefundTxn, PayTxn, Shift, User
 from ..security import require
 from ..services import pay
 from ..services.pay import bills
@@ -91,7 +91,7 @@ class Note(BaseModel):
 
 @router.put("/daily/{day}/notes/{key}")
 def annotate(day: date, key: str, body: Note, db: Session = Depends(get_db), user: User = Depends(manager)):
-    issue = next((i for i in reconcile(day, db)["issues"] if i["key"] == key), None)
+    issue = next((i for i in reconcile(day, db, exceptions=True)["issues"] if i["key"] == key), None)
     if not issue or not body.note.strip():
         raise HTTPException(409, "请刷新核查记录并填写处理情况")
     values = {"operator": user.display_name or user.username, "note": body.note.strip(), "updated": now()}
@@ -118,7 +118,39 @@ def upload(provider: str, day: date, file: UploadFile, db: Session = Depends(get
     return {"ok": True}
 
 
-def reconcile(day: date, db: Session, export: bool = False):
+@router.get("/exceptions")
+def exception_list(day: date, db: Session = Depends(get_db), _: User = Depends(manager)):
+    return reconcile(day, db, exceptions=True)["issues"]
+
+
+def add_exceptions(db, issues, start, end):
+    # 两笔同款同额也可能是正常销售，仅提示复核，绝不自动退款。
+    q = select(Order.id, Order.no, Order.paid_at, Order.store_id, Order.payable_amount,
+               OrderItem.sku_id, OrderItem.qty).join(OrderItem, Order.id == OrderItem.order_id).where(
+        Order.source == "pos", Order.paid_at >= start - timedelta(minutes=2), Order.paid_at < end,
+        Order.payable_amount > 0, OrderItem.added_at.is_(None)).order_by(Order.paid_at, Order.id)
+    baskets = defaultdict(lambda: defaultdict(int))
+    for oid, no, paid, store, amount, sku, qty in db.execute(q):
+        baskets[(oid, no, paid, store, amount)][sku] += qty
+    previous = {}
+    for (_, no, paid, store, amount), items in baskets.items():
+        key = store, amount, tuple(sorted(items.items()))
+        if paid >= start and key in previous and paid - previous[key][0] <= timedelta(minutes=2):
+            issues.append({"no": no, "store_id": store, "amount": amount,
+                           "reason": "疑似重复收款，两分钟内同款同额，核对 " + previous[key][1]})
+        previous[key] = paid, no
+    q = select(StockDoc.no, StockItem.name, StockDoc.to_location_id, StockDocLine.id,
+               StockDocLine.qty, StockDocLine.book_qty).join_from(
+        StockDoc, StockDocLine, StockDoc.id == StockDocLine.doc_id).join(
+        StockItem, StockItem.id == StockDocLine.stock_item_id).where(
+        StockDoc.kind == "adjust", StockDoc.voided_at.is_(None), StockDoc.created_at >= start,
+        StockDoc.created_at < end, StockDocLine.qty != StockDocLine.book_qty)
+    for no, name, loc, lid, actual, book in db.execute(q):
+        issues.append({"no": no, "store_id": None, "line_id": lid, "amount": None,
+                       "reason": f"库存差异 · 地点 {loc} · {name} 账面 {book:g}，实盘 {actual:g}"})
+
+
+def reconcile(day: date, db: Session, export: bool = False, exceptions: bool = False):
     start = datetime.combine(day, time.min)
     end = start + timedelta(days=1)
     def during(col):
@@ -194,6 +226,8 @@ def reconcile(day: date, db: Session, export: bool = False):
         if r["status"] != "一致":
             issues.append({"provider": r["provider"], "no": r["no"], "store_id": r["store_id"], "reason": r["status"],
                            "amount": (r["amount"] or 0) - (r["channel"] or 0) if r["status"] != "未取得账单" else None})
+    if exceptions:
+        add_exceptions(db, issues, start, end)
     notes = {n.key: n for n in db.scalars(select(ReviewNote).where(ReviewNote.day == day))}
     for issue in issues:
         key = hashlib.sha256(f"{day}|{sorted(issue.items())}".encode()).hexdigest()

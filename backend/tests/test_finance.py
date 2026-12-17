@@ -202,3 +202,19 @@ def test_month_lock_freezes_filtered_and_export(admin, world, monkeypatch):
     assert admin.get(url, supplier_id=sup)["priced_total"] == 110
     assert admin.get(url, supplier_id=sup+1000)["priced_total"] == 0
     assert admin.get(url, export=True).content.startswith(b"PK")
+
+
+def test_exception_center(admin, world):
+    w, day = world, now().date().isoformat()
+    url = "/api/finance/exceptions"
+    w["clerk"].get(url, day=day, expect=403)
+    for _ in range(2):
+        w["clerk"].post("/api/pos/checkout", {"store_id": w["s1"]["id"],
+            "lines": [{"sku_id": w["big"]["id"], "qty": 1}], "payments": [{"method":"cash", "amount":1800}]})
+    admin.post("/api/stock-docs", {"kind":"adjust", "to_location_id":w["s1"]["location_id"],
+               "lines":[{"stock_item_id": w["cup"]["id"], "qty": 93}]})
+    issues = admin.get(url, day=day)
+    assert any("库存差异" in i["reason"] for i in issues)
+    row, = [i for i in issues if "疑似重复" in i["reason"]]
+    admin.put(f"/api/finance/daily/{day}/notes/{row['key']}", {"note":"两笔销售已核对"})
+    assert any("已核对" in i["note"] for i in admin.get(url, day=day))
