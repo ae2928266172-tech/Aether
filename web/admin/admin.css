@@ -506,3 +506,26 @@ a { color: var(--primary-text); }
 @media (pointer: coarse) {
   input, textarea, select, .el-input__inner, .el-textarea__inner { font-size: 16px !important; }
 }
+
+/* 商品档案列表：每个商品一行，不横向滚动；电脑、手机同一套 */
+.plist { border-top: 1px solid var(--border); }
+.plist-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.plist-row:hover { background: var(--hover); }
+.plist-row.off { opacity: .6; }
+.plist-img { width: 48px; height: 48px; flex-shrink: 0; }
+.plist-img .ph { width: 24px; height: 24px; color: #A9AEB8; }
+.plist-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.plist-top { display: flex; align-items: center; gap: 8px; }
+.plist-top .c-main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plist-top .el-tag { flex-shrink: 0; }
+.plist-main .c-sub { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plist-main .skus { gap: 4px; }
+.plist-main .sku-chip { padding: 0 7px; font-size: 12px; }
+.plist-chev { color: var(--muted); font-size: 18px; flex-shrink: 0; }
+@media (max-width: 760px) {
+  .plist-row { gap: 10px; padding: 10px 0; align-items: flex-start; }
+  .plist-img { width: 44px; height: 44px; }
+  .plist-chev { display: none; }
+  .content .toolbar > .el-input { width: 100% !important; }
+  .content .toolbar .grow { display: none; }
+}
