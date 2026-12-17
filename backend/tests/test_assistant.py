@@ -360,3 +360,22 @@ def test_assistant_rollback_product_and_stock(admin, world, fake, monkeypatch):
     monkeypatch.setattr(catalog, "_apply_product", fail)
     assert admin.post(f"/api/assistant/actions/{a['id']}/confirm")["status"] == "failed"
     assert all(i["name"] != "回滚测试" for i in admin.get("/api/stock-items"))
+
+
+def test_fulfilled_request_and_no_transaction_during_model(admin, world, fake, monkeypatch):
+    from app.models import User
+    w = world
+    lines = [{"stock_item_id": w["cup"]["id"], "qty": 2}]
+    req = w["clerk"].post(f"/api/stores/{w['s1']['id']}/requisitions", {"lines": lines, "request_id": "req"})
+    admin.post(f"/api/requisitions/{req['id']}/fulfill", {"lines": lines,
+               "from_location_id": w["wh"]["id"], "request_id": "sent"})
+    for status in ("done", "fulfilled"):
+        model = fake(("requisitions", {"status": status}))
+        with dbmod.SessionLocal() as db:
+            user = db.query(User).order_by(User.id).first()
+            def check(messages, tools):
+                assert not db.in_transaction()
+                return model(messages, tools)
+            monkeypatch.setattr(svc, "call_model", check)
+            svc.ask(db, user, "已调拨", None, [])
+            assert "已调拨" in model.tool_results[0]

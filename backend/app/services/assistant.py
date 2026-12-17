@@ -340,7 +340,12 @@ def t_orders(db: Session, user: User, args: dict, ctx: dict):
 
 def t_requisitions(db: Session, user: User, args: dict, ctx: dict):
     from ..routers.requisitions import list_reqs
-    status = args.get("status") if args.get("status") in ("pending", "fulfilled", "rejected", "cancelled") else None
+    from ..routers.requisitions import STATUS_TEXT
+    status = args.get("status")
+    if status == "fulfilled":  # 兼容旧工具名称
+        status = "done"
+    if status and status not in STATUS_TEXT:
+        raise ValueError("未知要货状态")
     stores = visible_stores(db, user)
     store = _pick(stores, args.get("store"), "门店")
     if has_perm(user, "inventory"):
@@ -412,7 +417,7 @@ TOOLS = {
         "refunded": {"type": "boolean", "description": "只看有退款的"},
         "limit": {"type": "integer", "description": "列出几单，默认 10，最多 30"}}),
     "requisitions": (t_requisitions, "查门店要货申请及处理情况。", {
-        "status": {"type": "string", "enum": ["pending", "fulfilled", "rejected", "cancelled"]},
+        "status": {"type": "string", "enum": ["pending", "done", "rejected", "cancelled"]},
         "store": {"type": "string", "description": "门店名称"}}),
     "my_shift": (t_shift, "查提问人自己当前班次的收款和钱箱现金。", {
         "store": {"type": "string", "description": "门店名称，不填为当前门店"}}),
@@ -559,8 +564,8 @@ def ask(db: Session, user: User, question: str, store_id: int | None = None, his
     ctx = {"store_id": store_id}
     messages = [{"role": "system", "content": system_prompt(db, user, ctx)}] + _history(history) + \
                [{"role": "user", "content": question}]
-    db.rollback()  # 调 DeepSeek 期间不占数据库事务
     specs = tool_specs(user)
+    db.rollback()  # 先读权限，等待模型时释放数据库连接
     used, sources = [], []
     usage = {"in": 0, "out": 0, "cost": 0}
     t = now()

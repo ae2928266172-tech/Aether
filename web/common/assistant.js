@@ -38,7 +38,7 @@
       const h = l.match(/^#{1,4}\s+(.*)$/);
       if (h) { out.push('<p class="ai-h">' + inline(h[1]) + '</p>'); i++; continue; }
       if (!l.trim()) { i++; continue; }
-      const para = [];
+      const para = [inline(lines[i++])];  // 不完整的表格行也必须前进
       while (i < lines.length && lines[i].trim() && !/^\s*([-*•]|\d+[.、])\s+/.test(lines[i]) && !/^\s*\|/.test(lines[i]) && !/^#{1,4}\s/.test(lines[i])) para.push(inline(lines[i++]));
       out.push('<p>' + para.join('<br>') + '</p>');
     }
@@ -167,12 +167,22 @@
         '<ul>' + (x.detail || []).map(d => '<li>' + escH(d) + '</li>').join('') + '</ul>' +
         (pending ? '<div class="ai-act-btns"><button type="button" class="ai-act-ok">确认执行</button><button type="button" class="ai-act-no">取消</button></div>'
           : '<div class="ai-act-st">' + escH(x.status_text) + (x.result ? '：' + escH(x.result) : '') + '</div>');
+      if (x.status === 'unknown' || x.status === 'running') {
+        const check = el('button', 'ai-act-ok', '查询原操作');
+        check.type = 'button';
+        check.onclick = async () => {
+          check.disabled = true;
+          try { draw(await window.Shouyin.api.get('/api/assistant/actions/' + x.id)); }
+          catch (e) { check.disabled = false; check.textContent = '查询失败，重新查询'; }
+        };
+        box.appendChild(check);
+      }
       if (!pending) return;
       const go = async (what, btn) => {
         box.querySelectorAll('button').forEach(b => { b.disabled = true; });
         btn.textContent = what === 'confirm' ? '执行中…' : '取消中…';
         try { draw(await window.Shouyin.api.post('/api/assistant/actions/' + x.id + '/' + what)); }
-        catch (e) { draw(Object.assign({}, x, { status: 'failed', status_text: '未执行', result: e.message || '出错了' })); }
+        catch (e) { draw(Object.assign({}, x, { status: 'unknown', status_text: '结果待核实，请勿重复操作', result: e.message || '' })); }
       };
       box.querySelector('.ai-act-ok').addEventListener('click', (e) => go('confirm', e.target));
       box.querySelector('.ai-act-no').addEventListener('click', (e) => go('cancel', e.target));
