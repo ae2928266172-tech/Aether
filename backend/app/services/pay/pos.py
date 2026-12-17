@@ -29,11 +29,11 @@ def checkout_lock(db, key):
     return db.get(CheckoutLock, key, with_for_update=True)
 
 
-def guard(db: Session, key: str | None, attempt: str | None = None):
+def guard(db: Session, key: str | None, attempt: str | None = None, *, recovering=False):
     if not key:
         return
     row = checkout_lock(db, key)
-    if attempt and attempt in (row.retired or []):
+    if not recovering and (attempt or key) in (row.retired or []):
         raise HTTPException(409, "该次收款已撤销，请重新发起")
     if attempt and row.attempt != attempt and db.scalar(select(Order.id).where(Order.request_id == key)):
         raise HTTPException(409, "本次结算已经开单，请核对原单")

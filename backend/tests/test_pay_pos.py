@@ -292,3 +292,17 @@ def test_recover_does_not_create_second_trade(world, gws):
     api.post("/api/pay/pos/start", dict(data, auth_code=WX_OK,
         lines=[{"sku_id": w["small"]["id"], "qty": 2}]), expect=409)
     assert len(gws["wechat"].trades) == 1
+
+
+def test_manual_recover_seals_missing_sale_and_returns_existing(admin, world):
+    clerk = world["clerk"]
+    sale = {"store_id": world["s1"]["id"], "lines": [{"sku_id": world["small"]["id"], "qty": 2}],
+            "payments": [{"method": "cash", "amount": 2000}]}
+    def recover(key):
+        return clerk.post("/api/pay/pos/recover", {"store_id": sale["store_id"], "manual": True,
+                          "request_id": key, "checkout_id": key})
+    assert recover("expired")["status"] == "closed"
+    clerk.post("/api/pos/checkout", dict(sale, request_id="expired"), expect=409)
+    order = clerk.post("/api/pos/checkout", dict(sale, request_id="sale1"))
+    assert recover("sale1")["order"]["id"] == order["id"]
+    assert cups(admin, world) == 98

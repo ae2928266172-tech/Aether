@@ -108,7 +108,7 @@ const PickDialog = {
 // 优惠（打折 / 调低应收）+ 收款，收银和订单收款共用
 const PayDialog = {
   // storeId + onOnline：收银时传，微信 / 支付宝开通后走在线收款（付成功才开单），onOnline 收到开好的订单
-  props: ['modelValue', 'user', 'lines', 'title', 'onPay', 'storeId', 'onOnline', 'remark', 'checkoutId'],
+  props: ['modelValue', 'user', 'lines', 'title', 'onPay', 'storeId', 'onOnline', 'remark', 'checkoutId', 'saveAttempt', 'clearAttempt'],
   emits: ['update:modelValue'],
   template: `
   <el-dialog :model-value="modelValue" :before-close="closeDlg" :close-on-click-modal="false" :close-on-press-escape="!locked" :title="title || '收款'" width="min(900px, 96vw)" class="paybox" @open="reset" @opened="focusReceived">
@@ -185,11 +185,12 @@ const PayDialog = {
       polling++;
       attempt = '';
       if (t.status === 'paid') {
-        if (!t.order) { ol.msg = t.message || '已收款但开单失败，请联系管理员'; ol.txn = null; return ElMessage.error({ message: ol.msg, duration: 0, showClose: true }); }
+        if (!t.order) { olReset(); return props.onOnline(null, t); }
         const p = { payments: [{ method: t.provider, amount: t.amount }], change: 0, received: t.amount };
         olReset();
         return props.onOnline(t.order, p);
       }
+      props.clearAttempt();
       ol.msg = (t.status === 'closed' ? '交易已关闭' : '付款失败') + (t.message ? '：' + t.message : '') + '，可以重扫或换方式';
       ol.txn = null; ol.qr = ''; ol.code = ''; focusCode();
     };
@@ -226,7 +227,11 @@ const PayDialog = {
       ol.busy = true; ol.msg = '';
       try {
         if (!(await settle())) { ol.msg = qErr.value || '金额还没算好，请稍等'; return; }
-        if (!attempt) attempt = rid();
+        if (!attempt) {
+          const id = rid();
+          props.saveAttempt(id, false);
+          attempt = id;
+        }
         const t = await api.post('/api/pay/pos/start', { store_id: props.storeId, lines: props.lines, discount_rate: q.discount_rate, payable: q.payable_amount, remark: props.remark || '',
           auth_code: kind === 'code' ? code : '', provider: kind === 'qr' ? method.value : '', request_id: attempt, checkout_id: props.checkoutId });
         await resumeTxn(t);
@@ -245,7 +250,7 @@ const PayDialog = {
       try {
         const t = await api.post('/api/pay/pos/txns/' + ol.txn.id + '/close');
         if (t.status === 'paid') { await olDone(t); return false; }
-        olReset(); focusCode(); return true;
+        props.clearAttempt(); olReset(); focusCode(); return true;
       } catch (e) { err(e); poll(++polling); return false; } finally { ol.busy = false; }
     };
     const mockPay = () => api.post('/api/pay/mock/' + ol.txn.out_no + '/pay').catch(err);
@@ -349,7 +354,7 @@ const PayDialog = {
       }
     };
     onMounted(() => window.addEventListener('keydown', onKey, true));
-    onUnmounted(() => window.removeEventListener('keydown', onKey, true));
+    onUnmounted(() => { polling++; window.removeEventListener('keydown', onKey, true); });
     return { q, qErr, rate, rateInput, payableInput, method, received, busy, canDiscount, canAdjust, limitText, quote, reset, roundDown, change, quick, submit, yuan, methods: METHODS,
       receivedRef, rateRef, payableRef, focusReceived, quoting, field, pickField, applyRate, PAD, padPress,
       locked, recover, chan, online, ol, codeRef, startOnline, cancelOnline, mockPay, closeDlg };
@@ -430,7 +435,13 @@ const Pos = {
       <div class="chips"><button v-for="t in ['送到病房', '自取', '加急', '已电话确认']" :key="t" type="button" class="chip" @click="remark = remark ? remark + '，' + t : t">{{t}}</button></div>
       <template #footer><el-button size="large" @click="remark = ''; remarkDlg = false">清除备注</el-button><el-button size="large" type="primary" @click="remarkDlg = false">完成</el-button></template>
     </el-dialog>
-    <pay-dialog v-model="payDlg" :user="user" :lines="lines" :store-id="storeId" :remark="remark" @pay="pay" :checkout-id="checkoutId" @online="paidOnline" />
+    <el-dialog :model-value="!!recovery" title="核对上次收款" :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false" width="min(480px,95vw)">
+      <p>{{recoveryMsg}}</p>
+      <el-button type="primary" :loading="checking" @click="lookup(false)">查询原交易</el-button>
+      <el-button v-if="pendingTid" :disabled="checking" @click="lookup(true)">撤销未付款交易</el-button>
+      <el-button v-if="unposted" @click="acknowledge">已记录异常，清空购物车</el-button>
+    </el-dialog>
+    <pay-dialog v-model="payDlg" :user="user" :save-attempt="saveAttempt" :clear-attempt="clearAttempt" :lines="lines" :store-id="storeId" :remark="remark" @pay="pay" :checkout-id="checkoutId" @online="paidOnline" />
     <pick-dialog v-model="scanDlg" :matches="scanMatches" shortcuts @pick="add" />
     <el-dialog v-model="heldDlg" width="min(960px, 94vw)" class="held-dlg">
       <template #header><span class="pick-title">挂单</span><span class="muted pick-tip">共 {{held.length}} 单</span></template>
@@ -462,13 +473,34 @@ const Pos = {
   </div>`,
   setup(props) {
     const products = ref([]), cats = ref([]), cat = ref(null), scanText = ref(''), cart = ref([]), remark = ref('');
-    // 当前购物车存在本标签页（sessionStorage）：点“同步”刷新到新版本、或误按 F5 刷新后，购物车还在
-    const cartKey = 'shouyin_cart_' + props.storeId;
-    try { const s = JSON.parse(sessionStorage.getItem(cartKey) || 'null'); if (s) { cart.value = s.cart || []; remark.value = s.remark || ''; } } catch (e) {}
-    watch([cart, remark], () => { try { sessionStorage.setItem(cartKey, JSON.stringify({ cart: cart.value, remark: remark.value })); } catch (e) {} }, { deep: true });
+    // 普通购物车按标签页保存。发起支付前另存恢复凭据，重开浏览器也能查原单，绝不保存付款码。
+    const scope = props.storeId + '_' + props.user.id;
+    const cartKey = 'shouyin_cart_' + scope, pendingKey = 'shouyin_pending_' + scope;
+    const recovery = ref(null), checking = ref(false), pendingTid = ref(null), unposted = ref(false);
+    const recoveryMsg = ref('上次收款结果尚未确认，请查询原交易，勿重复收款。');
+    const checkoutId = ref(rid());
+    try {
+      recovery.value = JSON.parse(localStorage.getItem(pendingKey) || 'null');
+      const saved = recovery.value || JSON.parse(sessionStorage.getItem(cartKey) || 'null');
+      if (saved) {
+        cart.value = saved.cart || []; remark.value = saved.remark || '';
+        checkoutId.value = saved.checkout_id || rid();
+      }
+    } catch (e) { ElMessage.warning('本机无法读取上次结算，请先核对订单'); }
+    const snapshot = () => ({cart: cart.value, remark: remark.value, checkout_id: checkoutId.value});
+    watch([cart, remark, checkoutId], () => {
+      try { sessionStorage.setItem(cartKey, JSON.stringify(snapshot())); } catch (e) {}
+    }, { deep: true, flush: 'sync' });
+    const saveAttempt = (id, manual) => {
+      if (localStorage.getItem(pendingKey)) throw new Error('有待查交易，请刷新后先核实原单');
+      localStorage.setItem(pendingKey, JSON.stringify({ ...snapshot(), request_id: id, manual }));
+    };
+    const clearAttempt = () => {
+      const old = JSON.parse(localStorage.getItem(pendingKey) || 'null');
+      if (old && old.checkout_id === checkoutId.value) localStorage.removeItem(pendingKey);
+    };
     const scanDlg = ref(false), scanMatches = ref([]);
     const payDlg = ref(false), skuDlg = ref(false), skuProduct = ref(null), doneDlg = ref(false), last = ref({}), lastChange = ref(0), lastReceived = ref(0), scan = ref(null);
-    const checkoutId = ref(rid());
     const topCats = computed(() => cats.value.filter(c => !c.parent_id && c.active));
     const shown = computed(() => {
       const t = scanText.value.trim();
@@ -588,22 +620,35 @@ const Pos = {
     const lines = computed(() => cart.value.map(l => ({ sku_id: l.sku_id, qty: l.qty })));
     let paying = false;
     const pay = async (p) => {
-      if (paying) return;  // 连按回车不会重复收款
+      if (paying || recovery.value) return;  // 连按回车不会重复收款
       paying = true;
       try { await doPay(p); } finally { paying = false; }
     };
     const doPay = async (p) => {
       let o;
+      try { saveAttempt(checkoutId.value, true); } catch (e) { return err(e); }
       try {
         o = await api.post('/api/pos/checkout', { store_id: props.storeId, lines: lines.value, payments: p.payments, discount_rate: p.discount_rate,
           payable: p.payable, remark: remark.value, request_id: checkoutId.value });
-      } catch (e) { return err(e); }
+        if (!o || !o.id) throw new Error('未收到订单');
+      } catch (e) {
+        payDlg.value = false;
+        recoveryMsg.value = e.message + '，请先查询原交易。';
+        recovery.value = JSON.parse(localStorage.getItem(pendingKey));
+        return;
+      }
       return afterPaid(o, p);
     };
     // 微信 / 支付宝在线收款成功，订单已由服务端开好
-    const paidOnline = (o, p) => afterPaid(o, p);
+    const paidOnline = (o, p) => {
+      if (o) return afterPaid(o, p);
+      payDlg.value = false;
+      recovery.value = JSON.parse(localStorage.getItem(pendingKey));
+      return lookup();
+    };
     const afterPaid = async (o, p) => {
       // 到这里收款已经成功。后面的提示音、打印出错都不能让店员误以为没收到钱
+      clearAttempt();
       checkoutId.value = rid(); last.value = o; lastChange.value = p.change; lastReceived.value = p.received != null ? p.received : o.payable_amount; payDlg.value = false; resetCart();
       // 收款成功只在顶部提示，不弹框、不用点；现金有找零时提示停留久一点（要补打小票点右侧“补打小票”或按 F8）
       ElMessage({ type: 'success', duration: p.change ? 6000 : 2500, showClose: !!p.change,
@@ -616,6 +661,40 @@ const Pos = {
         catch (e) { ElMessage.warning({ message: '收款已成功，但小票没打出来：' + (e.message || e) + '。可以点“补打小票”，不要重新收款。', duration: 8000 }); }
       }
     };
+    const acknowledge = () => {
+      clearAttempt(); recovery.value = null; pendingTid.value = null;
+      unposted.value = false; resetCart(); checkoutId.value = rid();
+    };
+    const lookup = async (cancel = false) => {
+      if (checking.value || !recovery.value) return;
+      checking.value = true;
+      try {
+        const {request_id, checkout_id, manual} = recovery.value;
+        const t = cancel && pendingTid.value
+          ? await api.post('/api/pay/pos/txns/' + pendingTid.value + '/close')
+          : await api.post('/api/pay/pos/recover', {store_id: props.storeId, request_id, checkout_id, manual});
+        if (t.status === 'paid') {
+          if (!t.order) {
+            unposted.value = true;
+            recoveryMsg.value = '交易 ' + t.out_no + ' 已收款未开单，请交管理员核对，勿重复收款。' + (t.message || '');
+            return;
+          }
+          last.value = t.order;
+          lastReceived.value = t.order.payable_amount;
+          lastChange.value = 0;
+          acknowledge();
+          ElMessage.success('已找回原单 ' + t.order.no + '，请勿重复收款');
+        } else if (t.status === 'closed' || t.status === 'failed') {
+          clearAttempt(); recovery.value = null; pendingTid.value = null;
+          checkoutId.value = rid();
+          ElMessage.warning(t.message || '原交易已关闭，请核实后继续');
+        } else {
+          pendingTid.value = t.id;
+          recoveryMsg.value = '付款待确认，请继续查询，或撤销未付款交易。';
+        }
+      } catch (e) { recoveryMsg.value = e.message + '，请重查原单，勿重复收款。'; }
+      finally { checking.value = false; }
+    };
     const reprint = async () => {
       if (!last.value.id) return ElMessage.info('这台电脑还没有收过款');
       try { await printOrder(last.value.id, true); } catch (e) { err(e); }
@@ -625,7 +704,7 @@ const Pos = {
     // 扫码枪当键盘用：焦点不在输入框时打的字自动进搜索框；在备注、数量框里扫码也能认出来，不会把条码写进去
     const det = K.createScanDetector();
     const isEl = (r, t) => r && r.value && (r.value.input === t || r.value.textarea === t);
-    const payNow = () => { if (cart.value.length) payDlg.value = true; };
+    const payNow = () => { if (!recovery.value && cart.value.length) payDlg.value = true; };
     const move = (d) => { if (cart.value.length) sel.value = Math.max(0, Math.min(cart.value.length - 1, (sel.value < 0 ? cart.value.length : sel.value) + d)); };
     const bump = (d) => { const l = cart.value[sel.value]; if (!l) return; if (d < 0) dec(sel.value); else l.qty++; };
     const editQty = () => { const el = qtyEls[sel.value]; if (el) { el.focus(); el.select(); } };
@@ -644,7 +723,7 @@ const Pos = {
       'Ctrl+Delete': clear, ArrowUp: () => move(-1), ArrowDown: () => move(1),
     };
     const onKey = (e) => {
-      if (e.isComposing || e.keyCode === 229 || msgBoxOpen() || payDlg.value) return;  // 输入法打字中、确认框、收款框（收款框自己处理）
+      if (e.isComposing || e.keyCode === 229 || msgBoxOpen() || recovery.value || payDlg.value) return;  // 输入法打字中、确认框、收款框（收款框自己处理）
       const c = K.combo(e), t = e.target, now = e.timeStamp || performance.now();
       const inScan = isEl(scan, t), inRemark = isEl(remarkRef, t), qi = qtyEls.indexOf(t);
       if (doneDlg.value) {  // 收款成功框：回车继续；直接扫下一件也行
@@ -705,10 +784,11 @@ const Pos = {
     watch([payDlg, skuDlg, scanDlg, heldDlg, doneDlg, remarkDlg, dropDlg], (now, before) => { if (now.every(v => !v) && before.some(v => v)) focusScan(); });
     const kbOpen = ref(props.settings.osk === 'always');
     watch(() => props.settings.osk, (v) => { if (v === 'always') kbOpen.value = true; else if (v === 'off') kbOpen.value = false; });
-    onMounted(() => { load(); setTimeout(() => scan.value && scan.value.focus(), 300); window.addEventListener('keydown', onKey, true); });
+    onMounted(() => { if (recovery.value) lookup(); load(); setTimeout(() => scan.value && scan.value.focus(), 300); window.addEventListener('keydown', onKey, true); });
     watch(() => props.sync, load);  // 顶部“同步”：重新拉商品、价格、分类，购物车里已加的不动
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
-    return { checkoutId, paidOnline, kbOpen, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
+    return { recovery, checking, pendingTid, unposted, recoveryMsg, lookup, acknowledge, saveAttempt, clearAttempt,
+      checkoutId, paidOnline, kbOpen, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
       scanDlg, scanMatches, priceText, add, pick, tap, onScan, held, heldDlg, hold, takeHeld, dropHeld, askDropHeld, dropDlg, dropTarget, heldPg, heldPages, heldPage, inCart, dec, fix, clear, count, total, lines, pay, reprint, yuan,
       visible, more, thumb: Shouyin.thumb, sel, qtyEls, remarkRef, remarkDlg, openRemark, drawer, remove, icon, posKeys: K.POS_KEYS, kbPress,
       noteQty: (l, i) => { qtyBefore = l.qty; sel.value = i; } };

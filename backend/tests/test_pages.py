@@ -10,6 +10,7 @@ def test_pages(client, admin, world):
     from playwright.sync_api import sync_playwright
 
     errors = []
+    lost = set()
     from datetime import timedelta
     from app.db import now
     gone = (now().date() - timedelta(days=2)).isoformat()
@@ -24,6 +25,9 @@ def test_pages(client, admin, world):
             return route.abort()
         headers = {k: v for k, v in req.headers.items() if k in ("authorization", "content-type")}
         res = client.request(req.method, url.path + "?" + url.query, headers=headers, content=req.post_data_buffer)
+        if url.path in lost and res.status_code == 200:
+            lost.remove(url.path)
+            return route.abort()
         if res.status_code >= 400 and url.path.startswith("/api/"):
             errors.append((url.path, res.status_code))
         route.fulfill(status=res.status_code, content_type=res.headers.get("content-type"), body=res.content)
@@ -77,6 +81,38 @@ def test_pages(client, admin, world):
         with page.expect_response("**/api/pos/checkout") as result:
             page.locator(".pay-ok").click()
         assert result.value.ok
+        # 后端已入账，但浏览器没收到回包。刷新后自动查原单，不能再发起支付。
+        from app import db as dbmod
+        from app.models import Order, PayTxn
+        from app.services import pay
+        from app.services.pay.mock import MockGateway
+        from test_pay_pos import WX_OK
+        pay.set_gateway("wechat", MockGateway("wechat"))
+        try:
+            for path in ("/api/pos/checkout", "/api/pay/pos/start"):
+                page.reload(wait_until="networkidle")
+                page.get_by_text("冰水", exact=True).first.click()
+                page.locator(".paybtn").click()
+                lost.add(path)
+                if path.endswith("checkout"):
+                    page.locator(".pay-ok").click()
+                else:
+                    page.keyboard.press("F2")
+                    code = page.get_by_placeholder("用扫码枪扫顾客手机上的付款码")
+                    code.fill(WX_OK)
+                    code.press("Enter")
+                page.get_by_text("查询原交易", exact=True).first.wait_for()
+                assert not lost
+                with page.expect_response("**/api/pay/pos/recover") as recovered:
+                    page.reload(wait_until="networkidle")
+                assert recovered.value.json()["status"] == "paid"
+                page.get_by_text("已找回原单", exact=False).first.wait_for()
+                assert not page.locator(".paybox").is_visible()
+            with dbmod.SessionLocal() as db:
+                assert db.query(Order).count() == 3
+                assert db.query(PayTxn).count() == 1
+        finally:
+            pay.reset()
         page.set_viewport_size({"width": 390, "height": 844})
         visit("h5/?area=" + world["a1"]["code"], admin)
         page.get_by_text("杯装水", exact=True).first.wait_for()

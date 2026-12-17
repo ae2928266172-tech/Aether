@@ -90,6 +90,7 @@ def pos_start(body: PosStartIn, request: Request, db: Session = Depends(get_db),
 
 
 class Recovery(BaseModel):
+    manual: bool = False
     checkout_id: str = Field(min_length=1, max_length=64)
     request_id: str = Field(min_length=1, max_length=64)
     store_id: int
@@ -100,6 +101,18 @@ def recover(body: Recovery, db: Session = Depends(get_db), user: User = Depends(
     """丢失首次响应后只查原交易。尚未创建时封存该尝试，避免迟到请求再次收款。"""
     check_store_access(user, body.store_id)
     row = pos.checkout_lock(db, body.checkout_id)
+    if body.manual:
+        if body.request_id != row.id:
+            raise HTTPException(409, "请核对结算编号")
+        order = db.scalar(select(Order).where(Order.request_id == row.id))
+        if order:
+            if order.store_id != body.store_id or order.created_by != user.id or order.source != "pos":
+                raise HTTPException(409, "请核对原收银员和门店")
+            return {"status": "paid", "order": order_out(order)}
+        pos.guard(db, row.id, recovering=True)
+        row.retired = sorted(set(row.retired or []) | {row.id})
+        db.commit()
+        return {"status": "closed", "message": "原单未入账，已关闭原请求，请核实实收后再结算"}
     t = db.scalar(select(PayTxn).where(PayTxn.request_id == body.request_id).with_for_update())
     if not t:
         row.retired = sorted(set(row.retired or []) | {body.request_id})
