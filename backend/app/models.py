@@ -709,3 +709,11 @@ class AssistantAction(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending / done / cancelled / failed / expired
     result: Mapped[str] = mapped_column(String(500), default="")
     done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class MonthClose(Base):
+    __tablename__ = "month_closes"
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    operator: Mapped[str | None] = mapped_column(String(50))

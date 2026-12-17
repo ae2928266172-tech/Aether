@@ -15,6 +15,8 @@ const FinancePage = (monthly) => ({
           <input hidden ref="bill" type="file" accept=".zip,.csv" @change="sync($event.target)">
         </template>
         <el-button type="primary" @click="load">刷新</el-button>
+        <el-tag v-if="monthly && data?.locked" type="success">全月已锁账 · {{data.operator}} · {{data.closed_at.replace('T',' ')}}</el-tag>
+        <el-button v-else-if="monthly && data && !supplier" type="warning" :disabled="!!data.missing || period>=today().slice(0,7)" @click="closeMonth">锁定全月</el-button>
         <el-button @click="download">导出 Excel</el-button>
       </div>
       <el-alert v-if="message" :title="message" type="error" :closable="false"/>
@@ -38,8 +40,8 @@ const FinancePage = (monthly) => ({
         <el-table :data="visible" stripe :key="tab" empty-text="当前条件没有记录">
           <el-table-column v-for="[key,label,width] in views[tab][1]" :key="key" :label="label" :min-width="width||105" show-overflow-tooltip>
             <template #default="{row}">
-              <el-button v-if="key==='mode' && row.supplier_id && row.sid" link type="primary" @click="owned(row)">{{row.mode==='自购'?'自购':row.mode+' · 设自购'}}</el-button>
-              <el-button v-else-if="key==='price' && row.supplier_id && row.sid" link type="primary" @click="price(row)">{{row.mode==='自购'?'改为代销':row.price==null?'填写单价':cash(row.price)}}</el-button>
+              <el-button v-if="!data.locked && key==='mode' && row.supplier_id && row.sid" link type="primary" @click="owned(row)">{{row.mode==='自购'?'自购':row.mode+' · 设自购'}}</el-button>
+              <el-button v-else-if="!data.locked && key==='price' && row.supplier_id && row.sid" link type="primary" @click="price(row)">{{row.mode==='自购'?'改为代销':row.price==null?'填写单价':cash(row.price)}}</el-button>
               <el-button v-else-if="key==='memo'" link type="primary" @click="annotate(row)">记录处理</el-button>
               <span v-else :style="warn(key,row[key])?{color:'#b54708',fontWeight:600}:{}">{{format(key,row[key])}}</span>
             </template>
@@ -94,6 +96,14 @@ const FinancePage = (monthly) => ({
         await load();
       } catch(e){ if(e?.message) err(e); }
     }
+    async function closeMonth() {
+      const month=period.value;
+      try {
+        await ElMessageBox.confirm(month+' 全部供应商将按当前结果永久锁账，后续补单和改价不会改变该月报表。请确认已核对。','锁定全月');
+        await api.post('/api/finance/month/'+month+'/close');
+        await load();
+      } catch(e) { if(e?.message) err(e); }
+    }
     async function owned(r) {
       if(r.mode==='自购') return;
       const month=period.value;
@@ -126,7 +136,7 @@ const FinancePage = (monthly) => ({
       finally { if(input) input.value=''; busy.value=false; }
     }
     onMounted(load);
-    return { monthly,period,supplier,channel,data,tab,page,busy,views,visible,message,format,warn,cash,method,yuan,load,sync,price,owned,annotate,
+    return { today,closeMonth,monthly,period,supplier,channel,data,tab,page,busy,views,visible,message,format,warn,cash,method,yuan,load,sync,price,owned,annotate,
       download:()=>api.download(...query()).catch(err) };
   }
 });

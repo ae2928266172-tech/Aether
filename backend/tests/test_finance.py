@@ -179,3 +179,26 @@ def test_wechat_refund_never_uses_order_amount(admin):
     assert admin.get("/api/finance/daily", day=day)["rows"][0]["channel"] == 300
     upload(",2.90", 200)
     assert admin.get("/api/finance/daily", day=day)["rows"][0]["channel"] == 290
+
+
+def test_month_lock_freezes_filtered_and_export(admin, world, monkeypatch):
+    from app.routers import settlement
+    from datetime import datetime
+    w = world
+    url = "/api/finance/month/" + now().strftime("%Y-%m")
+    rate = url + "/prices/" + str(w["cup"]["id"])
+    sup = w["cup"]["supplier_id"]
+    w["clerk"].post("/api/pos/checkout", {"store_id": w["s1"]["id"],
+        "lines": [{"sku_id": w["big"]["id"], "qty": 1}], "payments": [{"method":"cash", "amount":1800}]})
+    w["clerk"].post(url+"/close", {}, expect=403)
+    admin.post(url+"/close", {}, expect=409)
+    monkeypatch.setattr(settlement, "now", lambda: datetime(2099, 1, 1))
+    admin.post(url+"/close", {}, expect=409)
+    admin.put(rate, {"supplier_id":sup, "price":55})
+    assert admin.post(url+"/close", {}) == admin.post(url+"/close", {})
+    admin.put(rate, {"supplier_id":sup, "price":1}, expect=409)
+    monkeypatch.setattr(settlement, "calculate", lambda *a: pytest.fail("锁账后重算"))
+    assert admin.get(url)["locked"]
+    assert admin.get(url, supplier_id=sup)["priced_total"] == 110
+    assert admin.get(url, supplier_id=sup+1000)["priced_total"] == 0
+    assert admin.get(url, export=True).content.startswith(b"PK")
