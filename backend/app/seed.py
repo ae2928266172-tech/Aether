@@ -8,7 +8,7 @@ from .db import Base
 from .models import Location, Role, User
 from .security import PERMISSIONS, hash_password
 
-STORE_PERMS = ["pos", "orders", "refund", "discount", "adjust_amount", "reprint", "stock_view", "requisition"]
+STORE_PERMS = ["pos", "orders", "refund", "discount", "adjust_amount", "reprint", "stock_view", "requisition", "assistant"]
 
 
 def _add_missing_columns(engine):
@@ -82,6 +82,14 @@ def migrate_perms(db: Session):
                 if "requisition" not in perms:
                     r.permissions = perms + ["requisition"]
         done.add("requisition_perm")
+    if "assistant_perm" not in done:
+        # 2026-12-17 Aether 定：后台和店员都能用智能助手
+        for r in db.scalars(select(Role)):
+            perms = list(r.permissions or [])
+            if r.is_admin or "pos" in perms:
+                if "assistant" not in perms:
+                    r.permissions = perms + ["assistant"]
+        done.add("assistant_perm")
     if row:
         row.value = {"done": sorted(done)}
     else:

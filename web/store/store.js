@@ -1349,6 +1349,7 @@ const App = {
       <div class="tools">
         <span class="clock"><span class="ico" v-html="icon('clock')"></span>{{clock}}</span>
         <span class="tb-sep"></span>
+        <button v-if="aiOn" type="button" class="tb" @click="openAi"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg></span>智能助手</button>
         <button type="button" class="tb" :class="{busy: syncing}" :disabled="syncing" title="从服务器获取最新的商品、价格及门店设置" @click="sync"><span class="ico" v-html="icon('refresh')"></span>同步</button>
       <el-popover placement="bottom" :width="340" trigger="click" popper-class="setpop">
         <template #reference><button type="button" class="tb"><span class="ico" v-html="icon('settings')"></span>本机设置</button></template>
@@ -1507,7 +1508,12 @@ const App = {
       storeId.value = stores.value.find(s => s.id === saved) ? saved : (stores.value[0] || {}).id || null;
       tab.value = can('pos') ? 'pos' : 'orders';
       startPoll();
+      aiOn.value = !!(window.ShouyinAssistant && await ShouyinAssistant.mount({ storeId: () => storeId.value, touch: true, fab: false }));
     };
+    // 智能助手：顶栏按钮打开右侧面板（不放右下角浮动按钮，免得挡住收款按钮）
+    const aiOn = ref(false);
+    const openAi = () => ShouyinAssistant.open();
+    const aiOff = () => { aiOn.value = false; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     const switchStore = () => { setPref('store', storeId.value); startPoll(); };
     // 手动同步：重新拿门店设置、账号权限，并让当前页面重新拉商品 / 订单 / 库存（不清购物车、不退出登录）
     const syncN = ref(0), syncing = ref(false);
@@ -1544,7 +1550,7 @@ const App = {
         await ElMessageBox.confirm('确定退出登录吗？退出后需要重新输入账号密码。', '退出登录',
           { confirmButtonText: '退出', cancelButtonText: '取消', type: 'warning', customClass: 'big-confirm' });
       } catch (e) { return; }
-      api.setToken(''); user.value = null; clearInterval(timer); session++; authSes++; hideToast();
+      api.setToken(''); user.value = null; clearInterval(timer); session++; authSes++; hideToast(); aiOff();
     };
     // 自己改密码：旧密码 + 两次新密码。忘记密码找管理员在后台“账号与权限”里重置
     const pw = reactive({show:false, busy:false, old:'', next:'', again:''});
@@ -1558,7 +1564,7 @@ const App = {
         api.setToken(r.token); pw.show=false; ElMessage.success('密码已修改');
       } catch(e){err(e);} finally {pw.busy=false;}
     };
-    window.onUnauthorized = () => { user.value = null; clearInterval(timer); session++; authSes++; hideToast(); };
+    window.onUnauthorized = () => { user.value = null; clearInterval(timer); session++; authSes++; hideToast(); aiOff(); };
     // Alt+1~3 切换收银 / 订单 / 交班
     const tabOk = { pos: () => can('pos'), orders: () => can('orders') || can('pos'), shift: () => can('pos') };
     const onKey = (e) => {
@@ -1575,7 +1581,7 @@ const App = {
     const deskDrawer = () => openDrawer(false);
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await afterLogin(); } catch (e) {} } });
     onUnmounted(() => { clearInterval(timer); clearInterval(clockTimer); window.removeEventListener('keydown', onKey); });
-    return { icon, user, lf, busy, stores, storeId, storeName, cur, tab, pending, tick, clock, settings, can, pw, savePw, login, logout, changePw, switchStore, sync, syncN, syncing, meOpen, toasts, toastSub, toastTitle, otherStore, closeToast, goOrders,
+    return { aiOn, openAi, icon, user, lf, busy, stores, storeId, storeName, cur, tab, pending, tick, clock, settings, can, pw, savePw, login, logout, changePw, switchStore, sync, syncN, syncing, meOpen, toasts, toastSub, toastTitle, otherStore, closeToast, goOrders,
       desk: deskInfo, openDeskSettings, deskTest, deskDrawer, tabKeys: K.TAB_KEYS, toggleOsk };
   },
 };

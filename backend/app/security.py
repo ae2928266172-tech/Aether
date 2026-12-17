@@ -32,6 +32,8 @@ PERMISSIONS = {
     "stock_view": "查看本店库存（还需门店设置允许）",
     "stock_edit": "修改本店库存（还需门店设置允许）",
     "requisition": "要货申请（向仓库要货）",
+    # 后台和门店都可以给
+    "assistant": "智能助手（只能查到账号本来能看的数据）",
 }
 ADMIN_ONLY = {"catalog", "inventory", "stores", "users", "receipt_config", "reports"}
 

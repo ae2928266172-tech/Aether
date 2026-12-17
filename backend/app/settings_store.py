@@ -37,6 +37,10 @@ DEFAULTS: dict[str, dict] = {
         "license_no": "",
         "license_image": "",
         "service_phone": "",
+        # 智能助手（DeepSeek）：总开关、每人每天提问次数、全站每月费用上限（元），2026-12-17 Aether 定
+        "assistant_enabled": True,
+        "assistant_daily_limit": 100,
+        "assistant_monthly_budget": 50,
     },
     "receipt": {
         "paper_width": 58,

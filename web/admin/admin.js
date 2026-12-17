@@ -1530,6 +1530,9 @@ const Rules = {
       <el-form-item label="售后与投诉电话"><el-input v-model="f.service_phone" placeholder="留空时用门店电话" /></el-form-item>
       <el-form-item label="顾客访问网址"><el-input v-model="f.public_url" placeholder="如 https://shop.example.com，上线后填正式域名" />
         <div class="hint" style="margin-top:2px">区域二维码用这个网址生成。留空时用当前打开后台的地址，那样生成的码顾客在外面扫不开。</div></el-form-item>
+      <el-form-item label="智能助手"><el-switch v-model="f.assistant_enabled" /></el-form-item>
+      <el-form-item label="每人每天提问">最多 <el-input-number v-model="f.assistant_daily_limit" :min="0" :max="10000" style="margin:0 8px" /> 次</el-form-item>
+      <el-form-item label="每月费用上限"><el-input-number v-model="f.assistant_monthly_budget" :min="0" :max="100000" style="margin-right:8px" /> 元<span class="muted" style="margin-left:8px">到上限自动暂停，0 为不限</span></el-form-item>
       <el-form-item><el-button type="primary" @click="save">保存</el-button></el-form-item>
     </el-form>
   </div>`,
@@ -1539,6 +1542,40 @@ const Rules = {
     const save = async () => { try { await api.put('/api/settings/rules', { ...f }); ok(); } catch (e) { err(e); } };
     const upLicense = async (ev) => { const file = ev.target.files[0]; if (!file) return; try { f.license_image = (await api.upload(file)).url; } catch (e) { err(e); } ev.target.value = ''; };
     return { f, save, upLicense };
+  },
+};
+
+// ---------------- 智能助手记录 ----------------
+const AssistantLogs = {
+  props: ['meta'],
+  template: `
+  <div class="panel">
+    <div class="toolbar">
+      <el-date-picker v-model="q.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" style="width:250px" @change="load(1)" />
+      <el-button @click="load(1)">查询</el-button>
+      <span class="grow"></span>
+      <span class="muted">本月费用 ¥{{d.month_cost.toFixed(2)}} · 共 {{d.total}} 条 · 记录保留 90 天</span>
+    </div>
+    <el-table :data="d.items" size="small">
+      <el-table-column type="expand"><template #default="{row}"><div class="ai-log-answer" v-html="md(row.answer)"></div></template></el-table-column>
+      <el-table-column prop="at" label="时间" width="160" />
+      <el-table-column prop="user_name" label="提问人" width="110" />
+      <el-table-column label="问题" min-width="260"><template #default="{row}"><span :style="row.ok ? '' : 'color:var(--danger)'">{{row.question}}</span></template></el-table-column>
+      <el-table-column label="查询" min-width="160"><template #default="{row}">{{row.tools.map(t => TOOL[t] || t).join('、') || '—'}}</template></el-table-column>
+      <el-table-column label="费用（元）" width="100" align="right"><template #default="{row}">{{row.cost.toFixed(4)}}</template></el-table-column>
+    </el-table>
+    <el-pagination v-if="d.total > 50" style="margin-top:12px" layout="prev, pager, next" :page-size="50" :total="d.total" :current-page="page" @current-change="load" />
+  </div>`,
+  setup() {
+    const q = reactive({ range: null }), d = reactive({ items: [], total: 0, month_cost: 0 }), page = ref(1);
+    const TOOL = { revenue_summary: '营收', product_sales: '商品销量', stock_query: '库存', expiring_batches: '批次效期', low_stock: '低库存', find_orders: '订单', requisitions: '要货单', my_shift: '本班' };
+    const load = async (p) => {
+      page.value = p || 1;
+      try { Object.assign(d, await api.get('/api/assistant/logs', { begin: (q.range || [])[0], end: (q.range || [])[1], page: page.value })); } catch (e) { err(e); }
+    };
+    onMounted(() => load(1));
+    const md = (t) => window.ShouyinAssistant ? ShouyinAssistant.markdown(t) : Shouyin.esc(t);
+    return { q, d, page, load, TOOL, md };
   },
 };
 
@@ -1808,6 +1845,7 @@ const MENU = [
   ['rules', '业务规则', 'stores', Rules, '门店', 'sliders', '扣库存时机、库存不够能否卖'],
   ['accounts', '账号与权限', 'users', Accounts, '系统', 'users', '角色权限、优惠上限、门店分配'],
   ['audit', '操作日志', 'users', Audit, '系统', 'list', '谁在什么时候改了价格、权限、库存，作废了什么单、退了什么款'],
+  ['assistantLogs', '智能助手记录', 'users', AssistantLogs, '系统', 'list', '谁问了什么、用了哪些查询、花了多少钱'],
 ];
 
 const App = {
@@ -1895,6 +1933,7 @@ const App = {
         safe(api.get('/api/areas'))]);
       if (menu.value.length && !menu.value.find(m => m[0] === tab.value)) tab.value = menu.value[0][0];
       ready.value = true;
+      if (menu.value.length && window.ShouyinAssistant) ShouyinAssistant.mount({ storeId: () => (meta.stores.length === 1 ? meta.stores[0].id : null) });
     };
     const login = async () => {
       busy.value = true;
@@ -1904,13 +1943,13 @@ const App = {
         try { await ElMessageBox.confirm('这个账号还在用默认或过于简单的密码，正式使用前请先修改。', '请修改密码', { confirmButtonText: '现在修改', cancelButtonText: '稍后', type: 'warning' }); changePw(); } catch (e) {}
       }
     };
-    const logout = () => { api.setToken(''); user.value = null; ready.value = false; };
+    const logout = () => { api.setToken(''); user.value = null; ready.value = false; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     const changePw = async () => {
       let o, n;
       try { ({ value: o } = await ElMessageBox.prompt('原密码', '修改密码', { inputType: 'password' })); ({ value: n } = await ElMessageBox.prompt('新密码（至少 6 位）', '修改密码', { inputType: 'password' })); } catch (e) { return; }
       try { const r = await api.post('/api/auth/password', { old_password: o, new_password: n }); api.setToken(r.token); ok('密码已修改'); } catch (e) { err(e); }
     };
-    window.onUnauthorized = () => { user.value = null; ready.value = false; };
+    window.onUnauthorized = () => { user.value = null; ready.value = false; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await loadMeta(); } catch (e) {} } });
     return { user, lf, busy, tab, menu, groups, cur, shop, navKw, navQ, navMenu, navGroups, navGo, greet, dateText, meta, ready, login, logout, changePw, toStore, contentEl, showTop, onScroll, toTop, viewProps, icon: Shouyin.icon };
   },
