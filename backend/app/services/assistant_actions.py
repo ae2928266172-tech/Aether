@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import os
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -305,6 +306,50 @@ def write_specs(user: User) -> list[dict]:
             for k, v in WRITE_TOOLS.items() if can_write(user, v[1])]
 
 
+def check_limits(db, user, kind, p):
+    def limit(name, default):
+        try:
+            return max(0, int(os.getenv("ASSISTANT_MAX_" + name, default)))
+        except ValueError:
+            raise Bad("助手限额配置错误，请联系管理员")
+
+    today = now().replace(hour=0, minute=0, second=0, microsecond=0)
+    used = list(db.scalars(select(AssistantAction).where(
+        AssistantAction.user_id == user.id, AssistantAction.status == "done", AssistantAction.done_at >= today)))
+    if len(used) >= limit("DAILY_ACTIONS", 30):
+        raise Bad("今日助手操作已达上限，请在业务页面办理")
+    unit = limit("UNIT_FEN", 1000000)
+    if kind == "stock_doc":
+        if len(p["lines"]) > limit("LINES", 20):
+            raise Bad("单据行数超过助手限额")
+        total = amount = Decimal(0)
+        for line in p["lines"]:
+            qty = Decimal(str(line["qty"]))
+            if p["kind"] == "adjust":
+                if "expected_qty" not in line:
+                    raise Bad("缺少盘点快照，请重新生成")
+                qty -= Decimal(str(line["expected_qty"]))
+            cost = db.scalar(select(StockItem.cost).where(StockItem.id == line["stock_item_id"])) or 0
+            total += abs(qty)
+            amount += abs(qty) * max(cost, line.get("unit_cost") or 0)
+        if total > limit("QTY", 500) or amount > limit("DOC_FEN", 1000000):
+            raise Bad("库存变动数量或金额超过助手限额，请在库存页面办理")
+    elif kind == "set_price":
+        base = next((a.payload["old_price"] for a in sorted(used, key=lambda a: (a.done_at, a.id))
+                     if a.kind == kind and a.payload["sku_id"] == p["sku_id"]), p["old_price"])
+        if p["price"] > unit or any(abs(p["price"] - old) * 100 > old * limit("PRICE_PERCENT", 30)
+                                    for old in (p["old_price"], base)):
+            raise Bad("单价或当日累计调价幅度超过助手限额，请在商品页面办理")
+    elif kind == "create_product":
+        skus = p["product"]["skus"]
+        if (len(skus) > limit("LINES", 20) or any(s["price"] > unit or
+                Decimal(str(s["deduct_qty"])) > limit("QTY", 500) for s in skus)
+                or any(i["cost"] > unit for i in p["new_stock_items"])):
+            raise Bad("新增商品超过助手限额")
+    elif kind == "create_stock_item" and p["cost"] > unit:
+        raise Bad("单位成本超过助手限额")
+
+
 def propose(db: Session, user: User, name: str, args: dict, ctx: dict) -> dict:
     fn, perm = WRITE_TOOLS[name][0], WRITE_TOOLS[name][1]
     if not can_write(user, perm):
@@ -313,6 +358,7 @@ def propose(db: Session, user: User, name: str, args: dict, ctx: dict) -> dict:
         return {"错误": "一次最多生成 3 张待确认单"}
     try:
         act = fn(db, user, args)
+        check_limits(db, user, act["kind"], act["payload"])
     except Bad as e:
         return {"错误": str(e)}
     ctx["actions"].append(act)
@@ -416,6 +462,12 @@ def confirm(db: Session, user: User, aid: int) -> dict:
     # 确认和取消锁同一行。失败仅回滚业务写入，保留失败原因。
     try:
         with db.begin_nested():
+            # 同一管理员的不同确认单共用每日额度。
+            db.execute(select(User.id).where(User.id == user.id).with_for_update()).one()
+            try:
+                check_limits(db, user, r.kind, r.payload)
+            except Bad as exc:
+                raise HTTPException(400, str(exc))
             res = execute(db, user, r)
     except Exception as e:
         if not isinstance(e, HTTPException):

@@ -404,3 +404,22 @@ def test_price_lock_targets_sku_only(admin, world, fake, monkeypatch):
     monkeypatch.setattr(Session, "scalar", capture)
     assert admin.post(f"/api/assistant/actions/{a['id']}/confirm")["status"] == "done"
     assert any("FOR UPDATE OF skus" in stmt for stmt in sql)
+
+
+def test_assistant_limits_at_proposal_and_confirmation(admin, world, fake, monkeypatch):
+    def ask(tool, args):
+        fake(("propose_"+tool, args))
+        return admin.post("/api/assistant/ask", {"question":"操作测试"})["actions"]
+
+    assert not ask("stock_doc", {"kind":"in", "lines":[{"stock_item":"纸杯","qty":501}]})
+    assert not ask("stock_doc", {"kind":"in", "lines":[{"stock_item":"纸杯","qty":20,"unit_cost":600}]})
+    def price(v):
+        return ask("set_price", {"product":"杯装水","sku":"小份","price":v})
+    assert not price(15)
+    [act] = price(12)
+    assert admin.post(f"/api/assistant/actions/{act['id']}/confirm")["status"] == "done"
+    assert not price(14)
+    [act] = price(13)
+    monkeypatch.setenv("ASSISTANT_MAX_DAILY_ACTIONS","1")
+    failed = admin.post(f"/api/assistant/actions/{act['id']}/confirm")
+    assert failed["status"] == "failed" and "上限" in failed["result"]
