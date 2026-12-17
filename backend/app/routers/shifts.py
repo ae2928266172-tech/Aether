@@ -16,11 +16,14 @@ from ..services.orders import PAY_METHODS
 router = APIRouter(prefix="/api", tags=["交班"])
 
 
-def pay_summary(db: Session, store_id: int, user_id: int, start: datetime, end: datetime | None) -> dict:
-    """这个收银员在这个门店、这段时间经手的收款和退款，按收款方式汇总。"""
-    cond = [Order.store_id == store_id, Payment.created_by == user_id, Payment.created_at >= start]
-    if end:
-        cond.append(Payment.created_at <= end)
+def pay_summary(db: Session, shift: Shift, end: datetime | None) -> dict:
+    cond = [Order.store_id == shift.store_id, Payment.created_by == shift.user_id]
+    if shift.by_payment:
+        cond.append(Payment.shift_id == shift.id)
+    else:  # 仅兼容升级前已经开班的收银员
+        cond.append(Payment.created_at >= shift.started_at)
+        if end:
+            cond.append(Payment.created_at <= end)
     rows = db.execute(select(Payment.kind, Payment.method, Payment.exchange_id.is_not(None), func.count(),
                              func.sum(Payment.amount))
                       .join(Order, Order.id == Payment.order_id).where(*cond)
@@ -47,7 +50,7 @@ def shift_out(db: Session, s: Shift, users: dict | None = None, stores: dict | N
     u = users.get(s.user_id) or db.get(User, s.user_id)
     st = stores.get(s.store_id) if stores else db.get(Store, s.store_id)
     if s.status == "open":  # 当班中：实时算到现在
-        summ = pay_summary(db, s.store_id, s.user_id, s.started_at, None)
+        summ = pay_summary(db, s, None)
         expected = s.opening_cash + summ["cash_in"]
     else:
         summ, expected = s.summary or {}, s.expected_cash
@@ -91,7 +94,7 @@ def open_shift(body: OpenIn, db: Session = Depends(get_db), user: User = Depends
     s = _current(db, body.store_id, user.id)
     if s:  # 重复点开班：返回已开的那一班
         return shift_out(db, s)
-    s = Shift(store_id=body.store_id, user_id=user.id, opening_cash=body.opening_cash, started_at=now())
+    s = Shift(store_id=body.store_id, user_id=user.id, opening_cash=body.opening_cash, started_at=now(), by_payment=True)
     db.add(s)
     try:
         db.commit()
@@ -114,7 +117,7 @@ def close_shift(sid: int, body: CloseIn, db: Session = Depends(get_db), user: Us
     if s.status != "open":
         return shift_out(db, s)  # 已经交过（网络重试）
     end = now()
-    summ = pay_summary(db, s.store_id, s.user_id, s.started_at, end)
+    summ = pay_summary(db, s, end)
     s.ended_at, s.summary, s.status = end, summ, "closed"
     s.expected_cash = s.opening_cash + summ["cash_in"]
     s.counted_cash = body.counted_cash

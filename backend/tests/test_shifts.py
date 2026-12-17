@@ -56,3 +56,21 @@ def test_shift_flow(admin, world, client):
     rows = list(load_workbook(io.BytesIO(resp.content)).active.iter_rows(values_only=True))
     closed_row = next(r for r in rows[1:] if r[3] != "当班中")
     assert closed_row[rows[0].index("差额（长+ / 短−）")] == -2
+
+
+def test_same_second_new_shift_excludes_previous_payment(admin, world, monkeypatch):
+    from app import db as dbmod
+    from app.models import Payment
+    from app.routers import shifts
+    sid, clerk = world["s1"]["id"], world["clerk"]
+    first = clerk.post("/api/shifts/open", {"store_id": sid})
+    checkout(clerk, sid, world["small"]["id"], 2, "cash", 2000)
+    with dbmod.SessionLocal() as db:
+        at = db.query(Payment).one().created_at
+    monkeypatch.setattr(shifts, "now", lambda: at)
+    closed = clerk.post(f"/api/shifts/{first['id']}/close", {"counted_cash": 2000})
+    assert closed["net"] == 2000
+    second = clerk.post("/api/shifts/open", {"store_id": sid})
+    assert second["net"] == 0
+    checkout(clerk, sid, world["small"]["id"], 1, "cash", 1000)
+    assert clerk.get("/api/shifts/current", store_id=sid)["shift"]["net"] == 1000

@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..db import now
 from ..models import (Area, Exchange, Location, Order, OrderItem, OrderLog, OrderNoCounter, Payment, Product, Refund,
-                      RefundLine, Sku, StockItem, Store, User)
+                      RefundLine, Shift, Sku, StockItem, Store, User)
 from ..security import has_perm
 from ..settings_store import get_setting
 from .inventory import change_stock, defective_location, find_batch, lock_balances, return_alloc
@@ -261,6 +261,14 @@ def restore_stock(db: Session, order: Order, qty_by_item: dict[int, int], user: 
                      user_id=user.id if user else None, alloc=return_alloc(db, order.id, loc, sid, q))
 
 
+def payment_shift(db: Session, order: Order, uid: int | None) -> int | None:
+    """与交班串行。未开班的流水仍入总账，不能归到下一班。"""
+    if uid is None:
+        return None
+    return db.scalar(select(Shift.id).where(Shift.store_id == order.store_id,
+                     Shift.user_id == uid, Shift.status == "open").with_for_update())
+
+
 def _record_payments(db: Session, order: Order, payments: list[dict], user: User | None):
     if not payments:
         raise HTTPException(400, "请选择收款方式")
@@ -284,7 +292,9 @@ def _record_payments(db: Session, order: Order, payments: list[dict], user: User
                             change=received - amount, created_by=user.id if user else None))
     if total != order.payable_amount:
         raise HTTPException(400, f"收款合计 {total / 100:.2f} 元与应收 {order.payable_amount / 100:.2f} 元不一致")
+    shift_id = payment_shift(db, order, user.id if user else None)
     for r in rows:
+        r.shift_id = shift_id
         db.add(r)
     order.paid_amount = total
     order.pay_status = "paid"
@@ -698,11 +708,11 @@ def exchange(db: Session, order: Order, user: User, returns: list[dict], items: 
         db.add(i)
     if diff > 0:
         db.add(Payment(order_id=order.id, kind="pay", method=method, amount=diff, received=diff, created_by=user.id,
-                       exchange_id=ex.id))
+                       exchange_id=ex.id, shift_id=payment_shift(db, order, user.id)))
         order.paid_amount += diff
     elif diff < 0:
         db.add(Payment(order_id=order.id, kind="refund", method=method, amount=-diff, received=-diff,
-                       created_by=user.id, refund_id=rf.id, exchange_id=ex.id))
+                       created_by=user.id, refund_id=rf.id, exchange_id=ex.id, shift_id=payment_shift(db, order, user.id)))
         order.refunded_amount += -diff
     if diff < 0 and method in ("wechat", "alipay"):
         db.flush()
@@ -794,7 +804,7 @@ def refund(db: Session, order: Order, user: User, lines: list[dict], restock: bo
     if restock:
         restore_stock(db, order, {it.id: q for it, q, _ in rlines}, user)
     db.add(Payment(order_id=order.id, kind="refund", method=method, amount=amount, received=amount,
-                   created_by=user.id, refund_id=rf.id))
+                   created_by=user.id, refund_id=rf.id, shift_id=payment_shift(db, order, user.id)))
     order.refunded_amount += amount
     all_back = all(i.refunded_qty == i.qty for i in order.items)
     order.pay_status = "refunded" if all_back else "partial_refunded"

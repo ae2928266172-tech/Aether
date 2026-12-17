@@ -321,7 +321,7 @@ def check_refund(db: Session, rid: int):
     rf = db.get(Refund, rt.refund_id)
     if rf.settlement != "processing":  # 旧版本已记过现金流，不能重记
         return
-    from ..orders import get_order, log as record
+    from ..orders import get_order, log as record, payment_shift
     order = get_order(db, rf.order_id, lock=True)
     rf.settlement = rt.status
     if rt.status == "failed":
@@ -330,7 +330,8 @@ def check_refund(db: Session, rid: int):
         return
     xid = db.scalar(select(Exchange.id).where(Exchange.refund_id == rf.id))
     db.add(Payment(order_id=order.id, kind="refund", method=txn.provider, amount=rt.amount, received=rt.amount,
-                   created_by=rt.created_by, refund_id=rf.id, exchange_id=xid, pay_txn_id=txn.id))
+                   created_by=rt.created_by, refund_id=rf.id, exchange_id=xid, pay_txn_id=txn.id,
+                   shift_id=payment_shift(db, order, rt.created_by)))
     order.refunded_amount += rt.amount
     order.pay_status = ("refunded" if all(i.refunded_qty == i.qty for i in order.items)
                         else "partial_refunded" if not xid else "paid")

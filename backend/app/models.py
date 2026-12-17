@@ -346,6 +346,8 @@ class RequisitionLine(Base):
 class Shift(Base):
     """收银员交班：开班时点备用金，交班时按这段时间自己经手的收款算应有现金，填实点现金算差额。"""
     __tablename__ = "shifts"
+    # 升级时尚未结束的旧班次沿用原时间口径，新开班按流水归属。
+    by_payment: Mapped[bool] = mapped_column(Boolean, default=False)
     # 同一收银员在同一门店同时只能有一个“当班中”：两台机器同时点开班也只会开出一班
     __table_args__ = (Index("uq_shifts_open", "store_id", "user_id", unique=True,
                             postgresql_where=text("status = 'open'"), sqlite_where=text("status = 'open'")),)
@@ -466,6 +468,7 @@ class Payment(Base):
     pay_txn_id 为空的是店员确认后记账；不为空的是微信支付 / 支付宝在线收款，钱以支付平台为准。
     """
     __tablename__ = "payments"
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"), nullable=True, index=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
     kind: Mapped[str] = mapped_column(String(10))  # pay / refund
