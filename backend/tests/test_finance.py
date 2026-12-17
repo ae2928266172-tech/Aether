@@ -246,3 +246,43 @@ def test_mixed_supplier_batches_transfer_and_refund(admin, world):
         w["clerk"].post(f"/api/orders/{o['id']}/refund", {"lines":[{"order_item_id":o["items"][0]["id"],"qty":1}]})
         assert admin.get(url, supplier_id=other)["priced_total"] == total
     assert sorted(b["qty"] for b in batches()) == [1,1,2]
+
+
+def test_locked_month_and_partial_refund_next_month(admin, world):
+    from datetime import timedelta
+    from app.db import SessionLocal
+    from app.models import Order, Refund
+    from sqlalchemy import select
+
+    w = world
+    sid, sup = w["cup"]["id"], w["sup"]["id"]
+    other = admin.post("/api/suppliers", {"name":"跨月代销"})["id"]
+    for supplier in (sup, other):
+        admin.post("/api/stock-docs", {"kind":"in", "to_location_id":w["s1"]["location_id"],
+            "supplier_id":supplier, "supply_mode":"consignment",
+            "lines":[{"stock_item_id":sid, "qty":2, "batch_no":"SAME"}]})
+    o = w["clerk"].post("/api/pos/checkout", {"store_id":w["s1"]["id"],
+        "lines":[{"sku_id":w["big"]["id"], "qty":2}], "payments":[{"method":"cash","amount":3600}]})
+
+    def partial(operator):
+        operator.post(f"/api/orders/{o['id']}/refund",
+            {"lines":[{"order_item_id":o["items"][0]["id"], "qty":1}]})
+
+    partial(w["clerk"])
+    prior = now().replace(day=1) - timedelta(days=1)
+    with SessionLocal() as db:
+        db.get(Order, o["id"]).paid_at = prior
+        db.scalar(select(Refund).where(Refund.order_id == o["id"])).created_at = prior
+        db.commit()
+    old, current = ["/api/finance/month/"+t.strftime("%Y-%m") for t in (prior, now())]
+    for supplier, price in [(sup, 35),(other, 65)]:
+        admin.put(f"{old}/prices/{sid}", {"supplier_id":supplier, "price":price})
+    admin.post(old+"/close", {})
+    frozen = admin.get(old)
+    assert frozen["priced_total"] == 70 and frozen["locked"]
+    # 超过门店退款时限的老订单，需后台管理员办理。
+    partial(admin)
+    admin.put(f"{current}/prices/{sid}", {"supplier_id":sup, "price":35})
+    assert admin.get(old) == frozen
+    assert admin.get(current, supplier_id=sup)["priced_total"] == -70
+    assert admin.get(current, supplier_id=other)["rows"] == []
