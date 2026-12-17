@@ -71,7 +71,7 @@
         <button type="button" class="ai-icon ai-clear" title="清空对话">清空</button>
         <button type="button" class="ai-icon ai-close" aria-label="关闭">×</button></div>
       <div class="ai-body"></div>
-      <form class="ai-input"><input type="text" maxlength="500" placeholder="输入问题，如：今天卖了多少？" autocomplete="off">
+      <form class="ai-input"><input type="text" maxlength="500" autocomplete="off">
         <button type="submit" class="ai-send">发送</button></form>`;
     document.body.appendChild(btn);
     document.body.appendChild(panel);
