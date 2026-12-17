@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session
 
 from .. import db as dbmod
 from ..db import get_db
-from ..models import AssistantLog, User
+from ..models import AssistantAction, AssistantLog, User
 from ..security import current_user, require
 from ..services import assistant as svc
+from ..services import assistant_actions as acts
 
 router = APIRouter(prefix="/api/assistant", tags=["智能助手"])
 
@@ -48,11 +49,31 @@ def ask(body: AskIn, db: Session = Depends(get_db), user: User = Depends(current
         db.rollback()
         partial, msg = e.partial, str(e)
         if partial is not None:  # 已经调用过 DeepSeek：记下来，计入次数和费用
-            _write(lambda w: svc.save_log(w, w.get(User, uid), store_id, question, partial, msg))
+            def w_err(w):
+                svc.save_log(w, w.get(User, uid), store_id, question, partial, msg)
+                w.commit()
+            _write(w_err)
         raise HTTPException(400, msg)
     db.rollback()
-    _write(lambda w: svc.save_log(w, w.get(User, uid), store_id, question, result))
-    return {"answer": result["answer"], "sources": result["sources"]}
+    saved = {}
+
+    def w_ok(w):
+        log_id = svc.save_log(w, w.get(User, uid), store_id, question, result)
+        saved["actions"] = acts.save(w, uid, log_id, result["actions"])
+        w.commit()
+    _write(w_ok)
+    return {"answer": result["answer"], "sources": result["sources"], "actions": saved["actions"]}
+
+
+@router.post("/actions/{aid}/confirm")
+def confirm_action(aid: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """管理员确认执行智能助手生成的操作。"""
+    return acts.confirm(db, user, aid)
+
+
+@router.post("/actions/{aid}/cancel")
+def cancel_action(aid: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return acts.cancel(db, user, aid)
 
 
 @router.get("/logs")
@@ -70,9 +91,15 @@ def logs(user_id: int | None = None, begin: date | None = None, end: date | None
     cost = db.scalar(select(func.coalesce(func.sum(q.subquery().c.cost), 0)))
     size = max(1, min(size, 200))
     rows = db.scalars(q.order_by(AssistantLog.id.desc()).offset((max(page, 1) - 1) * size).limit(size)).all()
+    by_log = {}
+    if rows:
+        for a in db.scalars(select(AssistantAction).where(AssistantAction.log_id.in_([r.id for r in rows]))
+                            .order_by(AssistantAction.id)):
+            by_log.setdefault(a.log_id, []).append(acts.out(a))
     return {"total": total, "cost": round((cost or 0) / 10000, 4), "month_cost": round(svc.month_cost(db) / 10000, 2),
             "items": [{"id": r.id, "at": r.at.strftime("%Y-%m-%d %H:%M:%S"), "user_name": r.user_name,
                        "question": r.question, "answer": r.answer, "ok": r.ok,
                        "tools": [t.get("name") for t in (r.tools or [])],
-                       "tokens_in": r.tokens_in, "tokens_out": r.tokens_out, "cost": round(r.cost / 10000, 4)}
+                       "tokens_in": r.tokens_in, "tokens_out": r.tokens_out, "cost": round(r.cost / 10000, 4),
+                       "actions": by_log.get(r.id, [])}
                       for r in rows]}

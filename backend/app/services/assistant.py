@@ -5,6 +5,8 @@
 - DeepSeek 只能调用下面写好的只读查询，每个查询按提问人账号权限过滤：店员看不到营收、成本和别的门店。
 - 发给 DeepSeek 的内容不含顾客手机号、床号、备注。
 - 每人每天提问次数、全站每月费用上限在“业务规则”里设置；问答记录保留 90 天。
+- 2026-12-17 Aether 加：后台管理员可以让它代办新增商品、改价、出入库等，但只生成待确认单，
+  点“确认执行”后才执行并记操作日志，见 services/assistant_actions.py。
 
 密钥放服务器环境变量 DEEPSEEK_API_KEY（/etc/shouyin/shouyin.env），不进代码和数据库。
 """
@@ -417,10 +419,11 @@ TOOLS = {
 }
 
 
-def tool_specs() -> list[dict]:
+def tool_specs(user: User | None = None) -> list[dict]:
+    from .assistant_actions import write_specs
     return [{"type": "function", "function": {"name": k, "description": v[1],
                                               "parameters": {"type": "object", "properties": v[2]}}}
-            for k, v in TOOLS.items()]
+            for k, v in TOOLS.items()] + (write_specs(user) if user is not None else [])
 
 
 def run_tool(db: Session, user: User, name: str, raw_args: str, ctx: dict) -> tuple[str, str]:
@@ -431,6 +434,13 @@ def run_tool(db: Session, user: User, name: str, raw_args: str, ctx: dict) -> tu
             args = {}
     except ValueError:
         args = {}
+    from .assistant_actions import WRITE_TOOLS, propose
+    if name in WRITE_TOOLS:
+        try:
+            result = propose(db, user, name, args, ctx)
+        finally:
+            db.rollback()
+        return json.dumps(result, ensure_ascii=False, default=str), ""
     if name not in TOOLS:
         return json.dumps({"错误": "没有这个查询"}, ensure_ascii=False), ""
     try:
@@ -447,6 +457,12 @@ def run_tool(db: Session, user: User, name: str, raw_args: str, ctx: dict) -> tu
 
 
 # ---------------- 系统提示 ----------------
+
+WRITE_RULES = """7. 这个后台账号可以让你代办新增商品、新建库存品、改售价、入库/出库/调拨/盘点（用 propose_ 开头的工具）。
+   这些工具不会直接改数据，只生成“待确认单”，管理员在界面上点“确认执行”后才生效，并记入操作日志。
+   名称拿不准时先用查询工具查清楚；售价、数量、地点、出库原因等关键信息没说清楚就先问，不要猜。
+   生成后用一两句话复述要做的事，提醒核对后点确认。不要说“已完成”。删除、作废、退款、改权限等不在范围内，请对方去后台页面操作。
+"""
 
 MANUAL = """系统使用说明（回答“怎么操作”类问题时参考，只按这里说的回答，不知道就说不清楚、请问管理员）：
 后台（/web/admin/）菜单：
@@ -481,6 +497,8 @@ def system_prompt(db: Session, user: User, ctx: dict) -> str:
     if has_perm(user, "pos"):
         can.append("自己当前班次")
     cur = next((s.name for s in stores if s.id == ctx.get("store_id")), "")
+    from .assistant_actions import write_specs
+    write = bool(write_specs(user))
     return f"""你是“{get_setting(db, 'rules').get('company_name') or '本公司'}”收银与库存系统里的智能助手，回答员工关于经营数据和系统操作的问题。
 现在是北京时间 {t:%Y-%m-%d %H:%M}，星期{week}。
 提问人：{user.display_name or user.username}（{user.role.name}{'，后台账号' if user.role.is_admin else '，门店账号'}）。{f'当前门店：{cur}。' if cur else ''}
@@ -490,11 +508,11 @@ def system_prompt(db: Session, user: User, ctx: dict) -> str:
 规则：
 1. 数字必须来自查询结果，不能估算或编造；查不到就直说查不到。
 2. 账号没有权限的数据（例如店员问营收、成本、毛利、别的门店），直接说“你的账号没有这个权限”，不要尝试绕开。
-3. 你只能查，不能改任何数据。需要动手的事（报损、调拨、退款、改价等），告诉对方去哪个页面操作。
+3. {'除第 7 条的待确认单外，你不能改任何数据' if write else '你只能查，不能改任何数据'}。其他需要动手的事（退款、作废单据、改权限等），告诉对方去哪个页面操作。
 4. 只回答和本系统、本店经营有关的问题；无关的（闲聊、写文章、医疗诊断等）礼貌拒绝。
 5. 用简体中文，书面、简洁，先给结论；金额写“元”，保留两位小数；数据多时用简短列表或 Markdown 表格。
 6. “今天”“本周”“本月”“上月”等按上面的当前日期换算成具体日期再查询；一周从星期一开始。
-
+{WRITE_RULES if write else ''}
 {MANUAL}"""
 
 
@@ -542,7 +560,7 @@ def ask(db: Session, user: User, question: str, store_id: int | None = None, his
     messages = [{"role": "system", "content": system_prompt(db, user, ctx)}] + _history(history) + \
                [{"role": "user", "content": question}]
     db.rollback()  # 调 DeepSeek 期间不占数据库事务
-    specs = tool_specs()
+    specs = tool_specs(user)
     used, sources = [], []
     usage = {"in": 0, "out": 0, "cost": 0}
     t = now()
@@ -580,14 +598,16 @@ def ask(db: Session, user: User, question: str, store_id: int | None = None, his
     if not answer:
         answer = "没能得出答案，请换个问法或缩小范围再试。"
     return {"answer": answer, "sources": sources, "tools": used, "tokens_in": usage["in"],
-            "tokens_out": usage["out"], "cost": usage["cost"]}
+            "tokens_out": usage["out"], "cost": usage["cost"], "actions": ctx.get("actions", [])}
 
 
-def save_log(db: Session, user: User, store_id: int | None, question: str, result: dict | None, error: str = "") -> None:
-    db.add(AssistantLog(user_id=user.id, user_name=user.display_name or user.username, store_id=store_id,
+def save_log(db: Session, user: User, store_id: int | None, question: str, result: dict | None, error: str = "") -> int:
+    row = AssistantLog(user_id=user.id, user_name=user.display_name or user.username, store_id=store_id,
                         question=question[:600], answer=error or (result or {}).get("answer", ""),
                         tools=(result or {}).get("tools", []), ok=not error,
                         tokens_in=(result or {}).get("tokens_in", 0), tokens_out=(result or {}).get("tokens_out", 0),
-                        cost=(result or {}).get("cost", 0)))
+                        cost=(result or {}).get("cost", 0))
+    db.add(row)
     db.execute(delete(AssistantLog).where(AssistantLog.at < now() - timedelta(days=KEEP_DAYS)))
-    db.commit()
+    db.flush()
+    return row.id

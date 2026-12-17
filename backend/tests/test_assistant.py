@@ -210,3 +210,117 @@ def test_cost_and_peak():
     assert svc.cost_of(u, datetime(2026, 12, 16, 10)) == 100000   # 周三上午高峰：2+8=10 元
     assert svc.cost_of(u, datetime(2026, 12, 16, 20)) == 50000    # 晚上半价
     assert svc.cost_of(u, datetime(2026, 12, 19, 10)) == 50000    # 周六半价
+
+
+# ---------------- 写操作：只生成待确认单，管理员确认后才执行 ----------------
+
+def audit_actions(admin):
+    return [r["action"] for r in admin.get("/api/audit-logs", size=200)["rows"]]
+
+
+def test_stock_in_needs_confirm_and_is_logged(client, admin, world, fake):
+    from conftest import stock_of
+    w = world
+    m = fake(("propose_stock_doc", {"kind": "in", "lines": [
+        {"stock_item": "纸杯", "qty": 20, "unit_cost": 0.6, "batch_no": "B9", "expiry_date": "2027-06-30"}]}))
+    r = admin.post("/api/assistant/ask", {"question": "纸杯入库 20 个，进价 0.6，批号 B9，有效期到 2027-06-30"})
+    assert "已生成待确认单" in m.tool_results[0]
+    [act] = r["actions"]
+    assert act["status"] == "pending" and "入库" in act["title"] and "纸杯  20 个" in act["detail"][0]
+    # 没确认之前库存不变
+    assert stock_of(admin, w["wh"]["id"], w["cup"]["id"]) == 850
+    done = admin.post(f"/api/assistant/actions/{act['id']}/confirm")
+    assert done["status"] == "done" and done["result"].startswith("已生成入库单")
+    assert stock_of(admin, w["wh"]["id"], w["cup"]["id"]) == 870
+    # 再点一次不会重复入库
+    admin.post(f"/api/assistant/actions/{act['id']}/confirm", expect=400)
+    assert stock_of(admin, w["wh"]["id"], w["cup"]["id"]) == 870
+    acts = audit_actions(admin)
+    assert "库存单据" in acts and "智能助手操作" in acts
+    # 记录页能看到这张单和结果
+    it = admin.get("/api/assistant/logs")["items"][0]
+    assert it["actions"][0]["status"] == "done" and it["tools"] == ["propose_stock_doc"]
+
+
+def test_create_product_with_new_stock_item(client, admin, world, fake):
+    fake(("propose_create_product", {"name": "棉签", "unit": "包", "category": "饮品",
+                                     "skus": [{"name": "50支", "price": 3.5, "cost": 1.2}]}))
+    r = admin.post("/api/assistant/ask", {"question": "新增商品棉签，一包 3.5 元"})
+    [act] = r["actions"]
+    assert any("新建库存品：棉签" in d for d in act["detail"])
+    assert not admin.get("/api/products", keyword="棉签")
+    admin.post(f"/api/assistant/actions/{act['id']}/confirm")
+    [p] = admin.get("/api/products", keyword="棉签")
+    assert p["skus"][0]["price"] == 350 and p["skus"][0]["stock_item_name"] == "棉签"
+    items = {i["name"]: i for i in admin.get("/api/stock-items")}
+    assert items["棉签"]["cost"] == 120
+    acts = audit_actions(admin)
+    assert "商品新增" in acts and "库存品新增" in acts and "智能助手操作" in acts
+
+
+def test_set_price_and_stale_check(client, admin, world, fake):
+    w = world
+    fake(("propose_set_price", {"product": "杯装水", "sku": "小份", "price": 12}))
+    [act] = admin.post("/api/assistant/ask", {"question": "杯装水小份改成 12 元"})["actions"]
+    assert act["detail"] == ["10.00 元 → 12.00 元"]
+    admin.post(f"/api/assistant/actions/{act['id']}/confirm")
+    sku = next(s for s in admin.get(f"/api/products/{w['water']['id']}")["skus"] if s["name"] == "小份")
+    assert sku["price"] == 1200
+    assert "改价" in audit_actions(admin)
+    # 生成后价格又被别人改了：执行失败，不覆盖
+    fake(("propose_set_price", {"product": "杯装水", "sku": "大份", "price": 20}))
+    [act] = admin.post("/api/assistant/ask", {"question": "大份改 20"})["actions"]
+    from app.models import Sku
+    with dbmod.SessionLocal() as db:
+        db.get(Sku, w["big"]["id"]).price = 1900
+        db.commit()
+    res = admin.post(f"/api/assistant/actions/{act['id']}/confirm")
+    assert res["status"] == "failed" and "19.00" in res["result"]
+
+
+def test_bad_proposal_goes_back_to_model(client, admin, world, fake):
+    m = fake(("propose_stock_doc", {"kind": "out", "from_location": "一号店", "reason": "报损",
+                                    "lines": [{"stock_item": "不存在的东西", "qty": 1}]}))
+    r = admin.post("/api/assistant/ask", {"question": "报损"})
+    assert r["actions"] == [] and "找不到库存品" in m.tool_results[0]
+
+
+def test_write_only_for_admin_and_owner(client, admin, world, fake, monkeypatch):
+    clerk = world["clerk"]
+    seen = {}
+
+    def spy(messages, tools):
+        seen["tools"] = [t["function"]["name"] for t in tools]
+        return {"usage": {}, "choices": [{"message": {"content": "好"}}]}
+    monkeypatch.setattr(svc, "call_model", spy)
+    clerk.post("/api/assistant/ask", {"question": "入库"})
+    assert not any(n.startswith("propose_") for n in seen["tools"])
+    admin.post("/api/assistant/ask", {"question": "入库"})
+    assert "propose_stock_doc" in seen["tools"] and "propose_create_product" in seen["tools"]
+    # 店员即使伪造工具调用也生成不了
+    m = fake(("propose_set_price", {"product": "杯装水", "sku": "小份", "price": 1}))
+    r = clerk.post("/api/assistant/ask", {"question": "改价"})
+    assert r["actions"] == [] and "不能通过智能助手" in m.tool_results[0]
+    # 别人的待确认单不能确认；过期的不能确认；取消后不能确认
+    fake(("propose_set_price", {"product": "杯装水", "sku": "小份", "price": 11}))
+    [act] = admin.post("/api/assistant/ask", {"question": "改价"})["actions"]
+    clerk.post(f"/api/assistant/actions/{act['id']}/confirm", expect=404)
+    from app.models import AssistantAction
+    with dbmod.SessionLocal() as db:
+        db.get(AssistantAction, act["id"]).created_at = now() - timedelta(minutes=31)
+        db.commit()
+    assert "已过期" in admin.post(f"/api/assistant/actions/{act['id']}/confirm", expect=400)["detail"]
+    fake(("propose_set_price", {"product": "杯装水", "sku": "小份", "price": 11}))
+    [act] = admin.post("/api/assistant/ask", {"question": "改价"})["actions"]
+    assert admin.post(f"/api/assistant/actions/{act['id']}/cancel")["status"] == "cancelled"
+    admin.post(f"/api/assistant/actions/{act['id']}/confirm", expect=400)
+
+
+def test_adjust_shows_book_qty(client, admin, world, fake):
+    from conftest import stock_of
+    w = world
+    fake(("propose_stock_doc", {"kind": "adjust", "to_location": "一号店", "lines": [{"stock_item": "纸杯", "qty": 95}]}))
+    [act] = admin.post("/api/assistant/ask", {"question": "一号店纸杯盘点实数 95"})["actions"]
+    assert act["detail"] == ["纸杯：账面 100 → 实盘 95 个（-5）"]
+    admin.post(f"/api/assistant/actions/{act['id']}/confirm")
+    assert stock_of(admin, w["s1"]["location_id"], w["cup"]["id"]) == 95

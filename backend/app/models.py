@@ -689,3 +689,19 @@ class AssistantLog(Base):
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     cost: Mapped[int] = mapped_column(Integer, default=0)  # 费用，单位：0.0001 元
+
+
+class AssistantAction(Base):
+    """智能助手生成的待确认操作（新增商品、改价、出入库等）。管理员点“确认执行”后才真正执行，原记录保留。"""
+    __tablename__ = "assistant_actions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    log_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    kind: Mapped[str] = mapped_column(String(30))  # stock_doc / create_product / set_price / create_stock_item
+    title: Mapped[str] = mapped_column(String(200), default="")
+    detail: Mapped[list] = mapped_column(JSON, default=list)  # 给人看的明细行
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)  # 执行用的参数（已解析成 id）
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending / done / cancelled / failed / expired
+    result: Mapped[str] = mapped_column(String(500), default="")
+    done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
