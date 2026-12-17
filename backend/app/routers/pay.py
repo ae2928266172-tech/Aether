@@ -5,7 +5,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..db import get_db
+from datetime import timedelta
+from ..db import get_db, now
 from ..models import Order, PayTxn, Store, User
 from ..security import check_store_access, current_user, require
 from ..serialize import order_out
@@ -87,6 +88,31 @@ def pos_start(body: PosStartIn, request: Request, db: Session = Depends(get_db),
                               request.client.host if request.client else "", body.checkout_id)
     db.commit()
     return _txn_view(db, txn, code_url)
+
+
+@router.get("/pos/recent")
+def recent(store_id: int, db: Session = Depends(get_db), user: User = Depends(require("pos"))):
+    """仅返回本账号在该店可用原号恢复的交易，不返回付款凭证或渠道上下文。"""
+    check_store_access(user, store_id)
+    since = now() - timedelta(hours=24)
+    rows = []
+    online = select(PayTxn).where(PayTxn.created_by == user.id, PayTxn.created_at >= since,
+        PayTxn.context["store_id"].as_integer() == store_id, PayTxn.context["kind"].as_string() == "pos",
+        PayTxn.status.in_(("paid", "pending")), PayTxn.request_id.is_not(None)).order_by(
+        PayTxn.order_id.is_(None).desc(), PayTxn.id.desc()).limit(100)
+    for t in db.scalars(online):
+        if t.context.get("checkout_id"):
+            rows.append({"no": t.out_no, "at": t.created_at, "amount": t.amount,
+                         "status": "待查" if t.status == "pending" else "已收款" if t.order_id else "已收未开单",
+                         "request_id": t.request_id, "checkout_id": t.context["checkout_id"], "manual": False})
+    manual = select(Order.no, Order.paid_at, Order.payable_amount, Order.request_id).where(
+        Order.created_by == user.id, Order.store_id == store_id, Order.source == "pos", Order.paid_at >= since,
+        Order.request_id.is_not(None), ~select(PayTxn.id).where(PayTxn.order_id == Order.id).exists()
+    ).order_by(Order.id.desc()).limit(100)
+    for no, at, amount, key in db.execute(manual):
+        rows.append({"no": no, "at": at, "amount": amount, "status": "已入账", "request_id": key,
+                     "checkout_id": key, "manual": True})
+    return sorted(rows, key=lambda row: row["at"], reverse=True)
 
 
 class Recovery(BaseModel):

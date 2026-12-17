@@ -7,6 +7,7 @@ const Pos = {
     <div class="pos-main">
       <section class="pos-left" aria-label="商品">
         <div class="scan-bar">
+          <button type="button" class="kb-btn" @click="showRecent" :disabled="!!recovery">找回交易</button>
           <div class="scan" data-no-osk>
             <el-input ref="scan" v-model="scanText" size="large" placeholder="扫条码，或输入名称 / 拼音首字母（如 ydfd 找引流管腹带）" clearable>
               <template #prefix><span class="ico" v-html="icon('scan')"></span></template>
@@ -100,6 +101,16 @@ const Pos = {
     <el-dialog v-model="dropDlg" title="删除挂单" width="400px" append-to-body>
       <div>确定删除 {{dropTarget && dropTarget.time}} 的挂单吗？删除后无法恢复。</div>
       <template #footer><el-button size="large" @click="dropDlg = false">取消</el-button><el-button size="large" type="danger" @click="dropHeld">删除</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="recentOpen" title="找回交易 · 本人本店最近 24 小时" width="720px" append-to-body>
+      <p>电子支付与手工收款各最多 100 笔。只查询原交易，不会再次扣款。找回后可补打小票。</p>
+      <el-table :data="recent" max-height="380">
+        <el-table-column label="时间" width="120"><template #default="{row}">{{row.at.slice(5,16).replace('T',' ')}}</template></el-table-column>
+        <el-table-column prop="no" label="交易或订单号" min-width="190"/>
+        <el-table-column label="原应收"><template #default="{row}">¥{{yuan(row.amount)}}</template></el-table-column>
+        <el-table-column prop="status" label="状态" width="110"/>
+        <el-table-column label="操作"><template #default="{row}"><el-button link type="primary" @click="resumeRecent(row)">找回</el-button></template></el-table-column>
+      </el-table>
     </el-dialog>
     <pick-dialog v-model="skuDlg" :product="skuProduct" shortcuts @pick="add" />
     <el-dialog v-model="doneDlg" title="收款成功" width="440px" class="done-dlg">
@@ -341,6 +352,25 @@ const Pos = {
     // 扫码枪当键盘用：焦点不在输入框时打的字自动进搜索框；在备注、数量框里扫码也能认出来，不会把条码写进去
     const det = K.createScanDetector();
     const isEl = (r, t) => r && r.value && (r.value.input === t || r.value.textarea === t);
+    const recentOpen=ref(false), recent=ref([]);
+    async function showRecent() {
+      try {
+        recent.value=await api.get('/api/pay/pos/recent',{store_id:props.storeId});
+        recentOpen.value=true;
+      } catch(e){ err(e); }
+    }
+    async function resumeRecent(row) {
+      if (cart.value.length || remark.value || paying || payDlg.value || recovery.value)
+        return ElMessage.warning('请先挂单或处理当前交易');
+      const original=checkoutId.value;
+      try {
+        checkoutId.value=row.checkout_id;
+        saveAttempt(row.request_id,row.manual);
+      } catch(e){ checkoutId.value=original; return err(e); }
+      recentOpen.value=false;
+      recovery.value=row;
+      await lookup();
+    }
     const payNow = () => { if (!recovery.value && cart.value.length) payDlg.value = true; };
     const move = (d) => { if (cart.value.length) sel.value = Math.max(0, Math.min(cart.value.length - 1, (sel.value < 0 ? cart.value.length : sel.value) + d)); };
     const bump = (d) => { const l = cart.value[sel.value]; if (!l) return; if (d < 0) dec(sel.value); else l.qty++; };
@@ -360,7 +390,7 @@ const Pos = {
       'Ctrl+Delete': clear, ArrowUp: () => move(-1), ArrowDown: () => move(1),
     };
     const onKey = (e) => {
-      if (e.isComposing || e.keyCode === 229 || msgBoxOpen() || recovery.value || payDlg.value) return;  // 输入法打字中、确认框、收款框（收款框自己处理）
+      if (e.isComposing || e.keyCode === 229 || msgBoxOpen() || recentOpen.value || recovery.value || payDlg.value) return;  // 输入法打字中、确认框、收款框（收款框自己处理）
       const c = K.combo(e), t = e.target, now = e.timeStamp || performance.now();
       const inScan = isEl(scan, t), inRemark = isEl(remarkRef, t), qi = qtyEls.indexOf(t);
       if (doneDlg.value) {  // 收款成功框：回车继续；直接扫下一件也行
@@ -424,7 +454,7 @@ const Pos = {
     onMounted(() => { if (recovery.value) lookup(); load(); setTimeout(() => scan.value && scan.value.focus(), 300); window.addEventListener('keydown', onKey, true); });
     watch(() => props.sync, load);  // 顶部“同步”：重新拉商品、价格、分类，购物车里已加的不动
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
-    return { recovery, checking, pendingTid, unposted, recoveryMsg, lookup, acknowledge, saveAttempt, clearAttempt,
+    return { recentOpen, recent, showRecent, resumeRecent, recovery, checking, pendingTid, unposted, recoveryMsg, lookup, acknowledge, saveAttempt, clearAttempt,
       checkoutId, paidOnline, kbOpen, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
       scanDlg, scanMatches, priceText, add, pick, tap, onScan, held, heldDlg, hold, takeHeld, dropHeld, askDropHeld, dropDlg, dropTarget, heldPg, heldPages, heldPage, inCart, dec, fix, clear, count, total, lines, pay, reprint, yuan,
       visible, more, thumb: Shouyin.thumb, sel, qtyEls, remarkRef, remarkDlg, openRemark, drawer, remove, icon, posKeys: K.POS_KEYS, kbPress,

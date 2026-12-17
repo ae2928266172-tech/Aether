@@ -376,3 +376,22 @@ def test_resume_interrupted_refund_by_original_operator(admin, world, gws):
     assert not clerk.get(url).get("pending_refund")
     assert cups(admin, world) == 99
     assert len(next(iter(gws["wechat"].trades.values()))["refunds"]) == 1
+
+
+def test_recent_recovers_same_operator_store_only(admin, world, gws):
+    w = world
+    start(w, auth_code=WX_OK, request_id="localpay", checkout_id="cart-key")
+    start(w, auth_code=WX_HOLD, request_id="localwait", checkout_id="cart-wait")
+    store = w["s1"]["id"]
+    w["clerk"].post("/api/pos/checkout", {"store_id":store, "request_id":"cash-key",
+         "lines":[{"sku_id":w["small"]["id"],"qty":1}], "payments":[{"method":"cash","amount":1000}]})
+    url = "/api/pay/pos/recent"
+    assert not admin.get(url, store_id=store)
+    rows = w["clerk"].get(url, store_id=store)
+    assert {r["request_id"] for r in rows} == {"localpay","cash-key","localwait"}
+    for r in rows:
+        assert set(r) == {"no","at","amount","status","request_id","checkout_id","manual"}
+        if r["status"] != "待查":
+            original = w["clerk"].post("/api/pay/pos/recover", dict(r, store_id=store))
+            assert original["order"]["id"]
+    assert cups(admin, w) == 97
