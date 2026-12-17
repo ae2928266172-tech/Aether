@@ -399,3 +399,14 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 
 /* 触屏：输入框字号不小于 16px，否则 iPhone 点输入框会自动放大页面且不缩回 */
 @media (pointer: coarse) { input, textarea, select { font-size: 16px !important; } }
+
+/* “更多”页功能图标：按分类分组，每行 4 个 */
+.m-apps { background: var(--panel); border-radius: var(--lenso-shape-group, 22px); box-shadow: var(--lenso-surface-shadow); padding: 14px 8px 6px; flex-shrink: 0; }
+.m-apps h3 { margin: 0 0 6px 10px; font-size: 15px; font-weight: 600; color: var(--text); }
+.m-apps-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.m-app { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 10px 2px 12px; border: 0; background: none;
+  color: var(--text); font: inherit; font-size: 13px; line-height: 1.2; text-align: center; text-decoration: none; border-radius: 10px; -webkit-tap-highlight-color: transparent; }
+.m-app:active { background: var(--bg); }
+.m-app-ico { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+  background: var(--primary-soft, #E3F1EF); color: var(--primary, #0A7F79); }
+.m-app-ico svg { width: 24px; height: 24px; }
