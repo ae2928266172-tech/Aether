@@ -111,6 +111,36 @@ def test_pages(client, admin, world):
             with dbmod.SessionLocal() as db:
                 assert db.query(Order).count() == 3
                 assert db.query(PayTxn).count() == 1
+            # 同一个已找回的订单在渠道异步退款失败后，由管理员登记已补付的现金。
+            from app.models import PayRefundTxn
+            from app.services.pay.service import check_refund
+            order = recovered.value.json()["order"]
+            gw = pay.gateway("wechat")
+            gw.refund = lambda *args: pay.RefundResult("processing")
+            gw.query_refund = lambda *args: pay.RefundResult("failed")
+            url = f"/api/orders/{order['id']}"
+            world["clerk"].post(url + "/refund", {"request_id": "ui-failed",
+                "lines": [{"order_item_id": order["items"][0]["id"], "qty": 1}]})
+            with dbmod.SessionLocal() as db:
+                check_refund(db, db.query(PayRefundTxn).one().id)
+                db.commit()
+            for operator in (world["clerk"], admin):
+                visit("store/", operator)
+                page.locator(".tab").filter(has_text="订单").first.click()
+                page.locator(".ocard").filter(has_text=order["no"]).click()
+                page.get_by_text("原路退款失败 ·", exact=False).first.wait_for()
+                action = page.get_by_text("登记已现金补退", exact=True)
+                if operator is not admin:
+                    assert action.count() == 0
+                    continue
+                action.click()
+                box = page.locator(".el-message-box")
+                box.locator("input").fill("模拟现金签收")
+                with page.expect_response("**/record-cash") as cash:
+                    box.get_by_text("已核实并登记", exact=True).click()
+                assert cash.value.ok
+                action.wait_for(state="detached")
+                assert admin.get(url)["pay_status"] == "refunded"
         finally:
             pay.reset()
         page.set_viewport_size({"width": 390, "height": 844})
