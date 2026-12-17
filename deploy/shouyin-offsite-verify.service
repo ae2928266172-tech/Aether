@@ -1,0 +1,16 @@
+[Unit]
+StartLimitIntervalSec=3h
+StartLimitBurst=3
+Description=Shouyin remote verify
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/shouyin/offsite.env
+ExecStart=/bin/bash /opt/shouyin/current/deploy/offsite.sh verify
+PrivateTmp=true
+UMask=0077
+TimeoutStartSec=2h
+Restart=on-failure
+RestartSec=30min
