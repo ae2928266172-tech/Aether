@@ -1968,9 +1968,10 @@ const App = {
   },
 };
 
-// 手机窄屏把表格排成一行一张卡片：给每个单元格记上所在列的表头，CSS 用它在左边显示“列名”
+// 手机窄屏把表格排成一行一张卡片：给每个单元格记上所在列的表头（CSS 用它显示小字列名），并标出标题格、操作格、宽内容格
 (function labelTableCells() {
   let queued = false;
+  const set = (el, c, on) => { if (el.classList.contains(c) !== on) el.classList.toggle(c, on); };
   const run = () => {
     queued = false;
     document.querySelectorAll('.el-table').forEach(t => {
@@ -1981,14 +1982,21 @@ const App = {
         if (k) heads[k] = th.textContent.trim();
       });
       t.querySelectorAll('.el-table__body-wrapper tbody > tr.el-table__row').forEach(tr => {
+        let first = true;
         for (const td of tr.cells) {
           if (td.dataset.label === undefined) {
             const k = [...td.classList].find(c => /_column_\d+$/.test(c));
             td.dataset.label = (k && heads[k]) || '';
           }
-          // 只有“—”“-”的格子在卡片里不显示，少占一行
-          const e = /^[—–-]?$/.test(td.textContent.trim()) && !td.querySelector('input,button,textarea,img,.el-checkbox,.el-switch');
-          if (td.classList.contains('dash') !== e) td.classList.toggle('dash', e);
+          const txt = td.textContent.trim(), hasField = !!td.querySelector('input,textarea,.el-select,.el-switch,.el-checkbox');
+          // 只有“—”“-”的格子在卡片里不显示
+          set(td, 'dash', /^[—–-]?$/.test(txt) && !hasField && !td.querySelector('img,button,.img-drop'));
+          const special = td.classList.contains('el-table__expand-column') || td.classList.contains('el-table-column--selection');
+          // 第一格当卡片标题；没有列名、只有链接按钮的格子是操作
+          set(td, 'c-title', first && !special && !hasField && !td.querySelector('.img-drop'));
+          set(td, 'c-act', !first && !td.dataset.label && !hasField && (!!td.querySelector('a,button') || (txt.length > 0 && txt.length <= 6)));
+          set(td, 'c-wide', !!td.querySelector('.el-select,textarea,.el-date-editor') || txt.length > 18 || td.querySelectorAll('.el-tag,.chip,.sku-chip').length > 2);
+          if (!special) first = false;
         }
       });
     });
