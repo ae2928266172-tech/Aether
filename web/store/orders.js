@@ -32,19 +32,41 @@ const Orders = {
             <el-tag :type="tagType(cur)" effect="light" round>{{cur.status_text}} · {{cur.pay_status_text}}</el-tag></h2>
           <div class="muted">订单 {{cur.no}} · {{cur.source_text}} · {{cur.created_at.slice(5, 16)}} 下单</div>
         </div>
-        <div class="od-info">
-          <div><span>区域 / 位置</span><b>{{ ((cur.area_name || '') + ' ' + (cur.location_note || '')).trim() || '—' }}</b></div>
-          <div><span>电话</span><b>{{cur.contact_phone || '—'}}</b></div>
-          <div><span>备注</span><b :class="{rmk: cur.remark}">{{cur.remark || '—'}}</b></div>
+        <div class="od-meta">
+          <div><span>收款</span><b>{{ payText(cur) }}</b></div>
+          <div><span>实收</span><b>¥{{yuan(cur.paid_amount)}}</b></div>
+          <div><span>已退</span><b :class="{neg: cur.refunded_amount}">{{ cur.refunded_amount ? '¥' + yuan(cur.refunded_amount) : '—' }}</b></div>
+          <div><span>优惠</span><b>{{ cur.discount_amount ? '−¥' + yuan(cur.discount_amount) + (cur.discount_rate ? '（' + cur.discount_rate / 10 + ' 折）' : '') : '—' }}</b></div>
+          <div><span>付款时间</span><b>{{ cur.paid_at ? cur.paid_at.slice(5, 16) : '—' }}</b></div>
+          <div><span>{{ cur.cancelled_at ? '取消时间' : '完成时间' }}</span><b>{{ (cur.cancelled_at || cur.completed_at || '').slice(5, 16) || '—' }}</b></div>
+          <div><span>件数</span><b>{{ cur.items.reduce((n, i) => n + i.qty, 0) }} 件 / {{ cur.items.length }} 种</b></div>
+          <div><span>小票</span><b>{{ cur.print_count ? '已打 ' + cur.print_count + ' 次' : '未打印' }}</b></div>
+          <div v-if="cur.source === 'online' || cur.area_name || cur.location_note"><span>区域 / 位置</span><b>{{ ((cur.area_name || '') + ' ' + (cur.location_note || '')).trim() || '—' }}</b></div>
+          <div v-if="cur.source === 'online' || cur.contact_phone"><span>电话</span><b>{{cur.contact_phone || '—'}}</b></div>
+          <div v-if="cur.remark" class="wide"><span>备注</span><b class="neg">{{cur.remark}}</b></div>
+          <div v-if="cur.cancel_reason" class="wide"><span>取消原因</span><b class="neg">{{cur.cancel_reason}}</b></div>
         </div>
         <div class="od-items">
-          <el-table :data="cur.items" height="100%">
-            <el-table-column label="商品" min-width="160"><template #default="{row}"><b>{{row.product_name}}</b><el-tag v-if="row.added_at" size="small" type="info" style="margin-left:6px">换货</el-tag><div v-if="row.sku_name!=='默认'" class="muted">{{row.sku_name}}</div></template></el-table-column>
-            <el-table-column prop="qty" label="数量" width="70" align="right" />
-            <el-table-column label="单价" width="100" align="right"><template #default="{row}">¥{{yuan(row.unit_price)}}</template></el-table-column>
-            <el-table-column label="金额" width="110" align="right"><template #default="{row}">¥{{yuan(row.amount)}}</template></el-table-column>
-            <el-table-column label="已退换" width="80" align="right"><template #default="{row}"><span v-if="row.refunded_qty">{{row.refunded_qty}}</span><span v-else class="muted">—</span></template></el-table-column>
+          <el-table :data="cur.items">
+            <el-table-column label="商品" min-width="200"><template #default="{row}"><b>{{row.product_name}}</b><el-tag v-if="row.added_at" size="small" type="info" style="margin-left:6px">换货</el-tag><div v-if="row.sku_name!=='默认'" class="muted">{{row.sku_name}}</div></template></el-table-column>
+            <el-table-column v-if="midCols" label="单位" width="64" align="center"><template #default="{row}">{{row.unit || '—'}}</template></el-table-column>
+            <el-table-column prop="qty" label="数量" width="64" align="right" />
+            <el-table-column label="单价" width="96" align="right"><template #default="{row}">¥{{yuan(row.unit_price)}}</template></el-table-column>
+            <el-table-column label="金额" width="100" align="right"><template #default="{row}">¥{{yuan(row.amount)}}</template></el-table-column>
+            <el-table-column v-if="midCols" label="实付" width="100" align="right"><template #default="{row}">¥{{yuan(row.paid_share != null ? row.paid_share : row.amount)}}</template></el-table-column>
+            <el-table-column label="已退换" width="72" align="right"><template #default="{row}"><span v-if="row.refunded_qty" class="neg">{{row.refunded_qty}}</span><span v-else class="muted">—</span></template></el-table-column>
+            <el-table-column v-if="wideCols" label="注册证 / 批号" min-width="190"><template #default="{row}"><template v-if="row.medical_info && row.medical_info.reg_cert_no"><div class="mi">{{row.medical_info.reg_cert_no}}</div><div v-if="batchText(row.medical_info.batches)" class="muted mi">{{ batchText(row.medical_info.batches) }}</div></template><span v-else class="muted">—</span></template></el-table-column>
           </el-table>
+        </div>
+        <div v-if="cur.payments && cur.payments.length" class="od-pays">
+          <div class="os-h">收退款记录</div>
+          <div v-for="p in cur.payments" :key="p.id" class="od-pay">
+            <span class="k" :class="p.kind">{{p.kind === 'refund' ? '退款' : '收款'}}</span>
+            <span>{{p.method_text}}</span>
+            <b>{{p.kind === 'refund' ? '−' : ''}}¥{{yuan(p.amount)}}</b>
+            <span class="muted"><template v-if="p.change">实收 ¥{{yuan(p.received)}} · 找零 ¥{{yuan(p.change)}}</template></span>
+            <span class="muted t">{{p.created_at.slice(5, 16)}}</span>
+          </div>
         </div>
         <div class="od-sum"><span class="muted">商品 ¥{{yuan(cur.original_amount)}}<template v-if="cur.discount_amount"> · 优惠 −¥{{yuan(cur.discount_amount)}}</template><template v-if="cur.exchanges && cur.exchanges.length"> · 换货差价 {{ xSum >= 0 ? '+' : '−' }}¥{{yuan(Math.abs(xSum))}}</template><template v-if="cur.refunded_amount - xRefund"> · 已退 ¥{{yuan(cur.refunded_amount - xRefund)}}</template></span>
           <span>应收 <b>¥{{yuan(cur.payable_amount)}}</b></span></div>
@@ -534,12 +556,17 @@ const Orders = {
         else ElMessage.success('已退款 ¥' + yuan(r.refund.amount)); } catch (e) { err(e); } finally { rBusy.value = false; }
     };
     const refundAll = () => rLines.value.forEach(l => { l.qty = l.max; });
+    // 按屏宽加列，中栏不出横向滚动：≥1520 加单位、实付，≥1680 再加注册证 / 批号
+    const mq = (w) => { const m = window.matchMedia('(min-width: ' + w + 'px)'), r = ref(m.matches); m.addEventListener('change', (e) => { r.value = e.matches; }); return r; };
+    const midCols = mq(1520), wideCols = mq(1680);
+    const payText = (o) => { const m = [...new Set((o.payments || []).filter(p => p.kind !== 'refund').map(p => p.method_text))]; return m.length ? m.join(' + ') : (o.pay_status_text || '—'); };
+    const batchText = (bs) => { const t = (bs || []).filter(b => b.batch_no || b.expiry).map(b => (b.batch_no ? '批号 ' + b.batch_no : '') + (b.expiry ? ' 效期 ' + b.expiry : '')).join('；'); return t; };
     const print = async () => { try { await printOrder(cur.value.id, cur.value.print_count > 0); } catch (e) { err(e); } try { await refresh(); } catch (e) {} };
     onMounted(load);
     return { repairRefund, repairing, status, source, day, kw, rows, counts, statusTabs, cur, payDlg, rDlg, rLines, rf, can, tagType, load, open, act, curLines, collect, why, cancelNow, cancel, openRefund, doRefund, refundAll, rBusy, showPending, showUnpaid,
       xDlg, xBack, xNew, xAlternatives, xSearch, xKw, xOptions, xSearchPanel, xPickDlg, xProduct, xMatches, xBusy, xScanning, xQ, xErr, x, xBody, xOriginal,
       xAmountOpen, xAmountDraft, xPad, PAD, xToggleAmount, xAmountKey, xReasons, xReasonInput, xReasonPanel, xReasonText, xReasonKeys, xPickReason, xReasonKey,
       priceText, xToggleSearch, xConfirmSearch, xSearchKey, xPickProduct, openExchange, xAddLine, xSetNewQty, doExchange, printExchange, xSum, xRefund,
-      mDlg, mLines, mReason, mBusy, mAdd, mKw, mPrice, mTotal, mOptions, openModify, addLine, doModify, print, yuan, methods: METHODS };
+      mDlg, mLines, mReason, mBusy, mAdd, mKw, mPrice, mTotal, mOptions, openModify, addLine, doModify, print, payText, batchText, midCols, wideCols, yuan, methods: METHODS };
   },
 };

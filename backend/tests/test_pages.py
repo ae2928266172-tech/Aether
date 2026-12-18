@@ -157,7 +157,9 @@ def test_pages(client, admin, world):
                 # 三栏：左列表、中商品、右操作；状态筛选按钮全部显示，不横向截断
                 assert page.locator(".oside").get_by_text("原路退款失败 ·", exact=False).count()
                 assert page.evaluate("[...document.querySelectorAll('.olist-pane .chip')].every(c => { const r = c.getBoundingClientRect(), p = c.parentElement.getBoundingClientRect(); return r.right <= p.right + 1 && c.scrollWidth <= c.clientWidth + 1; })")
-                assert page.evaluate("(() => { const t = document.querySelector('.od-items'); return t.getBoundingClientRect().height > 160; })()")
+                assert page.evaluate("(() => { const t = document.querySelector('.od-items'); return t.scrollWidth <= t.clientWidth + 1; })()")
+                page.locator(".od-meta").get_by_text("实收", exact=True).wait_for()
+                page.locator(".od-pays").get_by_text("收退款记录", exact=True).wait_for()
                 action = page.get_by_text("登记已现金补退", exact=True)
                 if operator is not admin:
                     assert action.count() == 0
