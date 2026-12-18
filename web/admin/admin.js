@@ -8,6 +8,15 @@ const blank = (v) => String(v == null ? '' : v).trim() === '';
 const err = (e) => ElMessage.error(e.message || String(e));
 const daysAgo = (n) => { const d = new Date(Date.now() - n * 86400000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const ok = (m) => ElMessage.success(m || '已保存');
+// 手机窄屏（≤760px）时 ui.phone 为真，几个常用页面换成手机专用的排版
+const phoneMq = matchMedia('(max-width: 760px)');
+const ui = reactive({ phone: phoneMq.matches });
+const onPhoneMq = (e) => { ui.phone = e.matches; };
+phoneMq.addEventListener ? phoneMq.addEventListener('change', onPhoneMq) : phoneMq.addListener(onPhoneMq);
+const fmtQty = (v) => (+(+v || 0).toFixed(3)).toLocaleString('zh-CN', { maximumFractionDigits: 3 });
+const fmtYuan = (fen) => (Math.round(+fen || 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// 数量加减按钮：不小于 min，保留三位小数
+const stepQty = (v, d, min = 0) => { const n = Math.max(min, (parseFloat(v) || 0) + d); return String(+n.toFixed(3)); };
 
 // 图片框：从电脑里把图片拖进来、点一下选文件、或复制图片后在框上按 Ctrl+V，都能上传
 const ImageDrop = {
@@ -45,8 +54,17 @@ const Products = {
   props: ['meta'],
   components: { ImageDrop },
   template: `
-  <div class="panel">
-    <div class="toolbar">
+  <div class="panel" :class="{'m-full': ui.phone}">
+    <template v-if="ui.phone">
+      <div class="m-inv-top">
+        <div class="m-srch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input v-model="kw" placeholder="名称、助记码、货号、条码" type="search" enterkeyhint="search" @keyup.enter="load" @search="load"></div>
+        <span class="m-new" @click="edit()">＋ 新增</span>
+      </div>
+      <div class="m-filt"><el-select class="m-cat" v-model="cat" placeholder="全部分类" clearable @change="load"><el-option v-for="c in meta.categories" :key="c.id" :label="catLabel(c)" :value="c.id" /></el-select>
+        <span>共 {{rows.length}} 个<span class="m-off" :class="{on: showOff}" @click="showOff = !showOff; load()">{{ showOff ? '含已下架' : '显示已下架' }}</span></span></div>
+    </template>
+    <div v-else class="toolbar">
       <el-input v-model="kw" placeholder="名称 / 助记码 / 货号 / 条码" clearable style="width:220px" @keyup.enter="load" />
       <el-select v-model="cat" placeholder="全部分类" clearable style="width:160px" @change="load">
         <el-option v-for="c in meta.categories" :key="c.id" :label="catLabel(c)" :value="c.id" />
@@ -58,28 +76,75 @@ const Products = {
       <span class="grow"></span>
       <el-button type="primary" @click="edit()">＋ 新增商品</el-button>
     </div>
-    <div class="muted" style="margin:-2px 0 12px">共 <b style="color:var(--text)">{{rows.length}}</b> 个商品 · 在售 {{rows.filter(r => r.active).length}} · 仅门店 {{rows.filter(r => r.active && !r.online_visible).length}}</div>
+    <div v-if="!ui.phone" class="muted" style="margin:-2px 0 12px">共 <b style="color:var(--text)">{{rows.length}}</b> 个商品 · 在售 {{rows.filter(r => r.active).length}} · 仅门店 {{rows.filter(r => r.active && !r.online_visible).length}}</div>
     <div class="plist">
       <div v-for="row in rows" :key="row.id" class="plist-row" :class="{off: !row.active}" @click="edit(row)">
         <div class="thumb plist-img"><img v-if="rowImage(row)" :src="thumb(rowImage(row), 160)" loading="lazy" alt=""><svg v-else class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></div>
         <div class="plist-main">
           <div class="plist-top"><span class="c-main">{{row.name}}</span>
-            <el-tag v-if="!row.active" type="info" size="small">已下架</el-tag>
+            <span v-if="ui.phone && !row.active" class="m-tag">已下架</span><span v-else-if="ui.phone && !row.online_visible" class="m-tag o">仅门店</span>
+            <template v-else-if="!ui.phone"><el-tag v-if="!row.active" type="info" size="small">已下架</el-tag>
             <el-tag v-else-if="!row.online_visible" type="warning" size="small">仅门店</el-tag>
-            <el-tag v-else type="success" size="small">在售</el-tag></div>
+            <el-tag v-else type="success" size="small">在售</el-tag></template></div>
           <div class="c-sub">{{[row.category_name || '未分类', row.code && '货号 ' + row.code, row.supplier_name].filter(Boolean).join(' · ')}}<template v-if="row.online_visible && row.active && (qtyText(row) !== '不限数量' || row.area_limited)"> · 扫码{{qtyText(row) !== '不限数量' ? ' ' + qtyText(row) : ''}}{{row.area_limited ? ' 仅 ' + row.area_ids.length + ' 个区域' : ''}}</template></div>
-          <div v-if="showDeduct" class="spec-lines"><div v-for="s in row.skus.filter(x => x.active)" :key="s.id">{{s.name === '默认' ? '' : s.name}} <b>¥{{yuan(s.price)}}</b>
+          <template v-if="!ui.phone"><div v-if="showDeduct" class="spec-lines"><div v-for="s in row.skus.filter(x => x.active)" :key="s.id">{{s.name === '默认' ? '' : s.name}} <b>¥{{yuan(s.price)}}</b>
             <span class="muted">{{ s.stock_item_name ? '扣 ' + s.stock_item_name + ' ×' + s.deduct_qty : '不扣库存' }}</span></div></div>
           <div v-else class="skus"><span v-for="s in row.skus.filter(x => x.active)" :key="s.id" class="sku-chip" :class="{nostock: !s.stock_item_id}"
-            :title="s.stock_item_name ? '扣 ' + s.stock_item_name + ' −' + s.deduct_qty : '不扣库存'">{{s.name === '默认' ? '' : s.name + ' '}}<b>¥{{yuan(s.price)}}</b></span></div>
+            :title="s.stock_item_name ? '扣 ' + s.stock_item_name + ' −' + s.deduct_qty : '不扣库存'">{{s.name === '默认' ? '' : s.name + ' '}}<b>¥{{yuan(s.price)}}</b></span></div></template>
         </div>
+        <span v-if="ui.phone" class="plist-price num">{{priceText(row)}}<small v-if="row.skus.filter(x => x.active).length > 1">{{row.skus.filter(x => x.active).length}} 个规格</small></span>
         <span class="plist-chev">›</span>
       </div>
       <div v-if="!rows.length" class="muted" style="padding:32px 0;text-align:center">暂无商品</div>
     </div>
 
-    <el-dialog v-model="dlg" :title="form.id ? '编辑商品' : '新增商品'" width="900px" top="4vh">
-      <el-form :model="form" label-width="110px">
+    <el-dialog v-model="dlg" :title="form.id ? '编辑商品' : '新增商品'" width="900px" top="4vh" :fullscreen="ui.phone" :show-close="!ui.phone" :class="{'m-page': ui.phone}">
+      <template v-if="ui.phone" #header><div class="m-nav"><span class="m-nav-b" @click="dlg = false">‹ 商品</span><b>{{form.id ? '编辑商品' : '新增商品'}}</b><span class="m-nav-r"></span></div></template>
+      <div v-if="ui.phone" class="mform">
+        <div class="m-gt">基本信息</div>
+        <div class="m-grp">
+          <label class="m-row"><span class="m-l"><i class="m-req">*</i>名称</span><input class="m-v" v-model="form.name" placeholder="必填"></label>
+          <div class="m-row"><span class="m-l">分类</span><el-select class="m-sel" v-model="form.category_ids" multiple collapse-tags filterable placeholder="未分类">
+            <el-option v-for="c in meta.categories" :key="c.id" :label="catLabel(c)" :value="c.id" /></el-select></div>
+          <label class="m-row"><span class="m-l">单位</span><input class="m-v" v-model="form.unit" placeholder="件"></label>
+          <label class="m-row"><span class="m-l">货号</span><input class="m-v num" v-model="form.code" placeholder="选填"></label>
+          <label class="m-row"><span class="m-l">助记码</span><input class="m-v" v-model="form.mnemonic" placeholder="留空自动生成"></label>
+          <div class="m-row"><span class="m-l">供应商</span><el-select class="m-sel" v-model="form.supplier_id" clearable filterable placeholder="未指定">
+            <el-option v-for="s in meta.suppliers" :key="s.id" :label="s.name" :value="s.id" /></el-select></div>
+          <div class="m-row m-row-img"><span class="m-l">图片</span><span class="m-v"><image-drop v-model="form.image" :size="44" /></span></div>
+          <label class="m-row"><span class="m-l">描述</span><input class="m-v" v-model="form.description" placeholder="选填"></label>
+          <div class="m-row"><span class="m-l m-grow">上架销售</span><el-switch v-model="form.active" /></div>
+        </div>
+        <div class="m-gt">规格与售价 · {{form.skus.length}}</div>
+        <div class="m-grp">
+          <div v-for="(s, i) in form.skus" :key="s.id || 'n' + i" class="m-sku" :class="{off: !s.active}" @click="openSku(i)">
+            <div class="m-a"><div class="m-n">{{s.name || '未命名'}}<span v-if="!s.active" class="m-tag">停用</span></div>
+              <div class="m-m num">{{[s.barcode, skuStockText(s)].filter(Boolean).join(' · ')}}</div></div>
+            <b class="m-p num">{{blank(s.price_y) ? '未填' : '¥' + s.price_y}}</b><span class="m-ch">›</span></div>
+          <div class="m-add" @click="openSku(-1)">＋ 添加规格</div>
+        </div>
+        <div class="m-gt">扫码点单</div>
+        <div class="m-grp">
+          <div class="m-row"><span class="m-l m-grow">在扫码点单显示</span><el-switch v-model="form.online_visible" /></div>
+          <label class="m-row"><span class="m-l">每单起订</span><input class="m-v num" v-model="form.min_qty" inputmode="numeric" placeholder="不限"></label>
+          <label class="m-row"><span class="m-l">每单限购</span><input class="m-v num" v-model="form.max_qty" inputmode="numeric" placeholder="不限"></label>
+          <div class="m-row"><span class="m-l m-grow">只在指定区域</span><el-switch v-model="form.area_limited" /></div>
+          <div v-if="form.area_limited" class="m-row"><span class="m-l">区域</span><el-select class="m-sel" v-model="form.area_ids" multiple collapse-tags filterable placeholder="选择区域">
+            <el-option v-for="a in meta.areas" :key="a.id" :label="a.store_name + ' · ' + a.name" :value="a.id" /></el-select></div>
+        </div>
+        <div class="m-gt">医疗器械</div>
+        <div class="m-grp">
+          <div class="m-row"><span class="m-l m-grow">属于医疗器械</span><el-switch v-model="form.is_device" /></div>
+          <template v-if="form.is_device || form.reg_cert_no || form.reg_cert_image">
+            <label class="m-row"><span class="m-l">注册证号</span><input class="m-v" v-model="form.reg_cert_no" placeholder="选填"></label>
+            <label class="m-row"><span class="m-l">生产许可证</span><input class="m-v" v-model="form.production_license_no" placeholder="选填"></label>
+            <label class="m-row"><span class="m-l">注册人</span><input class="m-v" v-model="form.registrant" placeholder="选填"></label>
+            <label class="m-row"><span class="m-l">生产地址</span><input class="m-v" v-model="form.production_address" placeholder="选填"></label>
+            <div class="m-row m-row-img"><span class="m-l">注册证图片</span><span class="m-v"><image-drop v-model="form.reg_cert_image" :size="44" /></span></div>
+          </template>
+        </div>
+      </div>
+      <el-form v-else :model="form" label-width="110px">
         <el-row :gutter="12">
           <el-col :span="12"><el-form-item label="商品名称" required><el-input v-model="form.name" /></el-form-item></el-col>
           <el-col :span="6"><el-form-item label="货号"><el-input v-model="form.code" /></el-form-item></el-col>
@@ -141,6 +206,33 @@ const Products = {
       </el-form>
       <template #footer><el-button @click="dlg=false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存</el-button></template>
     </el-dialog>
+
+    <el-drawer v-model="sku.open" direction="btt" :with-header="false" size="auto" class="m-sheet" append-to-body>
+      <div class="m-sh"><span @click="sku.open = false">取消</span><b>{{sku.index < 0 ? '添加规格' : '编辑规格'}}</b><span class="m-ok" @click="doneSku">完成</span></div>
+      <div class="mform">
+        <div class="m-gt">规格</div>
+        <div class="m-grp">
+          <label class="m-row"><span class="m-l">名称</span><input class="m-v" v-model="sku.f.name" placeholder="如 50ml、大号"></label>
+          <label class="m-row"><span class="m-l">条码</span><input class="m-v num" v-model="sku.f.barcode" placeholder="可用扫码枪扫入"></label>
+          <div class="m-row m-row-img"><span class="m-l">图片</span><span class="m-v"><image-drop v-model="sku.f.image" :size="44" /></span></div>
+        </div>
+        <div class="m-gt">价格</div>
+        <div class="m-grp">
+          <label class="m-row"><span class="m-l"><i class="m-req">*</i>售价</span><input class="m-v num m-strong" v-model="sku.f.price_y" inputmode="decimal" placeholder="元"></label>
+          <label class="m-row"><span class="m-l">成本</span><input class="m-v num" v-model="sku.f.cost_y" inputmode="decimal" :placeholder="costHint(sku.f)"></label>
+        </div>
+        <div class="m-gt">扣库存</div>
+        <div class="m-grp">
+          <div class="m-row"><span class="m-l">库存品</span><el-select class="m-sel" v-model="sku.f.stock_item_id" clearable filterable placeholder="不扣库存">
+            <el-option v-for="i in meta.stockItems" :key="i.id" :label="i.name + '（' + i.unit + '）'" :value="i.id" /></el-select></div>
+          <div v-if="sku.f.stock_item_id" class="m-row"><span class="m-l m-grow">扣减量</span>
+            <span class="m-qty"><button type="button" @click="sku.f.deduct_qty = stepQty(sku.f.deduct_qty, -1, 1)">−</button><input v-model="sku.f.deduct_qty" inputmode="decimal" class="num"><button type="button" @click="sku.f.deduct_qty = stepQty(sku.f.deduct_qty, 1, 1)">＋</button></span></div>
+          <div class="m-row"><span class="m-l m-grow">启用</span><el-switch v-model="sku.f.active" /></div>
+        </div>
+        <div v-if="sku.index >= 0 && form.skus.length > 1" class="m-del" @click="delSku">删除此规格</div>
+        <div v-else style="height:24px"></div>
+      </div>
+    </el-drawer>
   </div>`,
   setup(props) {
     const rows = ref([]), kw = ref(''), cat = ref(null), showOff = ref(false), dlg = ref(false), saving = ref(false);
@@ -162,6 +254,23 @@ const Products = {
       dlg.value = true;
     };
     const addSku = () => form.skus.push({ ...blankSku(), name: '' });
+    // 手机：点规格从底部弹出编辑，改的是副本，点“完成”才写回
+    const sku = reactive({ open: false, index: -1, f: {} });
+    const openSku = (i) => { sku.index = i; sku.f = i < 0 ? { ...blankSku(), name: form.skus.length ? '' : '默认' } : { ...form.skus[i] }; sku.open = true; };
+    const doneSku = () => {
+      if (blank(sku.f.name)) return ElMessage.warning('请填写规格名称');
+      if (money(sku.f.price_y) === null) return ElMessage.warning('售价请填数字，例如 12 或 12.5');
+      if (sku.index < 0) form.skus.push({ ...sku.f }); else form.skus.splice(sku.index, 1, { ...sku.f });
+      sku.open = false;
+    };
+    const delSku = async () => {
+      try { await ElMessageBox.confirm('删除规格“' + Shouyin.esc(form.skus[sku.index].name || '未命名') + '”？保存商品后生效。', '删除规格', { type: 'warning', dangerouslyUseHTMLString: true }); } catch (e) { return; }
+      form.skus.splice(sku.index, 1); sku.open = false;
+    };
+    const itemOf = (id) => props.meta.stockItems.find(x => x.id === id);
+    const skuStockText = (s) => { const it = s.stock_item_id && itemOf(s.stock_item_id); return it ? '扣 ' + it.name + ' ×' + s.deduct_qty : '不扣库存'; };
+    const costHint = (s) => { const it = s.stock_item_id && itemOf(s.stock_item_id); return it && it.cost != null ? '按库存品 ' + yuan(it.cost * (parseFloat(s.deduct_qty) || 1)) : '选填'; };
+    const priceText = (r) => { const p = r.skus.filter(x => x.active).map(x => x.price); if (!p.length) return '—'; const a = Math.min(...p), b = Math.max(...p); return '¥' + yuan(a) + (b > a ? ' 起' : ''); };
     const save = async () => {
       if (!String(form.name || '').trim()) return ElMessage.warning('请填写商品名称');
       if (!form.skus.length) return ElMessage.warning('至少一个规格');
@@ -197,7 +306,8 @@ const Products = {
     const exp = async () => { try { await api.download('/api/products', { keyword: kw.value, category_id: cat.value, include_inactive: showOff.value }); } catch (e) { err(e); } };
     // 列表缩略图：商品图片，没有就用第一个有图的规格图片
     const rowImage = (r) => r.image || ((r.skus || []).find(x => x.active && x.image) || {}).image || '';
-    return { exp, rows, kw, cat, showOff, showDeduct, dlg, form, saving, load, edit, addSku, save, catLabel, qtyText, yuan, rowImage };
+    return { exp, rows, kw, cat, showOff, showDeduct, dlg, form, saving, load, edit, addSku, save, catLabel, qtyText, yuan, rowImage,
+      sku, openSku, doneSku, delSku, skuStockText, costHint, priceText, blank, stepQty };
   },
 };
 
@@ -484,7 +594,29 @@ const Inventory = {
   components: { DlgPage },
   template: `
   <div>
-  <div v-if="view === 'inventory'" class="panel inv-head">
+  <div v-if="view === 'inventory' && ui.phone" class="m-inv">
+    <div class="m-inv-top">
+      <div class="m-srch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input v-model="kw" placeholder="名称、编码" type="search"></div>
+      <el-select class="m-loc" v-model="loc" @change="load"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select>
+    </div>
+    <div class="m-acts"><span @click="go('stockIn')">入库</span><span @click="go('stockIn', 'out')">出库</span><span @click="go('stockCount')">盘点</span>
+      <span @click="go('requests')">调拨<i v-if="reqPending" class="badge-n">{{reqPending}}</i></span></div>
+    <div class="m-tabs">
+      <span v-for="t in mTabs" :key="t[0]" :class="{on: mf === t[0]}" @click="mf = t[0]">{{t[1]}} <span class="num">{{t[2]}}</span></span></div>
+    <div class="m-filt"><span>按名称</span><span>{{ costOf.size ? '数量 · 成本金额' : '数量' }}</span></div>
+    <div class="m-list">
+      <div v-for="r in mRows" :key="r.stock_item_id" class="m-it" :class="{warn: r.low && r.current > 0, bad: r.current <= 0}">
+        <div class="m-a"><div class="m-nm"><span v-if="r.current <= 0" class="m-tag r">缺</span><span v-else-if="r.low" class="m-tag o">低</span><span v-if="nearExp(r.earliest_expiry)" class="m-tag o">{{ daysTo(r.earliest_expiry) < 0 ? '过期' : '临期' }}</span>{{r.name}}</div>
+          <div class="m-m num">{{ [r.unit, r.code, nearExp(r.earliest_expiry) ? r.earliest_expiry + ' 到期' : (costOf.has(r.stock_item_id) ? '成本 ' + yuan(costOf.get(r.stock_item_id)) : ''), +r.expired_qty ? '已过期 ' + fmtN(r.expired_qty) : ''].filter(Boolean).join(' · ') }}</div></div>
+        <div class="m-q num"><b>{{fmtQty(r.current)}}</b><small v-if="costOf.has(r.stock_item_id)">¥{{fmtYuan(r.current * costOf.get(r.stock_item_id))}}</small></div>
+      </div>
+      <div v-if="!mRows.length" class="m-empty">没有符合条件的库存品</div>
+    </div>
+    <div class="m-sum num"><div>{{mRows.length}} 种</div><div>合计数量<b>{{fmtQty(mRows.reduce((a, r) => a + (+r.current || 0), 0))}}</b></div>
+      <div v-if="costOf.size">成本金额<b>¥{{fmtYuan(mRows.reduce((a, r) => a + (costOf.has(r.stock_item_id) ? (+r.current || 0) * costOf.get(r.stock_item_id) : 0), 0))}}</b></div></div>
+  </div>
+  <div v-if="view === 'inventory' && !ui.phone" class="panel inv-head">
     <div class="segs">
       <div v-for="l in locations" :key="l.id" class="seg" :class="{on: loc === l.id}" @click="loc = l.id; load()">
         {{l.name}}<span class="n">{{l.kind_text}}</span></div>
@@ -494,7 +626,7 @@ const Inventory = {
       <el-button type="primary" @click="go('stockIn')">入库</el-button><el-button @click="go('stockIn', 'out')">出库</el-button>
       <el-button @click="go('stockCount')">盘点</el-button><el-button @click="go('requests')">调拨到门店<span v-if="reqPending" class="badge-n">{{reqPending}}</span></el-button></div>
   </div>
-  <template v-if="view === 'inventory'">
+  <template v-if="view === 'inventory' && !ui.phone">
     <div class="stats">
       <div class="stat"><div class="k">库存品</div><div class="v">{{rows.length}}</div></div>
       <div class="stat"><div class="k">可售库存为 0 或负数</div><div class="v" :style="lowCount ? 'color:var(--danger)' : ''">{{lowCount}}</div></div>
@@ -544,7 +676,37 @@ const Inventory = {
   </template>
 
     <dlg-page v-model="dDlg" :inline="docInline" :title="docInline ? '' : docTitle" :width="doc.kind==='in' ? '1180px' : '720px'" top="4vh">
-      <div v-if="view === 'stockIn'" class="segs" style="margin-bottom:16px"><div class="seg" :class="{on: doc.kind === 'in'}" @click="openDoc('in')">入库</div><div class="seg" :class="{on: doc.kind === 'out'}" @click="openDoc('out')">出库</div></div>
+      <div v-if="view === 'stockIn' && !ui.phone" class="segs" style="margin-bottom:16px"><div class="seg" :class="{on: doc.kind === 'in'}" @click="openDoc('in')">入库</div><div class="seg" :class="{on: doc.kind === 'out'}" @click="openDoc('out')">出库</div></div>
+      <div v-if="ui.phone && docInline" class="mform m-doc">
+        <div class="m-grp">
+          <div v-if="view === 'stockIn'" class="m-row"><span class="m-l m-grow">单据类型</span><span class="m-seg"><span :class="{on: doc.kind === 'in'}" @click="doc.kind !== 'in' && openDoc('in')">入库</span><span :class="{on: doc.kind === 'out'}" @click="doc.kind !== 'out' && openDoc('out')">出库</span></span></div>
+          <div v-if="doc.kind==='out' || doc.kind==='transfer'" class="m-row"><span class="m-l">调出</span><el-select class="m-sel" v-model="doc.from"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></div>
+          <div v-if="doc.kind!=='out'" class="m-row"><span class="m-l">{{doc.kind==='transfer' ? '调入' : (doc.kind==='adjust' ? '盘点地点' : '入库到')}}</span><el-select class="m-sel" v-model="doc.to"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></div>
+          <div v-if="doc.kind==='out'" class="m-row"><span class="m-l">出库原因</span><el-select class="m-sel" v-model="doc.reason" clearable placeholder="选填"><el-option v-for="r in outReasons" :key="r" :label="r" :value="r" /></el-select></div>
+          <div v-if="doc.kind==='in' || (doc.kind==='out' && doc.reason==='退供应商')" class="m-row"><span class="m-l">供应商</span><el-select class="m-sel" v-model="doc.supplier_id" clearable filterable placeholder="选填"><el-option v-for="s in meta.suppliers" :key="s.id" :label="s.name" :value="s.id" /></el-select></div>
+          <div v-if="doc.kind==='in' && doc.supplier_id" class="m-row"><span class="m-l">批次结算</span><el-select class="m-sel" v-model="doc.supply_mode" clearable placeholder="跟随月结设置"><el-option value="owned" label="自购"/><el-option value="consignment" label="代销"/></el-select></div>
+        </div>
+        <div class="m-scan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input ref="mqInput" v-model="dq" placeholder="扫条码或搜索添加" type="search" @keyup.enter="mAddFirst"></div>
+        <div v-if="dq.trim()" class="m-grp m-pick">
+          <div v-for="l in mFound" :key="l.key" class="m-ln" @click="mAdd(l)">
+            <div class="m-a"><div class="m-n">{{l.name}}</div><div class="m-m num">{{l.unit}} · 现有 {{fmtQty(stockAt(srcLoc, l.id))}}</div></div>
+            <span class="m-addb">{{ mPicked.includes(l) ? '已添加' : '添加' }}</span></div>
+          <div v-if="!mFound.length" class="m-empty">没有找到</div>
+        </div>
+        <div class="m-gt">已添加 {{mPicked.length}} 项<template v-if="doc.kind !== 'adjust'"> · 共 {{fmtQty(mTotal)}}</template></div>
+        <div class="m-grp">
+          <div v-for="l in mPicked" :key="l.key" class="m-ln">
+            <div class="m-a" @click="openLn(l)"><div class="m-n">{{l.name}}</div>
+              <div class="m-m num">{{ lnMeta(l) }}</div></div>
+            <span class="m-qty"><button type="button" @click="l.qty = stepQty(l.qty, -1)">−</button><input v-model="l.qty" inputmode="decimal" class="num" :placeholder="doc.kind === 'adjust' ? '实盘' : '0'"><button type="button" @click="l.qty = stepQty(l.qty, 1)">＋</button></span>
+          </div>
+          <div v-if="!mPicked.length" class="m-empty">扫码或搜索后点“添加”</div>
+        </div>
+        <div class="m-grp" style="margin-top:10px"><label class="m-row"><span class="m-l">备注</span><input class="m-v" v-model="doc.remark" placeholder="选填"></label></div>
+        <div v-if="doc.kind==='in' && docAmt" class="m-gt" style="text-align:right">进货金额合计 <b class="num" style="color:var(--text)">¥{{yuan(docAmt)}}</b></div>
+      </div>
+      <template v-else>
       <el-form label-width="auto" inline>
         <el-form-item v-if="doc.kind==='out' || doc.kind==='transfer'" label="调出"><el-select v-model="doc.from" style="width:170px"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
         <el-form-item v-if="doc.kind!=='out'" :label="doc.kind==='transfer' ? '调入' : (doc.kind==='adjust' ? '盘点地点' : '入库到')"><el-select v-model="doc.to" style="width:170px"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
@@ -579,8 +741,33 @@ const Inventory = {
       </el-table>
       <el-pagination v-if="docMatched.length > dSize" v-model:current-page="dPage" :page-size="dSize" :total="docMatched.length" layout="prev, pager, next" background small style="margin-top:8px;justify-content:center" />
       <div v-if="doc.kind==='in' && docAmt" style="text-align:right;margin-top:8px">进货金额合计 <b class="money">¥{{yuan(docAmt)}}</b></div>
-      <template #footer><el-button @click="docInline ? openDoc(doc.kind) : (dDlg = false)">{{ docInline ? '清空' : '取消' }}</el-button><el-button type="primary" :loading="saving" @click="submitDoc">提交</el-button></template>
+      </template>
+      <template #footer><el-button @click="docInline ? openDoc(doc.kind) : (dDlg = false)">{{ docInline ? '清空' : '取消' }}</el-button><el-button type="primary" :loading="saving" @click="submitDoc">{{ ui.phone && docInline ? '确认' + docTitle.slice(0, 2) + (doc.kind === 'adjust' ? ' ' + mPicked.length + ' 项' : ' ' + fmtQty(mTotal)) : '提交' }}</el-button></template>
     </dlg-page>
+    <el-drawer v-model="ln.open" direction="btt" :with-header="false" size="auto" class="m-sheet" append-to-body>
+      <template v-if="ln.row">
+      <div class="m-sh"><span></span><b>{{ln.row.name}}</b><span class="m-ok" @click="ln.open = false">完成</span></div>
+      <div class="mform">
+        <div class="m-grp" style="margin-top:10px">
+          <div class="m-row"><span class="m-l m-grow">{{doc.kind === 'adjust' ? '实盘数' : '数量'}}（{{ln.row.unit}}）</span>
+            <span class="m-qty"><button type="button" @click="ln.row.qty = stepQty(ln.row.qty, -1)">−</button><input v-model="ln.row.qty" inputmode="decimal" class="num"><button type="button" @click="ln.row.qty = stepQty(ln.row.qty, 1)">＋</button></span></div>
+          <div v-if="doc.kind === 'in'" class="m-row m-link" @click="openPack(ln.row)"><span class="m-l m-grow">按箱 / 盒换算</span><span class="m-ch">›</span></div>
+        </div>
+        <template v-if="doc.kind === 'in'">
+          <div class="m-gt">批次</div>
+          <div class="m-grp">
+            <label class="m-row"><span class="m-l">批号</span><input class="m-v" v-model="ln.row.batch_no" placeholder="选填"></label>
+            <div class="m-row"><span class="m-l">生产日期</span><el-date-picker class="m-sel" v-model="ln.row.production_date" type="date" value-format="YYYY-MM-DD" placeholder="选填" :editable="false" /></div>
+            <div class="m-row"><span class="m-l">有效期至</span><el-date-picker class="m-sel" v-model="ln.row.expiry_date" type="date" value-format="YYYY-MM-DD" placeholder="选填" :editable="false" /></div>
+          </div>
+          <div class="m-gt">进价</div>
+          <div class="m-grp"><label class="m-row"><span class="m-l">进价（元）</span><input class="m-v num" v-model="ln.row.price" inputmode="decimal" placeholder="选填"></label></div>
+          <div class="m-link-c" @click="splitLine(ln.row); ln.open = false">＋ 同一商品再加一个批次</div>
+        </template>
+        <div class="m-del" @click="mRemove(ln.row)">移出本单</div>
+      </div>
+      </template>
+    </el-drawer>
     <dlg-page v-model="rqDlg" :inline="view === 'requests'" title="门店要货申请" width="960px" top="5vh">
       <div class="toolbar">
         <el-radio-group v-model="rq.status" @change="loadReqs"><el-radio-button value="pending">待处理</el-radio-button><el-radio-button value="done">已调拨</el-radio-button><el-radio-button value="rejected">已驳回</el-radio-button><el-radio-button value="">全部</el-radio-button></el-radio-group>
@@ -893,6 +1080,51 @@ const Inventory = {
       try { await api.post('/api/warehouses', { name }); ok(); loadLocs(); } catch (e) { err(e); }
     };
     const docInline = computed(() => props.view === 'stockIn' || props.view === 'stockCount');
+    // ---- 手机：库存查询列表 ----
+    const mf = ref('all');
+    const costOf = computed(() => new Map(props.meta.stockItems.filter(i => i.cost != null).map(i => [i.id, +i.cost])));
+    const mTabs = computed(() => [['all', '全部', rows.value.length], ['low', '低于预警', alertCount.value], ['zero', '缺货', lowCount.value],
+      ['exp', '临期', rows.value.filter(r => nearExp(r.earliest_expiry)).length]]);
+    const mRows = computed(() => {
+      const words = kw.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const f = { all: () => true, low: r => r.low, zero: r => r.current <= 0, exp: r => nearExp(r.earliest_expiry) }[mf.value];
+      return rows.value.filter(r => f(r) && words.every(w => r.search.includes(w)));
+    });
+    // ---- 手机：入库 / 出库 / 盘点单，扫码或搜索把商品加进来，用加减按钮改数量 ----
+    const srcLoc = computed(() => doc.kind === 'in' || doc.kind === 'adjust' ? doc.to : doc.from);
+    const mPicked = computed(() => doc.lines.filter(l => l.picked || filledOf(l)));
+    const mTotal = computed(() => mPicked.value.reduce((a, l) => a + (parseFloat(l.qty) || 0), 0));
+    const mFound = computed(() => {
+      const words = dq.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      return words.length ? doc.lines.filter(l => !l.split && words.every(w => l.search.includes(w))).slice(0, 30) : [];
+    });
+    const mqInput = ref(null);
+    const mAdd = (l) => {
+      if (!l.picked && !filledOf(l)) { l.picked = true; l.qty = doc.kind === 'adjust' ? String(fmtN(stockAt(doc.to, l.id))) : '1'; }
+      else if (doc.kind !== 'adjust') l.qty = stepQty(l.qty, 1);
+      dq.value = '';
+    };
+    // 扫码枪回车：只匹配到一项就直接加进来（已在单里就数量 +1）
+    const mAddFirst = () => { if (mFound.value.length === 1) mAdd(mFound.value[0]); };
+    const ln = reactive({ open: false, row: null });
+    const openLn = (l) => { ln.row = l; ln.open = true; };
+    const mRemove = (l) => {
+      if (l.split) doc.lines.splice(doc.lines.indexOf(l), 1);
+      else Object.assign(l, { picked: false, qty: '', batch_no: '', production_date: null, expiry_date: null });
+      ln.open = false;
+    };
+    const lnMeta = (l) => {
+      const have = stockAt(srcLoc.value, l.id);
+      const parts = [l.unit, (doc.kind === 'adjust' ? '账面 ' : '现有 ') + (have === '' ? '…' : fmtQty(have))];
+      if (doc.kind === 'adjust') { const d = diffOf(l); if (d) parts.push((d > 0 ? '盘盈 +' : '盘亏 ') + d); }
+      if (doc.kind === 'in') {
+        if (l.batch_no) parts.push('批号 ' + l.batch_no);
+        if (l.expiry_date) parts.push(l.expiry_date + ' 到期');
+        if (!l.batch_no && !l.expiry_date) parts.push('批号 / 进价 ›');
+        else if (!blank(l.price)) parts.push('¥' + l.price);
+      }
+      return parts.join(' · ');
+    };
     onMounted(async () => {
       try { await loadLocs(); } catch (e) { err(e); }
       countReqs();
@@ -905,7 +1137,7 @@ const Inventory = {
       try { sessionStorage.removeItem('stockKind'); } catch (e) {}
     });
     return { writeOff, redate, openRedate, saveRedate, pack, packed, openPack, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
-      docTab, openLedger, docInline, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
+      docTab, openLedger, docInline, daysTo, fmtQty, fmtYuan, stepQty, mf, mTabs, mRows, costOf, srcLoc, mPicked, mTotal, mFound, mqInput, mAdd, mAddFirst, ln, openLn, mRemove, lnMeta, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
   },
 };
 
@@ -1968,7 +2200,7 @@ const App = {
   },
 };
 
-// 手机窄屏把表格排成一行一张卡片：给每个单元格记上所在列的表头（CSS 用它显示小字列名），并标出标题格、操作格、宽内容格
+// 手机窄屏把表格每行排成一条：给每个单元格记上所在列的表头（CSS 用它显示小字列名），并标出标题格、操作格、宽内容格
 (function labelTableCells() {
   let queued = false;
   const set = (el, c, on) => { if (el.classList.contains(c) !== on) el.classList.toggle(c, on); };
@@ -1995,7 +2227,9 @@ const App = {
           // 第一格当卡片标题；没有列名、只有链接按钮的格子是操作
           set(td, 'c-title', first && !special && !hasField && !td.querySelector('.img-drop'));
           set(td, 'c-act', !first && !td.dataset.label && !hasField && (!!td.querySelector('a,button') || (txt.length > 0 && txt.length <= 6)));
-          set(td, 'c-wide', !!td.querySelector('.el-select,textarea,.el-date-editor') || txt.length > 18 || td.querySelectorAll('.el-tag,.chip,.sku-chip').length > 2);
+          const wide = !!td.querySelector('.el-select,textarea,.el-date-editor');
+          set(td, 'c-wide', wide || txt.length > 18 || td.querySelectorAll('.el-tag,.chip,.sku-chip').length > 2);
+          set(td, 'c-field', hasField && !wide && !!td.dataset.label);
           if (!special) first = false;
         }
       });
@@ -2009,6 +2243,6 @@ const App = {
   sync();
 })();
 
-const app = createApp(App); app.config.globalProperties.thumb = Shouyin.thumb;
+const app = createApp(App); app.config.globalProperties.thumb = Shouyin.thumb; app.config.globalProperties.ui = ui;
 app.component('bar-chart', BarChart); app.component('line-chart', LineChart); app.component('donut-chart', DonutChart); app.component('heat-map', HeatMap); app.component('rank-list', RankList);
 app.use(ElementPlus, { locale: ElementPlusLocaleZhCn }).mount('#app');
