@@ -9,9 +9,9 @@ const Orders = {
         <button v-for="t in statusTabs" :key="t[0]" type="button" class="chip" :class="{on: status === t[0]}" @click="status = t[0]; cur = null; load()">{{t[1]}}<em v-if="t[2]" class="cn">{{t[2]}}</em></button>
       </div>
       <div class="otool">
-        <el-select v-model="source" placeholder="全部来源" clearable size="large" style="flex:1 1 140px" @change="load"><el-option label="扫码点单" value="online" /><el-option label="门店收银" value="pos" /></el-select>
-        <el-date-picker v-model="day" type="date" value-format="YYYY-MM-DD" placeholder="日期" size="large" style="flex:1 1 170px" @change="load" />
-        <el-input v-model="kw" placeholder="单号 / 床号 / 电话" clearable size="large" style="flex:1 1 250px" @keyup.enter="load" @clear="load" />
+        <el-select v-model="source" placeholder="全部来源" clearable size="large" style="flex:1 1 120px" @change="load"><el-option label="扫码点单" value="online" /><el-option label="门店收银" value="pos" /></el-select>
+        <el-date-picker v-model="day" type="date" value-format="YYYY-MM-DD" placeholder="日期" size="large" style="flex:1 1 150px" @change="load" />
+        <el-input v-model="kw" placeholder="单号 / 床号 / 电话" clearable size="large" style="flex:1 1 180px" @keyup.enter="load" @clear="load" />
         <el-button size="large" @click="load">刷新</el-button>
       </div>
       <div class="orders">
@@ -28,51 +28,57 @@ const Orders = {
       <el-empty v-if="!cur" description="点左边的订单查看详情" />
       <template v-else>
         <div class="od-head">
-          <div><h2>{{ cur.source === 'online' ? (((cur.area_name || '') + ' ' + (cur.location_note || '')).trim() || '扫码点单') : '门店收银' }}
+          <h2>{{ cur.source === 'online' ? (((cur.area_name || '') + ' ' + (cur.location_note || '')).trim() || '扫码点单') : '门店收银' }}
             <el-tag :type="tagType(cur)" effect="light" round>{{cur.status_text}} · {{cur.pay_status_text}}</el-tag></h2>
-            <div class="muted">订单 {{cur.no}} · {{cur.source_text}} · {{cur.created_at.slice(5, 16)}} 下单</div></div>
-          <el-button size="large" @click="print">{{cur.print_count ? '补打小票' : '打印小票'}}</el-button>
+          <div class="muted">订单 {{cur.no}} · {{cur.source_text}} · {{cur.created_at.slice(5, 16)}} 下单</div>
         </div>
         <div class="od-info">
           <div><span>区域 / 位置</span><b>{{ ((cur.area_name || '') + ' ' + (cur.location_note || '')).trim() || '—' }}</b></div>
           <div><span>电话</span><b>{{cur.contact_phone || '—'}}</b></div>
           <div><span>备注</span><b :class="{rmk: cur.remark}">{{cur.remark || '—'}}</b></div>
         </div>
-        <el-table :data="cur.items" class="od-items">
-          <el-table-column label="商品" min-width="180"><template #default="{row}"><b>{{row.product_name}}</b><el-tag v-if="row.added_at" size="small" type="info" style="margin-left:4px">换货</el-tag><div v-if="row.sku_name!=='默认'" class="muted">{{row.sku_name}}</div></template></el-table-column>
-          <el-table-column prop="qty" label="数量" width="70" align="right" />
-          <el-table-column label="单价" width="100" align="right"><template #default="{row}">¥{{yuan(row.unit_price)}}</template></el-table-column>
-          <el-table-column label="金额" width="100" align="right"><template #default="{row}">¥{{yuan(row.amount)}}</template></el-table-column>
-          <el-table-column label="已退换" width="80" align="right"><template #default="{row}"><span v-if="row.refunded_qty">{{row.refunded_qty}}</span><span v-else class="muted">—</span></template></el-table-column>
-        </el-table>
+        <div class="od-items">
+          <el-table :data="cur.items" height="100%">
+            <el-table-column label="商品" min-width="160"><template #default="{row}"><b>{{row.product_name}}</b><el-tag v-if="row.added_at" size="small" type="info" style="margin-left:6px">换货</el-tag><div v-if="row.sku_name!=='默认'" class="muted">{{row.sku_name}}</div></template></el-table-column>
+            <el-table-column prop="qty" label="数量" width="70" align="right" />
+            <el-table-column label="单价" width="100" align="right"><template #default="{row}">¥{{yuan(row.unit_price)}}</template></el-table-column>
+            <el-table-column label="金额" width="110" align="right"><template #default="{row}">¥{{yuan(row.amount)}}</template></el-table-column>
+            <el-table-column label="已退换" width="80" align="right"><template #default="{row}"><span v-if="row.refunded_qty">{{row.refunded_qty}}</span><span v-else class="muted">—</span></template></el-table-column>
+          </el-table>
+        </div>
         <div class="od-sum"><span class="muted">商品 ¥{{yuan(cur.original_amount)}}<template v-if="cur.discount_amount"> · 优惠 −¥{{yuan(cur.discount_amount)}}</template><template v-if="cur.exchanges && cur.exchanges.length"> · 换货差价 {{ xSum >= 0 ? '+' : '−' }}¥{{yuan(Math.abs(xSum))}}</template><template v-if="cur.refunded_amount - xRefund"> · 已退 ¥{{yuan(cur.refunded_amount - xRefund)}}</template></span>
           <span>应收 <b>¥{{yuan(cur.payable_amount)}}</b></span></div>
-        <div v-if="cur.exchanges && cur.exchanges.length" class="od-x">
-          <div class="muted" style="margin-bottom:6px">换货单</div>
-          <div v-for="e in cur.exchanges" :key="e.id" class="x-rec"><span>{{e.no}}　{{e.created_at.slice(5, 16)}}　<template v-if="e.diff > 0">补收 ¥{{yuan(e.diff)}}</template><template v-else-if="e.diff < 0">应退 ¥{{yuan(-e.diff)}}</template><template v-else>差价 0</template>　{{e.condition === 'good' ? '完好回库' : '进残次品库'}}</span>
-            <el-button size="small" @click="printExchange(e)">补打凭证</el-button></div>
-        </div>
-        <div v-if="cur.pending_refund" class="od-x">
-          退款请求未完成 ¥{{yuan(cur.pending_refund.amount)}} · {{cur.pending_refund.no}}
-          <el-button v-if="cur.pending_refund.can_resume" :loading="repairing" @click="repairRefund()">恢复原退款</el-button>
-          <span v-else>请联系原操作员核实，勿重复退款</span>
-        </div>
-        <div v-for="rf in (cur.refunds || []).filter(r=>r.settlement==='failed')" :key="rf.id" class="od-x">
-          原路退款失败 · {{rf.no}} · ¥{{yuan(rf.amount)}}，请管理员核对渠道和现金记录
-          <el-button v-if="user.is_admin && can('refund')" :loading="repairing" @click="repairRefund(rf)">登记已现金补退</el-button>
-        </div>
-        <el-timeline class="od-log"><el-timeline-item v-for="(l,i) in cur.logs" :key="i" :timestamp="l.created_at">{{l.action}} {{l.detail}}</el-timeline-item></el-timeline>
-        <div class="od-btns">
-          <button v-if="cur.status==='accepted' && ['paid','partial_refunded'].includes(cur.pay_status) && can('orders')" type="button" class="bigbtn ok wide" @click="act('complete')">确认已交付</button>
-          <button v-if="cur.status==='pending' && can('orders')" type="button" class="bigbtn ok wide" @click="act('accept')">接单</button>
-          <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn pri" @click="payDlg=true">收款</button>
-          <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn" @click="openModify">修改订单</button>
-          <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn dng" @click="cancel">取消订单</button>
-          <button v-if="!cur.pending_refund && ['paid','partial_refunded'].includes(cur.pay_status) && can('orders') && cur.items.some(i => i.qty > i.refunded_qty)" type="button" class="bigbtn pri" @click="openExchange">售后换货</button>
-          <button v-if="!cur.pending_refund && ['paid','partial_refunded'].includes(cur.pay_status) && can('refund')" type="button" class="bigbtn dng" @click="openRefund">退货退款</button>
-        </div>
       </template>
     </div>
+    <aside v-if="cur" class="oside" aria-label="订单操作">
+      <div class="od-btns">
+        <button v-if="cur.status==='accepted' && ['paid','partial_refunded'].includes(cur.pay_status) && can('orders')" type="button" class="bigbtn ok" @click="act('complete')">确认已交付</button>
+        <button v-if="cur.status==='pending' && can('orders')" type="button" class="bigbtn ok" @click="act('accept')">接单</button>
+        <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn pri" @click="payDlg=true">收款</button>
+        <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn" @click="openModify">修改订单</button>
+        <button v-if="!cur.pending_refund && ['paid','partial_refunded'].includes(cur.pay_status) && can('orders') && cur.items.some(i => i.qty > i.refunded_qty)" type="button" class="bigbtn pri" @click="openExchange">售后换货</button>
+        <button v-if="!cur.pending_refund && ['paid','partial_refunded'].includes(cur.pay_status) && can('refund')" type="button" class="bigbtn dng" @click="openRefund">退货退款</button>
+        <button v-if="cur.pay_status==='unpaid' && cur.status!=='cancelled' && can('orders')" type="button" class="bigbtn dng" @click="cancel">取消订单</button>
+        <button type="button" class="bigbtn" @click="print">{{cur.print_count ? '补打小票' : '打印小票'}}</button>
+      </div>
+      <div v-if="cur.pending_refund" class="od-x warn">
+        退款请求未完成 ¥{{yuan(cur.pending_refund.amount)}} · {{cur.pending_refund.no}}
+        <el-button v-if="cur.pending_refund.can_resume" :loading="repairing" @click="repairRefund()">恢复原退款</el-button>
+        <span v-else>请联系原操作员核实，勿重复退款</span>
+      </div>
+      <div v-for="rf in (cur.refunds || []).filter(r=>r.settlement==='failed')" :key="rf.id" class="od-x warn">
+        原路退款失败 · {{rf.no}} · ¥{{yuan(rf.amount)}}，请管理员核对渠道和现金记录
+        <el-button v-if="user.is_admin && can('refund')" :loading="repairing" @click="repairRefund(rf)">登记已现金补退</el-button>
+      </div>
+      <template v-if="cur.exchanges && cur.exchanges.length">
+        <div class="os-sec">换货单</div>
+        <div v-for="e in cur.exchanges" :key="e.id" class="x-rec">
+          <div><b>{{e.no}}</b><div class="muted">{{e.created_at.slice(5, 16)}} · <template v-if="e.diff > 0">补收 ¥{{yuan(e.diff)}}</template><template v-else-if="e.diff < 0">应退 ¥{{yuan(-e.diff)}}</template><template v-else>差价 0</template> · {{e.condition === 'good' ? '完好回库' : '进残次品库'}}</div></div>
+          <el-button @click="printExchange(e)">补打凭证</el-button></div>
+      </template>
+      <div class="os-sec">订单记录</div>
+      <el-timeline class="od-log"><el-timeline-item v-for="(l,i) in cur.logs" :key="i" :timestamp="l.created_at">{{l.action}} {{l.detail}}</el-timeline-item></el-timeline>
+    </aside>
     <pay-dialog v-model="payDlg" :user="user" :lines="curLines" title="订单收款" @pay="collect" />
     <el-dialog v-model="why.show" title="取消订单" width="min(580px,96vw)" class="touch-dialog">
       <div style="display:flex;gap:8px;flex-wrap:wrap">
