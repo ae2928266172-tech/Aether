@@ -410,3 +410,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .m-app-ico { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
   background: var(--primary-soft, #E3F1EF); color: var(--primary, #0A7F79); }
 .m-app-ico svg { width: 24px; height: 24px; }
+
+/* 长列表：屏幕外的行先不排版绘制，手机滑动更顺 */
+.m-body .m-list > .m-item { content-visibility: auto; contain-intrinsic-size: auto 58px; }
+.m-body { overscroll-behavior-y: contain; }

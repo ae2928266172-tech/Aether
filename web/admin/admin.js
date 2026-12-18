@@ -1968,6 +1968,39 @@ const App = {
   },
 };
 
+// 手机窄屏把表格排成一行一张卡片：给每个单元格记上所在列的表头，CSS 用它在左边显示“列名”
+(function labelTableCells() {
+  let queued = false;
+  const run = () => {
+    queued = false;
+    document.querySelectorAll('.el-table').forEach(t => {
+      // 按列的类名（el-table_X_column_Y）对应表头，多级表头也能对上
+      const heads = {};
+      t.querySelectorAll('.el-table__header-wrapper th').forEach(th => {
+        const k = [...th.classList].find(c => /_column_\d+$/.test(c));
+        if (k) heads[k] = th.textContent.trim();
+      });
+      t.querySelectorAll('.el-table__body-wrapper tbody > tr.el-table__row').forEach(tr => {
+        for (const td of tr.cells) {
+          if (td.dataset.label === undefined) {
+            const k = [...td.classList].find(c => /_column_\d+$/.test(c));
+            td.dataset.label = (k && heads[k]) || '';
+          }
+          // 只有“—”“-”的格子在卡片里不显示，少占一行
+          const e = /^[—–-]?$/.test(td.textContent.trim()) && !td.querySelector('input,button,textarea,img,.el-checkbox,.el-switch');
+          if (td.classList.contains('dash') !== e) td.classList.toggle('dash', e);
+        }
+      });
+    });
+  };
+  // 只在窄屏时工作，电脑上不增加开销
+  const mq = matchMedia('(max-width: 760px)');
+  const mo = new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(run); } });
+  const sync = () => { mo.disconnect(); if (mq.matches) { mo.observe(document.body, { childList: true, subtree: true, characterData: true }); run(); } };
+  mq.addEventListener ? mq.addEventListener('change', sync) : mq.addListener(sync);
+  sync();
+})();
+
 const app = createApp(App); app.config.globalProperties.thumb = Shouyin.thumb;
 app.component('bar-chart', BarChart); app.component('line-chart', LineChart); app.component('donut-chart', DonutChart); app.component('heat-map', HeatMap); app.component('rank-list', RankList);
 app.use(ElementPlus, { locale: ElementPlusLocaleZhCn }).mount('#app');
