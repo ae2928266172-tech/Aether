@@ -320,6 +320,7 @@ class Requisition(Base):
     """门店要货申请：门店提，仓库照单（可改数量）调拨，调拨单号记在这里。
 
     status：pending 待处理 / done 已调拨 / rejected 已驳回 / cancelled 门店已撤回
+    pending 里 started_at 有值的算“备货中”（后台看板的“进行中”一列），状态仍是 pending，照常可调拨、驳回。
     """
     __tablename__ = "requisitions"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -332,6 +333,8 @@ class Requisition(Base):
     handled_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     handled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     handle_note: Mapped[str] = mapped_column(String(200), default="")  # 驳回原因 / 处理备注
+    started_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # 开始备货
     transfer_doc_id: Mapped[int | None] = mapped_column(ForeignKey("stock_docs.id"), nullable=True)
     request_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     lines: Mapped[list["RequisitionLine"]] = relationship(lazy="selectin", order_by="RequisitionLine.id")

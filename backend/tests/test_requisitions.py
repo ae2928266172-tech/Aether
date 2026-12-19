@@ -73,3 +73,26 @@ def test_migrate_perms_gives_existing_roles_requisition(admin, world):
         migrate_perms(db)
         db.commit()
         assert "requisition" not in db.get(Role, role["id"]).permissions
+
+
+def test_board_start_unstart(admin, world):
+    """后台看板：拖到“进行中”记开始备货的人和时间，拖回去清掉；备货中照常可调拨。"""
+    s1, wh, cup, clerk = world["s1"], world["wh"], world["cup"], world["clerk"]
+    a = clerk.post(f"/api/stores/{s1['id']}/requisitions", {"lines": [{"stock_item_id": cup["id"], "qty": 5}]})
+    assert a["stage"] == "todo" and a["started_at"] is None
+    clerk.post(f"/api/requisitions/{a['id']}/start", expect=403)  # 店员不能动看板
+    st = admin.post(f"/api/requisitions/{a['id']}/start")
+    assert st["stage"] == "doing" and st["status"] == "pending" and st["status_text"] == "备货中"
+    assert st["started_at"] and st["started_by_name"]
+    assert admin.post(f"/api/requisitions/{a['id']}/start")["started_at"] == st["started_at"]  # 重复拖不改时间
+    # 门店那边仍按待处理筛得到，也看得到“备货中”
+    rows = clerk.get("/api/requisitions", store_id=s1["id"], status="pending")["items"]
+    assert [r["status_text"] for r in rows] == ["备货中"]
+    back = admin.post(f"/api/requisitions/{a['id']}/unstart")
+    assert back["stage"] == "todo" and back["started_at"] is None and back["status_text"] == "待处理"
+    admin.post(f"/api/requisitions/{a['id']}/start")
+    done = admin.post(f"/api/requisitions/{a['id']}/fulfill", {"from_location_id": wh["id"],
+                                                              "lines": [{"stock_item_id": cup["id"], "qty": 5}]})
+    assert done["stage"] == "done" and done["started_at"]
+    admin.post(f"/api/requisitions/{a['id']}/start", expect=409)
+    admin.post(f"/api/requisitions/{a['id']}/unstart", expect=409)
