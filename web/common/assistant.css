@@ -97,3 +97,21 @@
 
 /* 触屏：输入框字号不小于 16px，否则 iPhone 点输入框会自动放大页面且不缩回 */
 @media (pointer: coarse) { .ai-panel input, .ai-panel textarea { font-size: 16px !important; } }
+
+/* 悬浮入口可贴边收起：收起后只在右边缘露出一个小把手，不挡页面按钮 */
+.ai-dock { position: fixed; right: 24px; bottom: 24px; z-index: 2000; display: flex; align-items: center; transition: right 200ms ease; }
+.ai-dock.hidden { display: none; }
+.ai-dock .ai-fab { position: static; }
+.ai-fold { width: 22px; height: 22px; margin-left: -10px; margin-top: -30px; border: 0; border-radius: 50%; padding: 0; cursor: pointer;
+  background: #fff; color: var(--lenso-label-secondary, #4E5969); box-shadow: 0 1px 4px rgba(0, 0, 0, .2); font: 14px/22px sans-serif; opacity: 0; transition: opacity 150ms; }
+.ai-dock:hover .ai-fold, .ai-fold:focus-visible { opacity: 1; }
+.ai-dock.min { right: 0; }
+.ai-dock.min .ai-fab { height: 44px; width: 30px; padding: 0 0 0 6px; border-radius: 22px 0 0 22px; justify-content: flex-start; }
+.ai-dock.min .ai-fab span { display: none; }
+.ai-dock.min .ai-fab svg { width: 18px; height: 18px; flex-shrink: 0; }
+.ai-dock.min .ai-fold { display: none; }
+@media (hover: none) { .ai-fold { opacity: 1; } }
+@media (max-width: 640px) {
+  .ai-dock { right: 16px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+  .ai-dock.min { right: 0; }
+}

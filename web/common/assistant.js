@@ -62,7 +62,22 @@
     const s = state = { o, st, history: [], busy: false };
     const btn = s.btn = el('button', 'ai-fab' + (o.touch ? ' touch' : ''), ICON + '<span>智能助手</span>');
     btn.type = 'button';
-    if (!o.fab) btn.style.display = 'none';  // 页面自己放入口，调用 open()
+    // 入口外面包一层，带一个“贴边收起”小按钮；收起后只在右边缘露出把手，不挡页面（本机记住）
+    const dock = s.dock = el('div', 'ai-dock');
+    const fold = el('button', 'ai-fold', '›');
+    fold.type = 'button';
+    const setMin = (v) => {
+      dock.classList.toggle('min', v);
+      fold.title = v ? '展开' : '贴边收起';
+      fold.setAttribute('aria-label', fold.title);
+      btn.title = v ? '智能助手' : '';
+      try { localStorage.setItem('ai.fabMin', v ? '1' : '0'); } catch (e) {}
+    };
+    let min0 = false; try { min0 = localStorage.getItem('ai.fabMin') === '1'; } catch (e) {}
+    setMin(min0);
+    fold.addEventListener('click', (e) => { e.stopPropagation(); setMin(!dock.classList.contains('min')); });
+    dock.appendChild(btn); dock.appendChild(fold);
+    if (!o.fab) dock.style.display = 'none';  // 页面自己放入口，调用 open()
     const panel = s.panel = el('div', 'ai-panel' + (o.touch ? ' touch' : ''));
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', '智能助手');
@@ -73,7 +88,7 @@
       <div class="ai-body"></div>
       <form class="ai-input"><input type="text" maxlength="500" autocomplete="off">
         <button type="submit" class="ai-send">发送</button></form>`;
-    document.body.appendChild(btn);
+    document.body.appendChild(dock);
     document.body.appendChild(panel);
     const body = panel.querySelector('.ai-body'), input = panel.querySelector('input'), form = panel.querySelector('form');
     s.body = body; s.input = input;
@@ -111,7 +126,7 @@
     const s = state;
     if (!s) return;
     s.panel.classList.toggle('open', open);
-    s.btn.classList.toggle('hidden', open);
+    s.dock.classList.toggle('hidden', open);
     if (!open && document.activeElement === s.input) s.input.blur();
     if (open && !s.o.touch && !s.input.disabled) setTimeout(() => s.input.focus(), 50);
   }
@@ -193,7 +208,7 @@
 
   function unmount() {
     if (!state) return;
-    state.btn.remove(); state.panel.remove();
+    state.dock.remove(); state.panel.remove();
     window.removeEventListener('keydown', state.onKey);
     state = null;
   }

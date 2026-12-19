@@ -698,3 +698,55 @@ body.kb-grabbing, body.kb-grabbing * { cursor: grabbing !important; user-select:
   .nav-ind.ready, .aside, .kb-move { transition: none; }
   .kb-card.flash, .tl-row.flash { animation: none; outline: 2px solid var(--primary); }
 }
+
+/* ===== 2026-12-19 UI 优化 · 第一部分（P0 修复） ===== */
+/* 主内容区底部留白：右下角“智能助手”“回到顶部”不再挡住最后一行的按钮和卡片 */
+.content { padding-bottom: 88px; }
+
+/* 表头不透明：固定列（sticky）表头和相邻列不再叠字；固定列阴影提示还能左右滑 */
+.el-table { --el-table-header-bg-color: var(--panel); }
+.el-table th.el-table-fixed-column--left, .el-table th.el-table-fixed-column--right { background: var(--panel) !important; }
+.el-table td.el-table-fixed-column--left, .el-table td.el-table-fixed-column--right { background: var(--panel); }
+.el-table .row-low td.el-table-fixed-column--left, .el-table .row-low td.el-table-fixed-column--right { background: #FFF5F5 !important; }
+.el-table__row:hover td.el-table-fixed-column--left, .el-table__row:hover td.el-table-fixed-column--right { background: #F5FAFA; }
+.el-table { --el-table-fixed-left-column: inset 10px 0 10px -10px rgba(0, 0, 0, .14); --el-table-fixed-right-column: inset -10px 0 10px -10px rgba(0, 0, 0, .14); }
+.el-table th.el-table__cell > .cell { white-space: nowrap; }
+/* 宽表：外层明确横向滚动，滚动条常显 */
+.wide-table { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.wide-table .el-scrollbar__bar.is-horizontal { opacity: 1; height: 8px; }
+
+/* 加载中：loading 只盖住表格 / 数据区，且有足够高度；加载时不显示“暂无数据” */
+.el-table.el-loading-parent--relative { min-height: 220px; }
+.el-loading-parent--relative .el-table__empty-text { visibility: hidden; }
+.data-box { position: relative; min-height: 240px; }
+.el-loading-mask { z-index: 5; }
+
+/* 复选框：方形小圆角，未选中时边框更深（原来圆角跟着 10px 变量成了圆形，像单选） */
+.el-checkbox { --el-checkbox-border-radius: 3px; --el-checkbox-input-border: 1px solid #8C929C; }
+.el-radio { --el-radio-input-border: 1px solid #8C929C; }
+.el-checkbox__inner { border-radius: 3px !important; }
+.el-checkbox__input.is-disabled .el-checkbox__inner { border-color: #C9CDD4; }
+
+/* 必填项红色 * */
+.req-star { color: var(--danger); margin-right: 2px; }
+
+/* 图片上传：说明文字 */
+.upload-row { display: flex; align-items: flex-end; gap: 12px; }
+.upload-row .hint { margin: 0; }
+
+/* 骨架屏 */
+.skel { padding: 4px 0; }
+.skel .el-skeleton__item { border-radius: 6px; }
+
+/* 库存总览顶部：页签按内容宽度，“新增仓库”单独成按钮，加载前不再拉成超宽灰条 */
+.inv-head .segs { flex: 0 1 auto; padding: 3px; background: var(--fill); }
+.inv-head .seg-wrap { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+
+/* 编辑商品：右侧宽抽屉，底部按钮栏固定 */
+.prod-drawer .el-drawer__header { margin-bottom: 0; padding: 18px 24px 14px; border-bottom: 1px solid var(--border-soft); }
+.prod-drawer .el-drawer__body { padding: 18px 24px; }
+.prod-drawer .el-drawer__footer { padding: 12px 24px; border-top: 1px solid var(--border-soft); background: var(--panel); }
+.sku-table .el-input__wrapper, .sku-table .el-select__wrapper { border-radius: 4px; }
+.sku-table .el-table__cell { padding: 6px 0; }
+.sku-batch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; padding: 8px 10px; border-radius: 6px; background: var(--bg); font-size: 13px; }
+.prod-drawer { min-width: min(900px, 100vw); }

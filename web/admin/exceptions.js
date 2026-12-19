@@ -1,7 +1,7 @@
 const ExceptionPage = {
   props: ['meta'],
   template: `
-    <section class="panel" v-loading="busy">
+    <section class="panel">
       <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
         <el-date-picker v-model="day" value-format="YYYY-MM-DD" :clearable="false" @change="load"/>
         <el-select v-model="filter" style="width:135px"><el-option v-for="s in ['待核查','已记录','全部']" :value="s" :label="s" :key="s"/></el-select>
@@ -9,7 +9,7 @@ const ExceptionPage = {
         <el-button @click="load">刷新</el-button><span>{{visible.length}} 项</span>
       </div>
       <p class="muted">疑似重复请逐笔核对渠道凭证。处理记录只作留痕，退款、回库请在原单操作。</p>
-      <el-table :data="visible" empty-text="本次筛选无异常">
+      <el-table :data="visible" v-loading="busy" :empty-text="busy ? ' ' : '本次筛选无异常'">
         <el-table-column prop="no" label="单号" min-width="170"/>
         <el-table-column label="门店"><template #default="{row}">{{meta.stores.find(s=>s.id===row.store_id)?.name || '—'}}</template></el-table-column>
         <el-table-column prop="reason" label="核查原因" min-width="240"/>
