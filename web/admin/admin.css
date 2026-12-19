@@ -900,9 +900,10 @@ button.item { width: 100%; border: 0; background: transparent; font: inherit; te
 
 /* ===== 2026-12-19 复核修正 ===== */
 /* 入库 / 出库 / 盘点：底部按钮栏吸在可视区底部，一打开就能看到“提交”；右边让出智能助手入口的位置 */
-.panel .sticky-foot { position: sticky; bottom: 0; z-index: 6; margin: 14px -22px -20px; padding: 12px 172px 12px 22px;
+/* 主内容区底部有 88px 留白，吸底要抵掉它，否则按钮栏悬空、下面露出表格行 */
+.panel .sticky-foot { position: sticky; bottom: -88px; z-index: 6; margin: 14px -22px -20px; padding: 12px 172px 12px 22px;
   background: var(--panel); border-top: 1px solid var(--border-soft); border-radius: 0 0 var(--radius) var(--radius); box-shadow: 0 -6px 16px rgba(0, 0, 0, .05); }
-@media (max-width: 760px) { .panel .sticky-foot { margin: 12px -12px -14px; padding: 10px 12px; } }
+@media (max-width: 760px) { .panel .sticky-foot { margin: 12px -12px -14px; padding: 10px 172px 10px 12px; } }
 /* 表格单元格里“输入框 + 小按钮”并排 */
 .cell-pair { display: flex; align-items: center; gap: 4px; }
 .cell-pair .el-input { flex: 1; min-width: 0; }

@@ -617,13 +617,13 @@ const Inventory = {
         <span class="muted">共 {{ docMatched.length }} 项</span>
       </div>
       <el-table ref="dTable" v-loading="dLoading" :data="docShown" border size="small" :max-height="docInline ? undefined : 420" row-key="key">
-        <el-table-column prop="name" label="库存品" min-width="140" />
-        <el-table-column prop="unit" label="单位" width="56" />
-        <el-table-column :label="doc.kind==='out' ? '来源现有' : (doc.kind==='transfer' ? '调出现有' : '当前库存')" width="84"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
+        <el-table-column prop="name" label="库存品" min-width="130" />
+        <el-table-column prop="unit" label="单位" width="50" />
+        <el-table-column :label="doc.kind==='out' ? '来源现有' : (doc.kind==='transfer' ? '调出现有' : '当前库存')" width="80"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
         <el-table-column :label="doc.kind==='adjust' ? '实盘数' : '数量'" :width="doc.kind==='in' ? 128 : 110"><template #default="{row}"><div class="cell-pair"><el-input v-model="row.qty" size="small" :placeholder="doc.kind==='adjust' ? '不盘' : '不处理'" /><el-button v-if="doc.kind==='in'" link type="primary" size="small" @click="openPack(row)">换算</el-button></div></template></el-table-column>
         <el-table-column v-if="doc.kind==='in'" label="批号" width="132"><template #default="{row}"><div class="cell-pair"><el-input v-model="row.batch_no" size="small" /><el-button link size="small" title="同一库存品再加一个批次" @click="splitLine(row)">+批次</el-button></div></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="生产日期" width="126"><template #default="{row}"><el-date-picker v-model="row.production_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:112px" placeholder="选填" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="有效期至" width="126"><template #default="{row}"><el-date-picker v-model="row.expiry_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:112px" placeholder="选填" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="生产日期" width="126"><template #default="{row}"><el-date-picker v-model="row.production_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:100%" placeholder="选填" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="有效期至" width="126"><template #default="{row}"><el-date-picker v-model="row.expiry_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:100%" placeholder="选填" /></template></el-table-column>
         <el-table-column v-if="doc.kind==='in'" label="进价（元）" width="92"><template #default="{row}"><el-input v-model="row.price" size="small" /></template></el-table-column>
         <el-table-column v-if="doc.kind==='in'" label="金额" width="84" align="right"><template #default="{row}">{{ lineAmt(row) == null ? '' : yuan(lineAmt(row)) }}</template></el-table-column>
         <el-table-column v-if="doc.kind==='adjust'" label="盈亏" width="80" align="right"><template #default="{row}"><span v-if="diffOf(row) != null" :style="{color: diffOf(row) < 0 ? 'var(--danger)' : (diffOf(row) > 0 ? 'var(--success, #16a34a)' : '')}">{{ diffOf(row) > 0 ? '+' : '' }}{{ diffOf(row) }}</span></template></el-table-column>
