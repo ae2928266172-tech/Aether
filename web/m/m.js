@@ -1,4 +1,4 @@
-// 手机管理系统：看板（含营收明细）、订单（含详情与接单）、货品（库存/临期/商品改价与线上开关）、更多（交班/销售核对/操作日志/账号管理）
+// 手机管理系统：看板（含常用功能、营收明细）、订单（含详情与接单）、货品（库存/临期/商品改价与线上开关）、全部功能（按分类的功能图标、交班/销售核对/操作日志/账号管理）
 const { createApp, ref, reactive, computed, onMounted, watch } = Vue;
 const { api, yuan, today, printOpts, printReceipt } = Shouyin;
 
@@ -60,7 +60,7 @@ const App = {
       <!-- 顶部栏 -->
       <header v-if="!sub" class="m-top">
         <div class="m-title">
-          {{ {dash:'看板', orders:'订单', goods:'货品', more:'更多'}[tab] }}
+          {{ {dash:'看板', orders:'订单', goods:'货品', more:'全部功能'}[tab] }}
           <small v-if="tab==='dash'">{{dateText}}</small>
         </div>
         <button v-if="tab==='dash' || tab==='orders'" type="button" class="m-store-btn" @click="storeSheet=true">
@@ -92,6 +92,15 @@ const App = {
             <span v-if="todayDelta">比昨天<b :class="todayDelta.cls">{{todayDelta.text}}</b></span>
             <span>单数<b>{{dash.today.orders || 0}}</b></span>
             <span>客单价<b>¥{{dash.today.orders ? yuan(Math.round((dash.today.net || 0) / dash.today.orders)) : '0.00'}}</b></span>
+          </div>
+        </section>
+
+        <section v-if="commonApps.length" class="m-apps" aria-label="常用功能">
+          <h3>常用功能<button type="button" class="m-apps-all" @click="goTab('more')">全部功能 ›</button></h3>
+          <div class="m-apps-grid">
+            <component :is="x.href ? 'a' : 'button'" v-for="x in commonApps" :key="x.name" class="m-app" :href="x.href" :type="x.href ? null : 'button'" @click="x.go && x.go()">
+              <span class="m-app-ico" v-html="appIcon(x.icon)"></span>{{x.name}}
+            </component>
           </div>
         </section>
 
@@ -321,7 +330,7 @@ const App = {
         </template>
       </main>
 
-      <!-- ===== Tab 4：更多 ===== -->
+      <!-- ===== Tab 4：全部功能 ===== -->
       <main v-if="sub==='count' && can('inventory')" class="m-body"><mobile-count/></main>
       <main v-if="sub==='exceptions' && can('reports')" class="m-body">
         <div class="m-card"><input type="date" class="m-inp" v-model="dayCheck" @change="exceptions">
@@ -450,7 +459,7 @@ const App = {
         <button type="button" class="m-tab" :class="{on: tab==='dash'}" @click="goTab('dash')"><span class="ti" v-html="svg('dash')"></span>看板</button>
         <button type="button" class="m-tab" :class="{on: tab==='orders'}" @click="goTab('orders')"><span class="ti"><span style="display:flex" v-html="svg('orders')"></span><span v-if="ord.counts.pending" class="bdg">{{ord.counts.pending}}</span></span>订单</button>
         <button type="button" class="m-tab" :class="{on: tab==='goods'}" @click="goTab('goods')"><span class="ti"><span style="display:flex" v-html="svg('goods')"></span><span v-if="goodsAlertCount" class="bdg">{{goodsAlertCount}}</span></span>货品</button>
-        <button type="button" class="m-tab" :class="{on: tab==='more'}" @click="goTab('more')"><span class="ti" v-html="svg('more')"></span>更多</button>
+        <button type="button" class="m-tab" :class="{on: tab==='more'}" @click="goTab('more')"><span class="ti" v-html="svg('more')"></span>全部功能</button>
       </nav>
     </template>
 
@@ -678,7 +687,7 @@ const App = {
       } catch (e) { tip(e.message); } finally { saving.value = false; }
     };
 
-    // 更多：门店开关 / 交班 / 销售核对 / 日志 / 账号
+    // 全部功能：门店开关 / 交班 / 销售核对 / 日志 / 账号
     const toggleStoreOnline = async (s) => {
       const next = s.accept_online_orders === false;
       try { await api.put('/api/stores/' + s.id, { ...s, accept_online_orders: next }); s.accept_online_orders = next; tip(next ? '已开启线上接单' : '已关闭线上接单'); } catch (e) { tip(e.message); }
@@ -745,7 +754,7 @@ const App = {
     const logout = () => { if (!confirm('确定退出登录？')) return; api.setToken(''); user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     window.onUnauthorized = () => { user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await afterLogin(); } catch (e) {} } });
-    // “更多”页：按分类排的功能图标。手机版已有的打开手机页面，其余打开后台对应页（手机排版）；按权限显示
+    // “全部功能”页：按分类排的功能图标。手机版已有的打开手机页面，其余打开后台对应页（手机排版）；按权限显示
     const A = (name, icon, perm, k) => ({ name, icon, perm, href: '/web/admin/#' + k });
     const APPS = [
       ['经营', [{ name: '经营概况', icon: 'home', perm: 'reports', go: () => goTab('dash') }, A('订单管理', 'receipt', 'reports', 'orders'),
@@ -765,9 +774,12 @@ const App = {
     ];
     const appGroups = computed(() => APPS.map(([name, items]) => ({ name, items: items.filter(x => can(x.perm)) })).filter(g => g.items.length));
     const appIcon = (n) => Shouyin.icon(n);
+    // 看板上的常用功能：每天要用的放出来，其余进“全部功能”；按权限显示，最多 8 个
+    const COMMON = ['入库出库', '扫码盘点', '要货调拨', '库存总览', '商品档案', '营收报表', '收款对账', '交班记录'];
+    const commonApps = computed(() => { const all = appGroups.value.flatMap(g => g.items); return COMMON.map(n => all.find(x => x.name === n)).filter(Boolean).slice(0, 8); });
 
     return {
-      appGroups, appIcon,
+      appGroups, appIcon, commonApps,
       user, lf, busy, saving, tab, sub, subTitle, toast, can, svg, yuan, wan, shortTime, thumb: Shouyin.thumb, dateText,
       stores, storeId, storeSheet, curStoreName, pickStore, locations, locId, locSheet, curLocName,
       dash, dashAlerts, todayDelta, revPeriod, rev, revRangeText, posPct, openRevenue, loadRevenue,
