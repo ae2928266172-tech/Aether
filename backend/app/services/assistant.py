@@ -118,7 +118,9 @@ def suggestions(db: Session, user: User) -> list[str]:
         s += ["哪些商品 30 天内过期？", "哪些商品库存不够了？"]
     if has_perm(user, "pos"):
         s += ["我这个班收了多少钱？"]
-    s += ["换货怎么操作？"]
+    from ..models import Product
+    name = db.scalar(select(Product.name).where(Product.active.is_(True)).order_by(Product.sort, Product.id).limit(1))
+    s += ([f"{name}多少钱？"] if name else []) + ["换货怎么操作？"]
     return s[:4]
 
 
@@ -386,6 +388,81 @@ def t_shift(db: Session, user: User, args: dict, ctx: dict):
             "钱箱应有现金": y(d["expected_cash"]), "说明": "金额单位元，统计到现在"}, "本班交班数据"
 
 
+def t_product(db: Session, user: User, args: dict, ctx: dict):
+    """商品资料：售价、规格、条码、分类、单位、扣哪个库存品。所有能用助手的人都能查；成本、供应商只给商品资料权限。"""
+    from ..models import Category, Product, ProductCategory, Sku, StockItem
+    from ..serialize import product_out
+    admin = has_perm(user, "catalog")
+    kw = str(args.get("keyword") or "").strip()[:50]
+    q = select(Product).order_by(Product.sort, Product.id)
+    if not (admin and args.get("include_inactive")):
+        q = q.where(Product.active.is_(True))
+    if kw:
+        # 名称、货号、助记码、条码，或规格扣的库存品名称里含关键词都算
+        q = q.where(Product.name.contains(kw) | Product.code.contains(kw) | Product.mnemonic.contains(kw.lower())
+                    | Product.id.in_(select(Sku.product_id).where(Sku.barcode == kw))
+                    | Product.id.in_(select(Sku.product_id).join(StockItem, StockItem.id == Sku.stock_item_id)
+                                     .where(StockItem.name.contains(kw))))
+    cat = str(args.get("category") or "").strip()
+    if cat:
+        cats = [c for c in db.scalars(select(Category)) if cat in c.name]
+        if not cats:
+            raise Denied(f"找不到分类“{cat}”")
+        ids = {c.id for c in cats} | {c.id for c in db.scalars(select(Category).where(Category.parent_id.in_([c.id for c in cats])))}
+        q = q.where(Product.category_id.in_(ids)
+                    | Product.id.in_(select(ProductCategory.product_id).where(ProductCategory.category_id.in_(ids))))
+    if not kw and not cat:
+        raise Denied("请给出商品名称、条码或分类")
+    rows = db.scalars(q).all()
+    limit = max(1, min(int(args.get("limit") or 20), 50))
+    out = []
+    for p in rows[:limit]:
+        d = product_out(p, admin=admin)
+        item = {"商品": d["name"], "分类": d["category_name"] or "", "单位": d["unit"],
+                "扫码点单显示": d["online_visible"], "规格": []}
+        if d["code"]:
+            item["货号"] = d["code"]
+        if not d["active"]:
+            item["已停用"] = True
+        if p.is_device and d.get("reg_cert_no"):
+            item["注册证号"] = d["reg_cert_no"]
+        if admin and d.get("supplier_name"):
+            item["供应商"] = d["supplier_name"]
+        for sk in d["skus"]:
+            r = {"规格": sk["name"], "售价": y(sk["price"]), "条码": sk["barcode"] or "",
+                 "扣库存品": sk["stock_item_name"] or "", "每份扣": sk["deduct_qty"]}
+            if not sk["active"]:
+                r["已停用"] = True
+            if admin:
+                o = next((x for x in p.skus if x.id == sk["id"]), None)
+                cost = sk.get("cost")
+                if cost is None and o is not None and o.stock_item is not None:
+                    cost = round((o.stock_item.cost or 0) * float(o.deduct_qty or 1))  # 规格没单独填成本：按库存品成本 × 扣减量
+                if cost is not None:
+                    r["成本"] = y(cost)
+            item["规格"].append(r)
+        out.append(item)
+    res = {"共找到": len(rows), "商品": out, "说明": "售价单位元，各门店售价相同"}
+    if len(rows) > limit:
+        res["提示"] = f"只列出前 {limit} 个"
+    if not rows:
+        res["提示"] = "没有找到。可换更短的关键词、拼音首字母或条码"
+    return res, "商品资料 " + (kw or cat)
+
+
+def t_categories(db: Session, user: User, args: dict, ctx: dict):
+    from ..models import Category, Product
+    cats = list(db.scalars(select(Category).where(Category.active.is_(True)).order_by(Category.sort, Category.id)))
+    counts = {}
+    for p in db.scalars(select(Product).where(Product.active.is_(True))):
+        ids = {c.id for c in p.categories} | ({p.category_id} if p.category_id else set())
+        for i in ids:
+            counts[i] = counts.get(i, 0) + 1
+    names = {c.id: c.name for c in cats}
+    out = [{"分类": c.name, "上级": names.get(c.parent_id, "") if c.parent_id else "", "商品数": counts.get(c.id, 0)} for c in cats]
+    return {"分类": out}, "商品分类"
+
+
 TOOLS = {
     "revenue_summary": (t_revenue, "营收汇总：收款、退款、实收、优惠、件数、成本、毛利，可按日/周/月分组。需要营收报表权限。", {
         "begin": {"type": "string", "description": "开始日期 YYYY-MM-DD，默认今天"},
@@ -399,6 +476,11 @@ TOOLS = {
         "keyword": {"type": "string", "description": "商品名关键词"},
         "order_by": {"type": "string", "enum": ["qty", "amount"], "description": "按件数或金额排序，默认件数"},
         "limit": {"type": "integer", "description": "列出几个，默认 10，最多 50"}}),
+    "product_info": (t_product, "查商品资料：各规格售价、条码、单位、分类、扣哪个库存品；问价格、条码、有哪些规格时用。", {
+        "keyword": {"type": "string", "description": "商品名称、拼音首字母、货号、条码或库存品名称的关键词"},
+        "category": {"type": "string", "description": "分类名称，列出这个分类下的商品"},
+        "limit": {"type": "integer", "description": "最多列几个，默认 20，最多 50"}}),
+    "list_categories": (t_categories, "列出商品分类和每类商品数。", {}),
     "stock_query": (t_stock, "查仓库、门店的实时库存（按库存品）。", {
         "keyword": {"type": "string", "description": "库存品名称或编码关键词，不填列出有库存的全部"},
         "location": {"type": "string", "description": "仓库或门店名称，不填为能看的全部地点"}}),
@@ -463,7 +545,7 @@ def run_tool(db: Session, user: User, name: str, raw_args: str, ctx: dict) -> tu
 
 # ---------------- 系统提示 ----------------
 
-WRITE_RULES = """7. 这个后台账号可以让你代办新增商品、新建库存品、改售价、入库/出库/调拨/盘点（用 propose_ 开头的工具）。
+WRITE_RULES = """8. 这个后台账号可以让你代办新增商品、新建库存品、改售价、入库/出库/调拨/盘点（用 propose_ 开头的工具）。
    这些工具不会直接改数据，只生成“待确认单”，管理员在界面上点“确认执行”后才生效，并记入操作日志。
    名称拿不准时先用查询工具查清楚；售价、数量、地点、出库原因等关键信息没说清楚就先问，不要猜。
    生成后用一两句话复述要做的事，提醒核对后点确认。不要说“已完成”。删除、作废、退款、改权限等不在范围内，请对方去后台页面操作。
@@ -490,7 +572,7 @@ def system_prompt(db: Session, user: User, ctx: dict) -> str:
     week = "一二三四五六日"[t.weekday()]
     stores = visible_stores(db, user)
     locs = stock_locations(db, user)
-    can = []
+    can = ["商品售价、规格、条码、分类"]
     if has_perm(user, "reports"):
         can.append("营收和商品销量（含成本、毛利）")
     if locs:
@@ -504,6 +586,7 @@ def system_prompt(db: Session, user: User, ctx: dict) -> str:
     cur = next((s.name for s in stores if s.id == ctx.get("store_id")), "")
     from .assistant_actions import write_specs
     write = bool(write_specs(user))
+    rules = get_setting(db, "rules")
     return f"""你是“{get_setting(db, 'rules').get('company_name') or '本公司'}”收银与库存系统里的智能助手，回答员工关于经营数据和系统操作的问题。
 现在是北京时间 {t:%Y-%m-%d %H:%M}，星期{week}。
 提问人：{user.display_name or user.username}（{user.role.name}{'，后台账号' if user.role.is_admin else '，门店账号'}）。{f'当前门店：{cur}。' if cur else ''}
@@ -517,7 +600,11 @@ def system_prompt(db: Session, user: User, ctx: dict) -> str:
 4. 只回答和本系统、本店经营有关的问题；无关的（闲聊、写文章、医疗诊断等）礼貌拒绝。
 5. 用简体中文，书面、简洁，先给结论；金额写“元”，保留两位小数；数据多时用简短列表或 Markdown 表格。
 6. “今天”“本周”“本月”“上月”等按上面的当前日期换算成具体日期再查询；一周从星期一开始。
+7. 商品叫法和库存品叫法可能不同（如商品“毛巾”扣库存品“全棉毛巾 35*75cm*120g”）；问价格先用 product_info，查不到再换短关键词。
 {WRITE_RULES if write else ''}
+当前业务规则：退款期限收款后 {rules.get('refund_days')} 天（0 为不限，管理员不受限）；临期提醒 {rules.get('expiry_alert_days')} 天；
+扫码点单{'自动接单' if rules.get('online_auto_accept') else '需门店接单'}；门店收银{'允许' if rules.get('pos_allow_negative') else '不允许'}库存不够时照卖；各门店售价相同。
+门店：{'；'.join(f"{s.name}" + (f"，地址 {s.address}" if s.address else '') + (f"，电话 {s.phone}" if s.phone else '') for s in stores) or '无'}。
 {MANUAL}"""
 
 
