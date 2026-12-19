@@ -16,6 +16,13 @@ phoneMq.addEventListener ? phoneMq.addEventListener('change', onPhoneMq) : phone
 const fmtQty = (v) => (+(+v || 0).toFixed(3)).toLocaleString('zh-CN', { maximumFractionDigits: 3 });
 const fmtYuan = (fen) => (Math.round(+fen || 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // 数量加减按钮：不小于 min，保留三位小数
+// 长列表分批显示：列表末尾放一个 v-more 元素，快滑到时再多显示一批（一次全画几百行，手机上滑动会卡）
+const vMore = {
+  mounted(el, b) { el._io = new IntersectionObserver(es => { if (es[0].isIntersecting) b.value(); }, { rootMargin: '800px 0px' }); el._io.observe(el); el._more = b; },
+  updated(el, b) { el._more = b; },
+  unmounted(el) { el._io && el._io.disconnect(); },
+};
+const PAGE = 60;
 const stepQty = (v, d, min = 0) => { const n = Math.max(min, (parseFloat(v) || 0) + d); return String(+n.toFixed(3)); };
 // 顶栏搜索选中一条后要打开的东西：{ kind: 'req' | 'product' | 'order', id, no, n }，n 每次加一，同一条再点也能触发
 const jump = reactive({ kind: '', id: null, no: '', n: 0 });
@@ -80,7 +87,7 @@ const Products = {
     </div>
     <div v-if="!ui.phone" class="muted" style="margin:-2px 0 12px">共 <b style="color:var(--text)">{{rows.length}}</b> 个商品 · 在售 {{rows.filter(r => r.active).length}} · 仅门店 {{rows.filter(r => r.active && !r.online_visible).length}}</div>
     <div class="plist">
-      <div v-for="row in rows" :key="row.id" class="plist-row" :class="{off: !row.active}" @click="edit(row)">
+      <div v-for="row in rows.slice(0, pLimit)" :key="row.id" class="plist-row" :class="{off: !row.active}" @click="edit(row)">
         <div class="thumb plist-img"><img v-if="rowImage(row)" :src="thumb(rowImage(row), 160)" loading="lazy" alt=""><svg v-else class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></div>
         <div class="plist-main">
           <div class="plist-top"><span class="c-main">{{row.name}}</span>
@@ -97,6 +104,7 @@ const Products = {
         <span v-if="ui.phone" class="plist-price num">{{priceText(row)}}<small v-if="row.skus.filter(x => x.active).length > 1">{{row.skus.filter(x => x.active).length}} 个规格</small></span>
         <span class="plist-chev">›</span>
       </div>
+      <div v-if="rows.length > pLimit" v-more="() => pLimit += PAGE" class="muted" style="padding:16px 0;text-align:center">加载中…</div>
       <div v-if="!rows.length" class="muted" style="padding:32px 0;text-align:center">暂无商品</div>
     </div>
 
@@ -243,7 +251,8 @@ const Products = {
     watch(showDeduct, v => { try { localStorage.setItem('admin.showDeduct', v ? '1' : '0'); } catch (e) {} });
     const form = reactive({});
     const catLabel = (c) => { const p = props.meta.categories.find(x => x.id === c.parent_id); return p ? p.name + ' / ' + c.name : c.name; };
-    const load = async () => { try { rows.value = await api.get('/api/products', { keyword: kw.value, category_id: cat.value, include_inactive: showOff.value }); } catch (e) { err(e); } };
+    const pLimit = ref(PAGE);
+    const load = async () => { pLimit.value = PAGE; try { rows.value = await api.get('/api/products', { keyword: kw.value, category_id: cat.value, include_inactive: showOff.value }); } catch (e) { err(e); } };
     const blankSku = () => ({ name: '默认', barcode: '', price_y: '', cost_y: '', stock_item_id: null, deduct_qty: 1, image: '', active: true });
     const edit = (row) => {
       Object.keys(form).forEach(k => delete form[k]);
@@ -315,7 +324,7 @@ const Products = {
     // 列表缩略图：商品图片，没有就用第一个有图的规格图片
     const rowImage = (r) => r.image || ((r.skus || []).find(x => x.active && x.image) || {}).image || '';
     return { exp, rows, kw, cat, showOff, showDeduct, dlg, form, saving, load, edit, addSku, save, catLabel, qtyText, yuan, rowImage,
-      sku, openSku, doneSku, delSku, skuStockText, costHint, priceText, blank, stepQty };
+      pLimit, PAGE, sku, openSku, doneSku, delSku, skuStockText, costHint, priceText, blank, stepQty };
   },
 };
 
@@ -614,11 +623,12 @@ const Inventory = {
       <span v-for="t in mTabs" :key="t[0]" :class="{on: mf === t[0]}" @click="mf = t[0]">{{t[1]}} <span class="num">{{t[2]}}</span></span></div>
     <div class="m-filt"><span>按名称</span><span>{{ costOf.size ? '数量 · 成本金额' : '数量' }}</span></div>
     <div class="m-list">
-      <div v-for="r in mRows" :key="r.stock_item_id" class="m-it" :class="{warn: r.low && r.current > 0, bad: r.current <= 0}">
+      <div v-for="r in mRows.slice(0, mLimit)" :key="r.stock_item_id" class="m-it" :class="{warn: r.low && r.current > 0, bad: r.current <= 0}">
         <div class="m-a"><div class="m-nm"><span v-if="r.current <= 0" class="m-tag r">缺</span><span v-else-if="r.low" class="m-tag o">低</span><span v-if="nearExp(r.earliest_expiry)" class="m-tag o">{{ daysTo(r.earliest_expiry) < 0 ? '过期' : '临期' }}</span>{{r.name}}</div>
           <div class="m-m num">{{ [r.unit, r.code, nearExp(r.earliest_expiry) ? r.earliest_expiry + ' 到期' : (costOf.has(r.stock_item_id) ? '成本 ' + yuan(costOf.get(r.stock_item_id)) : ''), +r.expired_qty ? '已过期 ' + fmtN(r.expired_qty) : ''].filter(Boolean).join(' · ') }}</div></div>
         <div class="m-q num"><b>{{fmtQty(r.current)}}</b><small v-if="costOf.has(r.stock_item_id)">¥{{fmtYuan(r.current * costOf.get(r.stock_item_id))}}</small></div>
       </div>
+      <div v-if="mRows.length > mLimit" v-more="() => mLimit += PAGE" class="m-empty">加载中…</div>
       <div v-if="!mRows.length" class="m-empty">没有符合条件的库存品</div>
     </div>
     <div class="m-sum num"><div>{{mRows.length}} 种</div><div>合计数量<b>{{fmtQty(mRows.reduce((a, r) => a + (+r.current || 0), 0))}}</b></div>
@@ -671,7 +681,7 @@ const Inventory = {
       <el-button type="primary" @click="load">查询</el-button>
       <el-button @click="expLedger">导出</el-button>
     </div>
-    <el-table :data="shownRows" show-summary :summary-method="summary" :row-class-name="({row}) => row.current <= 0 || row.low ? 'row-low' : ''">
+    <el-table :data="ui.phone ? shownRows.slice(0, mLimit) : shownRows" show-summary :summary-method="summary" :row-class-name="({row}) => row.current <= 0 || row.low ? 'row-low' : ''">
       <el-table-column label="库存品" min-width="150" fixed><template #default="{row}"><div class="c-main">{{row.name}}<el-tag v-if="row.low" type="danger" size="small" style="margin-left:6px">低于预警 {{row.alert_qty}}</el-tag><el-tag v-if="nearExp(row.earliest_expiry)" type="warning" size="small" style="margin-left:6px">{{ expText(row.earliest_expiry) }}</el-tag></div><div class="c-sub">{{row.unit}}<span v-if="row.earliest_expiry"> · 最早到期 {{row.earliest_expiry}}</span></div></template></el-table-column>
       <el-table-column v-for="c in cols" :key="c[0]" :label="c[1]" min-width="78" align="right">
         <template #default="{row}"><span v-if="!row[c[0]]" class="zero">–</span>
@@ -679,6 +689,7 @@ const Inventory = {
       <el-table-column label="当前库存" min-width="96" align="right" fixed="right"><template #default="{row}">
         <b class="money" :style="row.current <= 0 ? 'color:var(--danger)' : ''">{{fmtN(row.current)}}</b></template></el-table-column>
     </el-table>
+    <div v-if="ui.phone && shownRows.length > mLimit" v-more="() => mLimit += PAGE" class="m-empty">加载中…</div>
     <div class="muted" style="margin-top:10px;font-size:12px">期初 = 开始日之前的累计；结余 = 期初 + 入库 − 出库 + 调入 − 调出 − 销售 + 退货回补 ± 盘点。</div>
     </div>
   </template>
@@ -1077,7 +1088,8 @@ const Inventory = {
     };
     const docInline = computed(() => props.view === 'stockIn' || props.view === 'stockCount');
     // ---- 手机：库存查询列表 ----
-    const mf = ref('all');
+    const mf = ref('all'), mLimit = ref(PAGE);
+    watch([mf, kw, loc, rows], () => { mLimit.value = PAGE; });
     const costOf = computed(() => new Map(props.meta.stockItems.filter(i => i.cost != null).map(i => [i.id, +i.cost])));
     const mTabs = computed(() => [['all', '全部', rows.value.length], ['low', '低于预警', alertCount.value], ['zero', '缺货', lowCount.value],
       ['exp', '临期', rows.value.filter(r => nearExp(r.earliest_expiry)).length]]);
@@ -1133,7 +1145,7 @@ const Inventory = {
       try { sessionStorage.removeItem('stockKind'); } catch (e) {}
     });
     return { jump, writeOff, redate, openRedate, saveRedate, pack, packed, openPack, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
-      docTab, openLedger, docInline, daysTo, fmtQty, fmtYuan, stepQty, mf, mTabs, mRows, costOf, srcLoc, mPicked, mTotal, mFound, mqInput, mAdd, mAddFirst, ln, openLn, mRemove, lnMeta, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
+      docTab, openLedger, docInline, daysTo, fmtQty, fmtYuan, stepQty, mf, mLimit, PAGE, mTabs, mRows, costOf, srcLoc, mPicked, mTotal, mFound, mqInput, mAdd, mAddFirst, ln, openLn, mRemove, lnMeta, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
   },
 };
 
@@ -2183,6 +2195,7 @@ const App = {
     const shop = computed(() => meta.stores.length === 1 ? meta.stores[0] : {});
     const home = computed(() => (menu.value[0] || [])[0]);
     const pick = (k) => { tab.value = k; navOpen.value = false; };
+    watch(tab, () => { navOpen.value = false; });  // 从搜索、消息、浏览器返回等方式换页时也收起手机抽屉菜单
     // ---- 侧栏：收起后只留图标（本机记住）；选中项的底色滑到新位置 ----
     const mini = ref((() => { try { return localStorage.getItem('admin.navMini') === '1'; } catch (e) { return false; } })());
     const navEl = ref(null), ind = ref({ opacity: 0 }), indReady = ref(false);
@@ -2342,5 +2355,5 @@ const App = {
 })();
 
 const app = createApp(App); app.config.globalProperties.thumb = Shouyin.thumb; app.config.globalProperties.ui = ui;
-app.component('bar-chart', BarChart); app.component('line-chart', LineChart); app.component('donut-chart', DonutChart); app.component('heat-map', HeatMap); app.component('rank-list', RankList);
+app.directive('more', vMore); app.component('bar-chart', BarChart); app.component('line-chart', LineChart); app.component('donut-chart', DonutChart); app.component('heat-map', HeatMap); app.component('rank-list', RankList);
 app.use(ElementPlus, { locale: ElementPlusLocaleZhCn }).mount('#app');
