@@ -79,12 +79,17 @@ def test_pages(client, admin, world):
             tgt = page.locator(f".kb-{col} .kb-list").bounding_box()
             page.mouse.move(box["x"] + 40, box["y"] + 15)
             page.mouse.down()
+            page.mouse.move(box["x"] + 50, box["y"] + 25, steps=2)
             page.mouse.move(tgt["x"] + 60, tgt["y"] + 20, steps=8)
+            page.locator(f".kb-{col}.over").wait_for()  # 确认已经拖进目标列再松手
             page.mouse.up()
         page.locator(f'.kb-todo .kb-card[data-id="{rq["id"]}"]:not(.kb-leave-active)').wait_for()
         page.wait_for_timeout(300)
-        drag_to(rq["id"], "doing")
+        with page.expect_response("**/start"):
+            drag_to(rq["id"], "doing")
         page.locator(f'.kb-doing .kb-card[data-id="{rq["id"]}"]:not(.kb-leave-active)').wait_for()
+        page.wait_for_load_state("networkidle")  # 等看板按服务器结果刷新完再拖第二次
+        page.wait_for_timeout(300)
         mine = [r for r in admin.get("/api/requisitions", status="pending")["items"] if r["id"] == rq["id"]]
         assert mine[0]["stage"] == "doing" and mine[0]["started_by_name"]
         drag_to(rq["id"], "done")
