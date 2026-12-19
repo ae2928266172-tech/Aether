@@ -86,12 +86,12 @@
         <button type="button" class="ai-icon ai-clear" title="清空对话">清空</button>
         <button type="button" class="ai-icon ai-close" aria-label="关闭">×</button></div>
       <div class="ai-body"></div>
-      <form class="ai-input"><input type="text" maxlength="500" autocomplete="off">
+      <form class="ai-input"><input type="text" maxlength="500" autocomplete="off" placeholder="输入问题，例如：今天卖了多少钱" aria-label="输入问题">
         <button type="submit" class="ai-send">发送</button></form>`;
     document.body.appendChild(dock);
     document.body.appendChild(panel);
     const body = panel.querySelector('.ai-body'), input = panel.querySelector('input'), form = panel.querySelector('form');
-    s.body = body; s.input = input;
+    s.body = body; s.input = input; s.clear = panel.querySelector('.ai-clear');
     btn.addEventListener('click', () => toggle(true));
     panel.querySelector('.ai-close').addEventListener('click', () => toggle(false));
     panel.querySelector('.ai-clear').addEventListener('click', () => { s.history = []; welcome(); });
@@ -105,6 +105,10 @@
   function welcome() {
     const s = state;
     s.body.innerHTML = '';
+    s.clear.disabled = true;  // 没有对话记录时“清空”不可点
+    if (s.st.configured && !s.st.over_budget) {
+      s.body.appendChild(el('div', 'ai-hello', '<b>你好，我是智能助手</b><span>可以帮你查营收、库存、订单和临期批次，也能帮你起草出入库单（执行前会让你确认）。可以直接提问，或点下面的问题试试：</span>'));
+    }
     if (!s.st.configured) {
       s.body.appendChild(el('div', 'ai-note', '智能助手还没有配置。请管理员在服务器上填写 DeepSeek 密钥（见 docs/上线配置.md）。'));
       s.input.disabled = true;
@@ -148,6 +152,7 @@
     const sug = s.body.querySelector('.ai-sugs');
     if (sug) sug.remove();
     bubble('user', escH(text));
+    s.clear.disabled = false;
     const wait = bubble('bot pending', '<span class="ai-dots"><i></i><i></i><i></i></span>正在查询');
     const send = s.panel.querySelector('.ai-send');
     send.disabled = true;

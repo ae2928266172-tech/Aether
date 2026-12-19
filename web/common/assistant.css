@@ -115,3 +115,16 @@
   .ai-dock { right: 16px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
   .ai-dock.min { right: 0; }
 }
+
+/* 欢迎语；“清空”无记录时禁用 */
+.ai-hello { margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; background: #fff; box-shadow: inset 0 0 0 1px #EBECEF; font-size: 13px; line-height: 1.6; color: var(--lenso-label-secondary, #4E5969); }
+.ai-hello b { display: block; font-size: 14px; color: var(--lenso-label-primary, #1D2129); margin-bottom: 2px; }
+.ai-icon:disabled { opacity: .4; cursor: default; background: none; }
+.ai-input input::placeholder { color: var(--lenso-label-tertiary, #86909C); }
+
+/* 手机版后台在宽屏里居中成 480px：智能助手入口和面板收在居中容器右边以内 */
+@media (min-width: 768px) {
+  body.m-page .ai-dock { right: calc(50vw - 240px + 16px); bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+  body.m-page .ai-dock.min { right: calc(50vw - 240px); }
+  body.m-page .ai-panel { right: calc(50vw - 240px); width: 480px; max-width: 480px; height: 100%; bottom: 0; border-radius: 0; }
+}

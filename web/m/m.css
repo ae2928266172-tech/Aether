@@ -423,3 +423,87 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .m-hdbar b { font-weight: 500; font-size: 13px; }
 .m-apps h3 { display: flex; align-items: center; justify-content: space-between; }
 .m-apps-all { margin-right: 8px; font-size: 13px; font-weight: 400; color: var(--primary); background: none; border: 0; padding: 0; }
+
+/* ===== 2026-12-19 UI 优化 · 第四部分（手机端） ===== */
+/* 底部导航：贴底纯白不透明，顶部细线 + 轻阴影，适配底部安全区；内容区留足底部空白，最后一条卡片不再被挡 */
+.m-tabbar {
+  left: 0; right: 0; bottom: 0; border-radius: 0;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: #ffffff;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.04);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.m-tab { height: 50px; border-radius: 8px; }
+.m-body { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+.m-btnbar {
+  left: 0; right: 0; bottom: 0; border-radius: 0;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  background: #ffffff; border-top: 1px solid rgba(0, 0, 0, 0.08); box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.04);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+body.m-page .ai-dock { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+
+/* 骨架屏：接口返回前占位，不闪“地点”、全 0 或“暂无…” */
+.m-skel { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.m-skel i { display: block; height: 58px; border-radius: 8px; background: linear-gradient(90deg, #ECEDF0 25%, #F5F6F8 37%, #ECEDF0 63%); background-size: 400% 100%; animation: m-skel 1.4s ease infinite; }
+@keyframes m-skel { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+@media (prefers-reduced-motion: reduce) { .m-skel i { animation: none; } }
+
+/* 空状态：两行字距离收紧；可带一个按钮 */
+.m-empty { padding: 40px 16px; line-height: 1.6; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.m-empty .m-btn { margin-top: 10px; height: 40px; font-size: 14px; }
+.m-empty + .m-sub, .m-skel + .m-sub { margin-top: -4px; }
+
+/* 触控热区 ≥ 40px */
+.m-login-card a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
+.m-store-btn { height: 40px; min-width: 96px; justify-content: center; padding: 0 14px; max-width: 46vw; }
+.m-store-btn span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-seg button { height: 38px; }
+.m-seg { padding: 3px; }
+.m-apps-all { min-height: 40px; padding: 0 4px; display: inline-flex; align-items: center; }
+.m-search { height: 44px; }
+.m-chip { height: 40px; }
+.m-back { height: 40px; }
+/* 顶栏高度固定，切页时不跳 */
+.m-top { min-height: 64px; }
+.m-top .m-title { min-height: 32px; }
+
+/* 库存卡片：数字后带单位 */
+.m-qty { display: inline-flex; align-items: baseline; gap: 3px; flex-shrink: 0; }
+.m-qty b { font-size: 20px; font-weight: 600; }
+.m-qty small { font-size: 12px; color: var(--text-2); }
+
+/* 订单卡片：商品摘要 + 总件数 */
+.m-goods { display: flex; gap: 6px; min-width: 0; }
+.m-goods .g { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-goods .n { flex-shrink: 0; color: var(--text); }
+
+/* 门店 / 地点选择：选中项勾选 + 浅底高亮；取消为中性深灰；分割线左右缩进一致 */
+.m-opt { justify-content: space-between; padding-left: 20px; padding-right: 20px; }
+.m-opt .m-check { visibility: hidden; color: var(--primary); font-weight: 700; }
+.m-opt.on { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
+.m-opt.on .m-check { visibility: visible; }
+.m-sheet .m-item + .m-item::before { left: 20px; right: 20px; }
+.m-cancel { justify-content: center; color: #3A3A3C; font-weight: 600; }
+
+/* 看板：日期副标题、走势全 0 的空态、日期标签字号 ≥ 12px */
+.m-title small { font-size: 13px; }
+.m-bars-axis { font-size: 12px; }
+.m-bars-empty { height: 88px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 12px; font-size: 13px; color: var(--text-2); background: var(--bg); border-radius: 8px; }
+
+/* 开关激活色统一为主题青绿色 */
+.m-switch.on { background: var(--primary); }
+
+/* 全部功能：跳电脑版页面的入口加“PC”角标 */
+.m-app { position: relative; }
+.m-pc { position: absolute; top: 6px; right: calc(50% - 30px); padding: 0 4px; border-radius: 4px; font-size: 10px; line-height: 14px; font-weight: 600;
+  color: var(--text-2); background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
+
+/* 宽屏预览：居中容器里的滚动条细一点 */
+@media (min-width: 768px) {
+  .m-body { scrollbar-width: thin; scrollbar-color: rgba(0, 0, 0, .18) transparent; }
+  .m-body::-webkit-scrollbar { width: 6px; }
+  .m-body::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, .16); border-radius: 6px; }
+  .m-body::-webkit-scrollbar-track { background: transparent; }
+}
