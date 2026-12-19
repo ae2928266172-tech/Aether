@@ -106,7 +106,7 @@ def test_pages(client, admin, world):
         page.locator(f'.tl-row[data-id="{rq["id"]}"]').wait_for()
         page.set_viewport_size({"width": 390, "height": 844})
         visit("m/", admin)
-        page.get_by_text("更多", exact=True).first.click()
+        page.locator(".m-tab", has_text="全部功能").click()
         page.get_by_text("扫码盘点", exact=True).first.click()
         scan = page.get_by_placeholder("扫条码或输入货号")
         scan.fill("690001")
@@ -115,12 +115,12 @@ def test_pages(client, admin, world):
         # 手机 / 电脑自动切换：窄屏打开后台进手机版；“更多”里打开后台页面用手机排版，菜单在抽屉里
         visit("admin/", admin)
         assert page.url.endswith("/web/m/")
-        page.get_by_text("更多", exact=True).first.click()
+        page.locator(".m-tab", has_text="全部功能").click()
         page.get_by_text("异常中心", exact=True).first.click()
         page.wait_for_url("**/web/admin/#exceptions")
         page.get_by_text("待核查", exact=True).first.wait_for()
         visit("m/", admin)
-        page.get_by_text("更多", exact=True).first.click()
+        page.locator(".m-tab", has_text="全部功能").click()
         page.get_by_text("库存总览", exact=True).first.click()
         page.wait_for_url("**/web/admin/#inventory")
         # 手机库存查询：细线列表 + 底部合计，不横向滑动
