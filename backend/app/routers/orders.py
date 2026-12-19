@@ -161,15 +161,8 @@ def list_orders(store_id: int | None = None, status: str | None = None, source: 
     # 待付款的扫码单还不算订单，门店看不到；明确按“待付款”筛选时才列出
     if not (status and "awaiting_pay" in status.split(",")):
         q = q.where(Order.status != "awaiting_pay")
-    # 未选经办人的数量（不受状态和经办人筛选影响）
+    # 未选经办人的数量；各数量都不受状态和经办人筛选影响
     no_handler = db.scalar(select(func.count()).select_from(q.where(svc.unassigned_filter()).subquery()))
-    if handler == "none":
-        q = q.where(svc.unassigned_filter())
-    elif handler:
-        try:
-            q = q.where(Order.handler_id == int(handler))
-        except ValueError:
-            raise HTTPException(400, "经办人参数不对")
     # 各状态数量（不受状态筛选影响，用于页面上的快捷筛选）
     base = q.subquery()
     counts = {"all": 0, "pending": 0, "unpaid": 0, "completed": 0, "cancelled": 0, "refund": 0}
@@ -186,6 +179,13 @@ def list_orders(store_id: int | None = None, status: str | None = None, source: 
         if ps in ("partial_refunded", "refunded", "refunding", "refund_failed"):
             counts["refund"] += n
     counts["no_handler"] = no_handler
+    if handler == "none":
+        q = q.where(svc.unassigned_filter())
+    elif handler:
+        try:
+            q = q.where(Order.handler_id == int(handler))
+        except ValueError:
+            raise HTTPException(400, "经办人参数不对")
     if status:
         q = q.where(Order.status.in_(status.split(",")))
     if pay_status:

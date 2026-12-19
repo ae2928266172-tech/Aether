@@ -924,6 +924,7 @@ const OrderDetail = {
       <el-descriptions-item label="商品金额">¥{{yuan(order.original_amount)}}</el-descriptions-item>
       <el-descriptions-item label="优惠">¥{{yuan(order.discount_amount)}}<span v-if="order.discount_rate">（{{order.discount_rate/10}} 折）</span></el-descriptions-item>
       <el-descriptions-item label="应收 / 已退">¥{{yuan(order.payable_amount)}} / ¥{{yuan(order.refunded_amount)}}</el-descriptions-item>
+      <el-descriptions-item label="经办人" :span="3"><span v-if="order.handler_name">{{order.handler_name}}<span class="muted" style="margin-left:8px">{{order.handler_at}} 选定</span></span><span v-else-if="order.handler_pending" style="color:var(--danger)">未选</span><span v-else>—</span></el-descriptions-item>
       <el-descriptions-item v-if="order.remark" label="备注" :span="3">{{order.remark}}</el-descriptions-item>
     </el-descriptions>
     <el-table :data="order.items" border size="small" style="margin-top:10px">
@@ -961,7 +962,7 @@ const Orders = {
       <el-select v-model="q.store_id" placeholder="全部门店" clearable style="width:150px" @change="load(1)"><el-option v-for="s in meta.stores" :key="s.id" :label="s.name" :value="s.id" /></el-select>
       <el-select v-model="q.source" placeholder="全部来源" clearable style="width:120px" @change="load(1)"><el-option label="门店收银" value="pos" /><el-option label="扫码点单" value="online" /></el-select>
       <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width:250px" @change="load(1)" />
-      <el-input v-model="q.keyword" placeholder="单号 / 床号 / 电话" clearable style="width:180px" @keyup.enter="load(1)" @clear="load(1)" />
+      <el-input v-model="q.keyword" placeholder="单号 / 床号 / 电话 / 经办人" clearable style="width:220px" @keyup.enter="load(1)" @clear="load(1)" />
       <el-button @click="load(1)">查询</el-button>
       <span class="grow"></span>
       <span class="muted">共 {{total}} 单，应收合计 <b class="money" style="color:var(--text)">¥{{yuan(sumPayable)}}</b></span>
@@ -981,6 +982,8 @@ const Orders = {
       <el-table-column label="状态" width="170"><template #default="{row}">
         <el-tag :type="statusType(row)" size="small">{{row.status_text}}</el-tag>
         <el-tag v-if="row.status !== 'cancelled'" :type="payType(row)" size="small" effect="plain" style="margin-left:4px">{{row.pay_status_text}}</el-tag></template></el-table-column>
+      <el-table-column label="经办人" width="110"><template #default="{row}">
+        <span v-if="row.handler_name">{{row.handler_name}}</span><span v-else-if="row.handler_pending" style="color:var(--danger)">未选</span><span v-else class="muted">—</span></template></el-table-column>
       <el-table-column width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">详情 ›</span></template></el-table-column>
     </el-table>
     <el-pagination style="margin-top:14px;justify-content:flex-end" layout="prev, pager, next" :total="total" :page-size="50" :current-page="page" @current-change="load" hide-on-single-page />
@@ -989,8 +992,8 @@ const Orders = {
   setup() {
     const q = reactive({ store_id: null, source: null, keyword: '' }), range = ref([]), rows = ref([]), total = ref(0), page = ref(1);
     const drawer = ref(false), cur = ref(null), tab = ref('all'), counts = ref({}), sumPayable = ref(0);
-    const tabs = [['all', '全部', ''], ['pending', '待接单', 'red'], ['unpaid', '待收款', 'amber'], ['completed', '已完成', ''], ['refund', '有退款', ''], ['cancelled', '已取消', '']];
-    const filters = { all: {}, pending: { status: 'pending' }, unpaid: { status: 'accepted', pay_status: 'unpaid' }, completed: { status: 'completed' },
+    const tabs = [['all', '全部', ''], ['pending', '待接单', 'red'], ['unpaid', '待收款', 'amber'], ['completed', '已完成', ''], ['no_handler', '未选经办人', 'red'], ['refund', '有退款', ''], ['cancelled', '已取消', '']];
+    const filters = { all: {}, pending: { status: 'pending' }, unpaid: { status: 'accepted', pay_status: 'unpaid' }, completed: { status: 'completed' }, no_handler: { handler: 'none' },
       refund: { pay_status: 'partial_refunded,refunded' }, cancelled: { status: 'cancelled' } };
     const goods = (row) => row.items.map(i => i.product_name + (i.sku_name !== '默认' ? '（' + i.sku_name + '）' : '') + ' ×' + i.qty).join('，');
     const statusType = (r) => ({ pending: 'danger', accepted: 'warning', completed: 'success', cancelled: 'info' }[r.status]);

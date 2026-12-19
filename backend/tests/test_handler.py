@@ -90,3 +90,14 @@ def test_inactive_user_cannot_be_handler(client, admin, world):
     admin.put(f"/api/users/{u['id']}", {**u, "active": False, "store_ids": [w["s1"]["id"]]})
     assert "已离职" not in {p["name"] for p in clerk.get("/api/orders/handlers", store_id=w["s1"]["id"])}
     clerk.post("/api/orders/handler", {"order_ids": [o["id"]], "user_id": u["id"]}, expect=409)
+
+
+def test_counts_ignore_handler_filter(client, admin, world):
+    w, clerk = world, world["clerk"]
+    o1, o2 = checkout(clerk, w), checkout(clerk, w)
+    me = clerk.get("/api/orders/handlers", store_id=w["s1"]["id"])[0]["id"]
+    clerk.post("/api/orders/handler", {"order_ids": [o1["id"]], "user_id": me})
+    r = admin.get("/api/orders", handler="none")
+    assert [x["id"] for x in r["items"]] == [o2["id"]]
+    assert r["counts"]["all"] == 2 and r["counts"]["no_handler"] == 1
+    admin.get("/api/orders", handler="abc", expect=400)
