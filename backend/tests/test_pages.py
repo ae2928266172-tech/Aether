@@ -123,7 +123,27 @@ def test_pages(client, admin, world):
         page.get_by_text("更多", exact=True).first.click()
         page.get_by_text("库存总览", exact=True).first.click()
         page.wait_for_url("**/web/admin/#inventory")
-        page.get_by_text("调拨到门店", exact=True).first.wait_for()
+        # 手机库存查询：细线列表 + 底部合计，不横向滑动
+        page.locator(".m-inv .m-it").first.wait_for()
+        page.locator(".m-sum").get_by_text("合计数量").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390
+        # 手机入库单：搜索添加商品，加减数量，底部按钮显示合计
+        page.locator(".m-acts").get_by_text("入库", exact=True).click()
+        page.wait_for_url("**/web/admin/#stockIn")
+        page.wait_for_function("document.querySelectorAll('.m-doc .m-row').length >= 2")
+        names = page.evaluate("fetch('/api/stock-items',{headers:{Authorization:'Bearer '+localStorage.getItem('shouyin_token_staff')}}).then(r=>r.json()).then(a=>a.filter(i=>i.active).map(i=>i.name))")
+        page.locator(".m-scan input").fill(names[0])
+        page.locator(".m-pick .m-ln").first.click()
+        page.locator(".m-doc .m-qty button").nth(1).click()
+        assert page.locator(".m-doc .m-qty input").first.input_value() == "2"
+        page.get_by_role("button", name="确认入库 2").wait_for()
+        # 手机商品编辑：全屏，规格从底部弹出编辑
+        page.evaluate("location.hash = '#products'")
+        page.locator(".plist-row").first.click()
+        page.locator(".el-dialog.m-page .m-sku").first.click()
+        page.locator(".m-sheet").get_by_text("编辑规格").wait_for()
+        page.locator(".m-sheet .m-ok").click()
+        page.locator(".el-dialog.m-page .m-nav-b").click()
         assert not page.locator(".aside").is_visible() or page.locator(".aside").bounding_box()["x"] < 0
         page.locator(".nav-btn").click()
         page.locator(".aside").get_by_text("供应商", exact=True).click()

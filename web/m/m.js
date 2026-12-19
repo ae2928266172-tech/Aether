@@ -174,6 +174,8 @@ const App = {
         <div class="m-seg">
           <button v-for="s in [['all','全部'],['pending','待接单'],['unpaid','待收款'],['completed','已完成'],['refund','有退款']]" :key="s[0]" type="button" :class="{on: ord.status===s[0]}" @click="ord.status=s[0]; loadOrders()">{{s[1]}}</button>
         </div>
+        <button v-if="ord.counts.no_handler || ord.status === 'handler'" type="button" class="m-hdbar" :class="{on: ord.status === 'handler'}" @click="ord.status = ord.status === 'handler' ? 'all' : 'handler'; loadOrders()">
+          <i class="m-dotn">{{ord.counts.no_handler || 0}}</i><span>笔订单未选经办人</span><b>{{ord.status === 'handler' ? '看全部 ›' : '只看这些 ›'}}</b></button>
         <div v-if="!ord.rows.length" class="m-empty">暂无符合条件的订单</div>
         <button v-for="o in ord.rows" :key="o.id" type="button" class="m-row" @click="openOrder(o)">
           <div class="main">
@@ -183,7 +185,8 @@ const App = {
           </div>
           <div class="side">
             <span class="amt">¥{{yuan(o.payable_amount)}}</span>
-            <span class="m-tag" :class="ordTagCls(o)">{{o.status_text}}</span>
+            <span v-if="o.handler_pending" class="m-tag m-tr">未选经办人</span>
+            <span v-else class="m-tag" :class="ordTagCls(o)">{{o.status_text}}</span>
           </div>
           <span class="m-chev">›</span>
         </button>
@@ -203,6 +206,8 @@ const App = {
               <a :href="'tel:' + ordDetail.contact_phone">拨号</a>
             </div>
             <div v-if="ordDetail.remark" class="m-line"><span>备注</span><b style="color:var(--danger)">{{ordDetail.remark}}</b></div>
+            <div v-if="ordDetail.handler_name || ordDetail.handler_pending" class="m-line"><span>经办人</span>
+              <b v-if="ordDetail.handler_name">{{ordDetail.handler_name}}</b><b v-else style="color:var(--danger)">未选</b></div>
           </div>
           <div class="m-card">
             <div class="m-h">商品明细</div>
@@ -221,9 +226,10 @@ const App = {
             <div v-for="(l, i) in ordDetail.logs" :key="i" class="m-sub num" style="line-height:1.6">{{shortTime(l.created_at)}} · {{l.action}} {{l.detail}}</div>
           </div>
         </main>
-        <div v-if="ordDetail.status === 'pending' || can('orders')" class="m-btnbar">
+        <div v-if="ordDetail.status === 'pending' || can('orders') || can('pos')" class="m-btnbar">
           <button v-if="can('reprint')" type="button" class="m-btn" @click="printOrd">补打小票</button>
           <button v-if="can('orders') && ordDetail.status === 'pending'" type="button" class="m-btn pri" @click="acceptOrd">接单</button>
+          <button v-if="(can('orders') || can('pos')) && (ordDetail.handler_pending || ordDetail.handler_name)" type="button" class="m-btn" :class="{pri: ordDetail.handler_pending}" @click="openHandlers">{{ordDetail.handler_name ? '更换经办人' : '选择经办人'}}</button>
         </div>
       </template>
 
@@ -460,6 +466,20 @@ const App = {
       </section>
     </div>
 
+    <!-- 选经办人：订单完成后选经手的员工，本店的排前面 -->
+    <div v-if="hdSheet" class="m-mask" @click.self="hdSheet=false">
+      <section class="m-sheet">
+        <div class="m-grab"></div>
+        <div class="m-h" style="text-align:center">选择经办人</div>
+        <div class="m-list">
+          <div v-if="!hdList.length" class="m-empty">加载中…</div>
+          <button v-for="u in hdList" :key="u.id" type="button" class="m-item" style="justify-content:space-between" :disabled="hdBusy" @click="pickHandler(u)">
+            <span :style="ordDetail && ordDetail.handler_id === u.id ? 'color:var(--primary);font-weight:600' : ''">{{u.name}}</span><span class="m-sub">{{u.here ? '本店' : ''}}</span></button>
+        </div>
+        <div class="m-list"><button type="button" class="m-item" style="justify-content:center;color:var(--primary);font-weight:600" @click="hdSheet=false">取消</button></div>
+      </section>
+    </div>
+
     <!-- 库存地点选择弹窗 -->
     <div v-if="locSheet" class="m-mask" @click.self="locSheet=false">
       <section class="m-sheet">
@@ -522,6 +542,7 @@ const App = {
       const zero = dash.alerts.filter(x => x.qty <= 0);
       if (zero.length) list.push({ key: 'zero', cls: 'red', badge: String(zero.length), text: zero.length + ' 个库存品缺货', go: () => { tab.value = 'goods'; goodsSeg.value = 'stock'; stockFilter.value = 'zero'; loadStock(); } });
       if (ord.counts.pending) list.push({ key: 'pend', cls: 'orange', badge: String(ord.counts.pending), text: ord.counts.pending + ' 笔扫码订单待接单', go: () => { tab.value = 'orders'; ord.status = 'pending'; loadOrders(); } });
+      if (ord.counts.no_handler) list.push({ key: 'hd', cls: 'red', badge: String(ord.counts.no_handler), text: ord.counts.no_handler + ' 笔订单未选经办人', go: () => { tab.value = 'orders'; ord.status = 'handler'; loadOrders(); } });
       return list;
     });
     const todayDelta = computed(() => {
@@ -541,7 +562,7 @@ const App = {
           api.get('/api/orders', { status: 'pending', size: 1, store_id: st }),
         ]);
         dash.today = a.total || {}; dash.yesterday = y.total || {}; dash.month = m.total || {};
-        ord.counts.pending = po.total || 0;
+        ord.counts.pending = po.total || 0; ord.counts.no_handler = (po.counts || {}).no_handler || 0;
         const map = {};
         (tr.rows || []).forEach(r => { map[r.period] = (map[r.period] || 0) + (r.net || 0); });
         const arr = [];
@@ -579,7 +600,7 @@ const App = {
     // 订单
     const ord = reactive({ status: 'all', source: '', kw: '', rows: [], total: 0, counts: {} });
     const ordDetail = ref(null);
-    const ordFilters = { all: {}, pending: { status: 'pending' }, unpaid: { status: 'accepted', pay_status: 'unpaid' }, completed: { status: 'completed' }, refund: { pay_status: 'partial_refunded,refunded,refunding,refund_failed' } };
+    const ordFilters = { handler: { handler: 'none' }, all: {}, pending: { status: 'pending' }, unpaid: { status: 'accepted', pay_status: 'unpaid' }, completed: { status: 'completed' }, refund: { pay_status: 'partial_refunded,refunded,refunding,refund_failed' } };
     const orderTitle = (o) => o.source === 'online' ? (((o.area_name || '') + ' ' + (o.location_note || '')).trim() || '扫码点单') : '门店收银';
     const ordTagCls = (o) => o.status === 'pending' ? 'm-tr' : (o.status === 'completed' ? 'm-tg' : (o.status === 'cancelled' ? 'm-tn' : 'm-to'));
     const loadOrders = async () => {
@@ -590,6 +611,17 @@ const App = {
     };
     const openOrder = async (o) => {
       try { ordDetail.value = await api.get('/api/orders/' + o.id); sub.value = 'orderDetail'; } catch (e) { tip(e.message); }
+    };
+    const hdSheet = ref(false), hdList = ref([]), hdBusy = ref(false);
+    const openHandlers = async () => {
+      hdSheet.value = true; hdList.value = [];
+      try { hdList.value = await api.get('/api/orders/handlers', { store_id: ordDetail.value.store_id }); } catch (e) { hdSheet.value = false; tip(e.message); }
+    };
+    const pickHandler = async (u) => {
+      if (hdBusy.value) return; hdBusy.value = true;
+      try { await api.post('/api/orders/handler', { order_ids: [ordDetail.value.id], user_id: u.id }); tip('经办人：' + u.name);
+        hdSheet.value = false; ordDetail.value = await api.get('/api/orders/' + ordDetail.value.id); loadOrders(); }
+      catch (e) { tip(e.message); } finally { hdBusy.value = false; }
     };
     const acceptOrd = async () => {
       try { await api.post('/api/orders/' + ordDetail.value.id + '/accept'); tip('已接单'); ordDetail.value = await api.get('/api/orders/' + ordDetail.value.id); loadOrders(); } catch (e) { tip(e.message); }
@@ -740,6 +772,7 @@ const App = {
       stores, storeId, storeSheet, curStoreName, pickStore, locations, locId, locSheet, curLocName,
       dash, dashAlerts, todayDelta, revPeriod, rev, revRangeText, posPct, openRevenue, loadRevenue,
       ord, ordDetail, orderTitle, ordTagCls, loadOrders, openOrder, acceptOrd, printOrd,
+      hdSheet, hdList, hdBusy, openHandlers, pickHandler,
       goodsSeg, goodsAlertCount, stockKw, stockFilter, stockRows, stockLowCount, stockZeroCount, shownStock, loadStock,
       expiryRows, expiredList, soonList, loadExpiry, prodKw, prodRows, loadProducts, priceText, toggleOnline, priceProd, priceSkus, openPrice, savePrice,
       toggleStoreOnline, shiftRows, openShifts, salesPeriod, salesRows, loadSales, openSales, auditRows, openAudit,
