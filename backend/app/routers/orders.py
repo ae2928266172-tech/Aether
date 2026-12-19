@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..db import CN_TZ, get_db, now
 from ..models import Order, Payment, PayRefundTxn, Refund, RefundIntent, Store, User
+from .. import audit
 from ..security import check_store_access, current_user, has_perm, require
 from ..serialize import order_out, refund_out
 from ..services import orders as svc
@@ -136,8 +137,9 @@ def _can_see_orders(user: User):
 @router.get("/orders")
 def list_orders(store_id: int | None = None, status: str | None = None, source: str | None = None,
                 pay_status: str | None = None, begin: date | None = None, end: date | None = None,
-                keyword: str = "", area_id: int | None = None, page: int = 1, size: int = 50,
+                keyword: str = "", area_id: int | None = None, handler: str | None = None, page: int = 1, size: int = 50,
                 db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """handler：经办人账号 id；none 表示完成后还没选经办人的单。"""
     _can_see_orders(user)
     q = select(Order)
     if store_id:
@@ -155,10 +157,19 @@ def list_orders(store_id: int | None = None, status: str | None = None, source: 
         q = q.where(Order.created_at < datetime.combine(end + timedelta(days=1), time.min))
     if keyword:
         q = q.where(Order.no.contains(keyword) | Order.location_note.contains(keyword)
-                    | Order.contact_phone.contains(keyword))
+                    | Order.contact_phone.contains(keyword) | Order.handler_name.contains(keyword))
     # 待付款的扫码单还不算订单，门店看不到；明确按“待付款”筛选时才列出
     if not (status and "awaiting_pay" in status.split(",")):
         q = q.where(Order.status != "awaiting_pay")
+    # 未选经办人的数量（不受状态和经办人筛选影响）
+    no_handler = db.scalar(select(func.count()).select_from(q.where(svc.unassigned_filter()).subquery()))
+    if handler == "none":
+        q = q.where(svc.unassigned_filter())
+    elif handler:
+        try:
+            q = q.where(Order.handler_id == int(handler))
+        except ValueError:
+            raise HTTPException(400, "经办人参数不对")
     # 各状态数量（不受状态筛选影响，用于页面上的快捷筛选）
     base = q.subquery()
     counts = {"all": 0, "pending": 0, "unpaid": 0, "completed": 0, "cancelled": 0, "refund": 0}
@@ -174,6 +185,7 @@ def list_orders(store_id: int | None = None, status: str | None = None, source: 
             counts["cancelled"] += n
         if ps in ("partial_refunded", "refunded", "refunding", "refund_failed"):
             counts["refund"] += n
+    counts["no_handler"] = no_handler
     if status:
         q = q.where(Order.status.in_(status.split(",")))
     if pay_status:
@@ -197,6 +209,54 @@ def new_orders(store_id: int, after_id: int = 0, db: Session = Depends(get_db), 
     pending = db.scalar(select(func.count()).where(Order.store_id == store_id, Order.status == "pending"))
     last = max((o.seq or o.id for o in rows), default=after_id)  # 只推进到实际读到的订单
     return {"orders": [order_out(o) for o in rows], "pending_count": pending, "last_id": max(last, after_id)}
+
+
+def _can_handle(user: User):
+    if not (has_perm(user, "orders") or has_perm(user, "pos")):
+        raise HTTPException(403, "没有订单权限")
+
+
+@router.get("/orders/handlers")
+def handlers(store_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """可选的经办人：全部在用账号，本店员工排前面。"""
+    _can_handle(user)
+    check_store_access(user, store_id)
+    return svc.handler_candidates(db, store_id)
+
+
+@router.get("/orders/handler-todo")
+def handler_todo(store_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """门店完成后还没选经办人的订单（收银台按钮上的红点数字）。最多列最近 200 单。"""
+    _can_handle(user)
+    check_store_access(user, store_id)
+    cond = (Order.store_id == store_id) & svc.unassigned_filter()
+    count = db.scalar(select(func.count()).where(cond))
+    rows = db.scalars(select(Order).where(cond).order_by(Order.id.desc()).limit(200)).all()
+    return {"count": count, "items": [order_out(o) for o in rows]}
+
+
+class HandlerIn(BaseModel):
+    order_ids: list[int] = Field(min_length=1, max_length=200)
+    user_id: int
+
+
+@router.post("/orders/handler")
+def set_handler(body: HandlerIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """给一单或多单选定 / 更换经办人。"""
+    _can_handle(user)
+    handler = db.get(User, body.user_id)
+    if not handler or not handler.active:
+        raise HTTPException(409, "这个账号已停用，请选别人")
+    out = []
+    for oid in dict.fromkeys(body.order_ids):
+        o = _load(db, oid, user, lock=True)
+        old = o.handler_name
+        if svc.set_handler(db, o, handler, user) and old:
+            audit.record(db, user, "更换经办人", o.no, summary=f"{o.no} 经办人 {old} → {o.handler_name}",
+                         changes={"经办人": [old, o.handler_name]})
+        out.append(o)
+    db.commit()
+    return [order_out(o) for o in out]
 
 
 @router.get("/orders/{oid}")
@@ -225,6 +285,7 @@ def complete(oid: int, db: Session = Depends(get_db), user: User = Depends(requi
     if order.source != "online" or order.status != "accepted" or order.pay_status not in ("paid", "partial_refunded"):
         raise HTTPException(409, "只能完成已接单且已付款的线上订单")
     order.status, order.completed_at = "completed", now()
+    order.handler_required = True
     svc.log(db, order, "完成", "已交付", user)
     db.commit()
     return order_out(order)

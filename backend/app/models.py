@@ -421,6 +421,12 @@ class Order(Base, TimestampMixin):
     # 门店看到这单的先后号（新订单提醒按它取）。待付款的单付成功才编号，所以晚付的单不会被提醒漏掉
     seq: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     pay_deadline: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # 待付款的最晚付款时间
+    # 经办人（经手这单的员工）：订单完成后选。handler_required 只在本功能上线后完成的单上置真，老订单不提醒
+    handler_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    handler_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    handler_name: Mapped[str] = mapped_column(String(50), default="")  # 选定时的姓名快照，账号改名后仍能查到当时是谁
+    handler_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    handler_set_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     items: Mapped[list["OrderItem"]] = relationship(lazy="selectin", order_by="OrderItem.id")
     payments: Mapped[list["Payment"]] = relationship(lazy="selectin", order_by="Payment.id")
     store: Mapped[Store] = relationship(lazy="joined")

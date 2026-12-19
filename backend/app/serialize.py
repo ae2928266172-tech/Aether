@@ -100,7 +100,9 @@ def order_out(o: Order, detail: bool = True) -> dict:
          "payable_amount": o.payable_amount, "paid_amount": o.paid_amount, "refunded_amount": o.refunded_amount,
          "item_count": sum(i.qty for i in o.items if i.added_at is None), "created_at": dt(o.created_at), "paid_at": dt(o.paid_at),
          "accepted_at": dt(o.accepted_at), "completed_at": dt(o.completed_at), "cancelled_at": dt(o.cancelled_at),
-         "cancel_reason": o.cancel_reason, "print_count": o.print_count}
+         "cancel_reason": o.cancel_reason, "print_count": o.print_count,
+         "handler_id": o.handler_id, "handler_name": o.handler_name, "handler_at": dt(o.handler_at),
+         "handler_pending": bool(o.handler_required and o.handler_id is None and o.status == "completed")}
     if detail:
         d["items"] = [{"id": i.id, "product_id": i.product_id, "sku_id": i.sku_id, "product_name": i.product_name,
                        "sku_name": i.sku_name, "unit": i.unit, "qty": i.qty, "unit_price": i.unit_price,
