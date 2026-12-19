@@ -46,6 +46,13 @@ class RejectIn(BaseModel):
     reason: str = Field(min_length=1, max_length=200)
 
 
+def _stage(r: Requisition) -> str:
+    """后台看板的三列：todo 待处理 / doing 进行中（备货中）/ done 已完成（含驳回、撤回）。"""
+    if r.status != "pending":
+        return "done"
+    return "doing" if r.started_at else "todo"
+
+
 def _out(db: Session, r: Requisition, ctx: dict | None = None) -> dict:
     if ctx is None:
         ctx = {"names": {i.id: (i.name, i.unit) for i in db.scalars(select(StockItem))},
@@ -53,7 +60,9 @@ def _out(db: Session, r: Requisition, ctx: dict | None = None) -> dict:
                "stores": {s.id: s.name for s in db.scalars(select(Store))}}
     doc = db.get(StockDoc, r.transfer_doc_id) if r.transfer_doc_id else None
     return {"id": r.id, "no": r.no, "store_id": r.store_id, "store_name": ctx["stores"].get(r.store_id, ""),
-            "status": r.status, "status_text": STATUS_TEXT[r.status], "remark": r.remark,
+            "status": r.status, "status_text": "备货中" if r.status == "pending" and r.started_at else STATUS_TEXT[r.status],
+            "remark": r.remark, "stage": _stage(r),
+            "started_at": dt(r.started_at), "started_by_name": ctx["users"].get(r.started_by, ""),
             "created_at": dt(r.created_at), "created_by_name": ctx["users"].get(r.created_by, ""),
             "handled_at": dt(r.handled_at), "handled_by_name": ctx["users"].get(r.handled_by, ""),
             "handle_note": r.handle_note, "transfer_doc_no": doc.no if doc else None,
@@ -142,6 +151,26 @@ def cancel(rid: int, db: Session = Depends(get_db), user: User = Depends(current
     r = _get_pending(db, rid)
     r.status, r.handled_by, r.handled_at = "cancelled", user.id, now()
     db.commit()
+    return _out(db, r)
+
+
+@router.post("/requisitions/{rid}/start")
+def start(rid: int, db: Session = Depends(get_db), user: User = Depends(require("inventory"))):
+    """开始备货：看板上从“待处理”拖到“进行中”。重复点不改原来的开始人和时间。"""
+    r = _get_pending(db, rid)
+    if not r.started_at:
+        r.started_by, r.started_at = user.id, now()
+        db.commit()
+    return _out(db, r)
+
+
+@router.post("/requisitions/{rid}/unstart")
+def unstart(rid: int, db: Session = Depends(get_db), user: User = Depends(require("inventory"))):
+    """退回待处理：从“进行中”拖回“待处理”。"""
+    r = _get_pending(db, rid)
+    if r.started_at:
+        r.started_by, r.started_at = None, None
+        db.commit()
     return _out(db, r)
 
 

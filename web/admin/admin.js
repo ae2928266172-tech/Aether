@@ -8,6 +8,8 @@ const blank = (v) => String(v == null ? '' : v).trim() === '';
 const err = (e) => ElMessage.error(e.message || String(e));
 const daysAgo = (n) => { const d = new Date(Date.now() - n * 86400000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const ok = (m) => ElMessage.success(m || '已保存');
+// 顶栏搜索选中一条后要打开的东西：{ kind: 'req' | 'product' | 'order', id, no, n }，n 每次加一，同一条再点也能触发
+const jump = reactive({ kind: '', id: null, no: '', n: 0 });
 
 // 图片框：从电脑里把图片拖进来、点一下选文件、或复制图片后在框上按 Ctrl+V，都能上传
 const ImageDrop = {
@@ -192,7 +194,13 @@ const Products = {
       try { form.id ? await api.put('/api/products/' + form.id, body) : await api.post('/api/products', body); ok(); dlg.value = false; load(); }
       catch (e) { err(e); } finally { saving.value = false; }
     };
-    onMounted(load);
+    // 顶栏搜索选了商品：打开它的编辑窗
+    const openJump = async () => { if (jump.kind !== 'product' || !jump.id) return; const id = jump.id; jump.id = null;
+      let row = rows.value.find(r => r.id === id);
+      if (!row) { try { row = (await api.get('/api/products', { include_inactive: true })).find(r => r.id === id); } catch (e) {} }
+      if (row) edit(row); };
+    watch(() => jump.n, openJump);
+    onMounted(async () => { await load(); openJump(); });
     const qtyText = (r) => [r.min_qty > 1 ? r.min_qty + ' 件起' : '', r.max_qty ? '限 ' + r.max_qty + ' 件' : ''].filter(Boolean).join('，') || '不限数量';
     const exp = async () => { try { await api.download('/api/products', { keyword: kw.value, category_id: cat.value, include_inactive: showOff.value }); } catch (e) { err(e); } };
     // 列表缩略图：商品图片，没有就用第一个有图的规格图片
@@ -481,7 +489,7 @@ const DlgPage = {
 // 库存相关的几个菜单页共用一个组件，view 决定显示哪一块
 const Inventory = {
   props: { meta: Object, go: Function, view: { type: String, default: 'inventory' } },
-  components: { DlgPage },
+  components: { DlgPage, ReqBoard },
   template: `
   <div>
   <div v-if="view === 'inventory'" class="panel inv-head">
@@ -581,20 +589,7 @@ const Inventory = {
       <div v-if="doc.kind==='in' && docAmt" style="text-align:right;margin-top:8px">进货金额合计 <b class="money">¥{{yuan(docAmt)}}</b></div>
       <template #footer><el-button @click="docInline ? openDoc(doc.kind) : (dDlg = false)">{{ docInline ? '清空' : '取消' }}</el-button><el-button type="primary" :loading="saving" @click="submitDoc">提交</el-button></template>
     </dlg-page>
-    <dlg-page v-model="rqDlg" :inline="view === 'requests'" title="门店要货申请" width="960px" top="5vh">
-      <div class="toolbar">
-        <el-radio-group v-model="rq.status" @change="loadReqs"><el-radio-button value="pending">待处理</el-radio-button><el-radio-button value="done">已调拨</el-radio-button><el-radio-button value="rejected">已驳回</el-radio-button><el-radio-button value="">全部</el-radio-button></el-radio-group>
-        <span class="grow"></span><el-button v-if="view === 'requests'" type="primary" @click="openDoc('transfer')">新建调拨单</el-button></div>
-      <el-table :data="reqs" :max-height="view === 'requests' ? undefined : 540">
-        <el-table-column label="要货单" min-width="180"><template #default="{row}"><div class="c-main">{{row.store_name}}</div><div class="c-sub">{{row.no}} · {{row.created_at}} · {{row.created_by_name}}</div></template></el-table-column>
-        <el-table-column label="要什么" min-width="260"><template #default="{row}">{{ row.lines.filter(l => +l.qty > 0).map(l => l.name + '×' + l.qty).join('、') }}<div v-if="row.remark" class="muted">备注：{{row.remark}}</div></template></el-table-column>
-        <el-table-column label="状态" width="200"><template #default="{row}">
-          <el-tag :type="{pending: 'warning', done: 'success', rejected: 'danger', cancelled: 'info'}[row.status]" size="small">{{row.status_text}}</el-tag>
-          <div v-if="row.transfer_doc_no" class="muted">{{row.transfer_doc_no}}</div><div v-if="row.handle_note" class="muted">{{row.handle_note}}</div></template></el-table-column>
-        <el-table-column width="130" align="right"><template #default="{row}"><template v-if="row.status === 'pending'">
-          <el-button link type="primary" @click="openFulfill(row)">处理</el-button><el-button link type="danger" @click="rejectReq(row)">驳回</el-button></template></template></el-table-column>
-      </el-table>
-    </dlg-page>
+    <div v-if="view === 'requests'" class="panel"><req-board :reqs="reqs" :stores="meta.stores" :focus="jump" :fulfill="openFulfill" :reject="rejectReq" @reload="loadReqs" @transfer="openDoc('transfer')" /></div>
     <el-dialog v-model="ffDlg" :title="'处理要货单：' + (ff.req ? ff.req.store_name : '')" width="680px" top="6vh">
       <el-form inline><el-form-item label="从"><el-select v-model="ff.from" style="width:160px" @change="fetchBal(ff.from)"><el-option v-for="l in locations.filter(l => l.kind === 'warehouse')" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
         <el-form-item label="备注"><el-input v-model="ff.note" placeholder="选填，门店能看到" style="width:260px" /></el-form-item></el-form>
@@ -766,9 +761,10 @@ const Inventory = {
     watch(dPage, () => { const el = dTable.value && dTable.value.$el.querySelector('.el-scrollbar__wrap'); if (el) el.scrollTop = 0; });
     // 搜索框回车（包括扫码枪）：只剩一项时直接跳到它的数量框
     const dqEnter = () => { if (docMatched.value.length !== 1) return; Vue.nextTick(() => { const i = dTable.value && dTable.value.$el.querySelector('.el-table__body tr input'); if (i) i.focus(); }); };
-    const reqPending = ref(0), rqDlg = ref(false), reqs = ref([]), rq = reactive({ status: 'pending' }), ffDlg = ref(false), ff = reactive({ req: null, from: null, note: '', lines: [], rid: '' });
+    const reqPending = ref(0), rqDlg = ref(false), reqs = ref([]), rq = reactive({ status: '' }), ffDlg = ref(false), ff = reactive({ req: null, from: null, note: '', lines: [], rid: '' });
     const countReqs = async () => { try { reqPending.value = (await api.get('/api/requisitions', { status: 'pending', size: 1 })).total; } catch (e) {} };
-    const loadReqs = async () => { try { reqs.value = (await api.get('/api/requisitions', { status: rq.status, size: 200 })).items; } catch (e) { err(e); } countReqs(); };
+    const loadReqs = async () => { try { reqs.value = (await api.get('/api/requisitions', { status: rq.status, size: 200 })).items; } catch (e) { err(e); } countReqs();
+      window.dispatchEvent(new Event('admin:counts')); };  // 顶栏消息和侧栏角标跟着刷新
     const openReqs = () => { rqDlg.value = true; loadReqs(); };
     const openFulfill = (row) => {
       const wh = locations.value.find(l => l.kind === 'warehouse');
@@ -904,7 +900,7 @@ const Inventory = {
       else if (props.view === 'docs') { let k = ''; try { k = sessionStorage.getItem('stockKind'); } catch (e) {} if (k === 'docs') { docTab.value = 'docs'; openDocs(); } else openLedger(); }
       try { sessionStorage.removeItem('stockKind'); } catch (e) {}
     });
-    return { writeOff, redate, openRedate, saveRedate, pack, packed, openPack, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
+    return { jump, writeOff, redate, openRedate, saveRedate, pack, packed, openPack, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
       docTab, openLedger, docInline, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
   },
 };
@@ -1006,7 +1002,12 @@ const Orders = {
       } catch (e) { err(e); }
     };
     const open = async (row) => { try { cur.value = await api.get('/api/orders/' + row.id); drawer.value = true; } catch (e) { err(e); } };
-    onMounted(() => load(1));
+    // 顶栏搜索选了订单：按单号查出来并打开详情
+    const openJump = async () => { if (jump.kind !== 'order' || !jump.no) return; const no = jump.no; jump.no = '';
+      tab.value = 'all'; range.value = []; q.store_id = null; q.source = null; q.keyword = no; await load(1);
+      const row = rows.value.find(r => r.no === no) || rows.value[0]; if (row) open(row); };
+    watch(() => jump.n, openJump);
+    onMounted(() => (jump.kind === 'order' && jump.no ? openJump() : load(1)));
     return { q, range, rows, total, page, load, open, drawer, cur, tab, tabs, counts, sumPayable, goods, statusType, payType, yuan };
   },
 };
@@ -1835,16 +1836,16 @@ const MENU = [
   ['dashboard', '经营概览', 'reports', Dashboard, '经营', 'home', '今天和本月的营收、待处理订单'],
   ['orders', '订单', 'reports', Orders, '经营', 'receipt', '所有门店的收银单和小程序订单'],
   ['revenue', '营收报表', 'reports', Revenue, '经营', 'chart', '按门店、日 / 周 / 月统计，可导出'],
-  ['exceptions', '异常中心', 'reports', ExceptionPage, '经营', 'check', '疑似重复收款、退款失败、库存差异'],
-  ['dailyFinance', '收款对账', 'reports', FinancePage(false), '经营', 'check', '渠道账单、异常核查、交班差异'],
-  ['monthlyFinance', '供应商月结', 'reports', FinancePage(true), '经营', 'chart', '净销量、退换、实际扣减量和结算单价'],
-  ['shifts', '交班记录', 'reports', Shifts, '经营', 'clock', '每个收银员每一班的收款、备用金、现金差额'],
-  ['productSales', '商品销售核对', 'reports', ProductSales, '经营', 'check', '按商品或按分类查卖了多少，展开看逐单明细'],
+  ['productSales', '商品销售核对', 'reports', ProductSales, '经营', 'bars', '按商品或按分类查卖了多少，展开看逐单明细'],
+  ['dailyFinance', '收款对账', 'reports', FinancePage(false), '对账', 'cash', '渠道账单、异常核查、交班差异'],
+  ['exceptions', '异常中心', 'reports', ExceptionPage, '对账', 'alert', '疑似重复收款、退款失败、库存差异'],
+  ['shifts', '交班记录', 'reports', Shifts, '对账', 'clock', '每个收银员每一班的收款、备用金、现金差额'],
+  ['monthlyFinance', '供应商月结', 'reports', FinancePage(true), '对账', 'calendar', '净销量、退换、实际扣减量和结算单价'],
   ['inventory', '库存总览', 'inventory', Inventory, '库存', 'warehouse', '仓库和各门店的实时库存与预警'],
   ['stockIn', '入库 / 出库', 'inventory', Inventory, '库存', 'box', '采购到货登记入库；出库用于报损、领用等'],
   ['stockCount', '盘点', 'inventory', Inventory, '库存', 'scan', '按实点数量调整库存，差额记入台账'],
-  ['requests', '要货与调拨', 'inventory', Inventory, '库存', 'refresh', '处理门店要货申请，仓库调拨到门店'],
-  ['batches', '批次 / 有效期', 'inventory', Inventory, '库存', 'clock', '按批次查看生产日期、有效期和剩余数量'],
+  ['requests', '要货与调拨', 'inventory', Inventory, '库存', 'transfer', '处理门店要货申请，仓库调拨到门店'],
+  ['batches', '批次 / 有效期', 'inventory', Inventory, '库存', 'hourglass', '按批次查看生产日期、有效期和剩余数量'],
   ['docs', '单据与台账', 'inventory', Inventory, '库存', 'inbox', '库存台账（期间进出）、入库、出库、盘点、调拨单据和库存流水'],
   ['products', '商品档案', 'catalog', Products, '商品资料', 'package', '名称、规格、售价、图片、医疗器械资料'],
   ['categories', '商品分类', 'catalog', Categories, '商品资料', 'tag', '大类、小类'],
@@ -1854,8 +1855,8 @@ const MENU = [
   ['receipt', '小票设置', 'receipt_config', ReceiptSettings, '门店', 'printer', '小票文字、字段、排版、底部图片'],
   ['rules', '业务规则', 'stores', Rules, '门店', 'sliders', '扣库存时机、库存不够能否卖'],
   ['accounts', '账号与权限', 'users', Accounts, '系统', 'users', '角色权限、优惠上限、门店分配'],
-  ['audit', '操作日志', 'users', Audit, '系统', 'list', '谁在什么时候改了价格、权限、库存，作废了什么单、退了什么款'],
-  ['assistantLogs', '智能助手记录', 'users', AssistantLogs, '系统', 'list', '谁问了什么、用了哪些查询、代办了哪些操作、花了多少钱'],
+  ['audit', '操作日志', 'users', Audit, '系统', 'history', '谁在什么时候改了价格、权限、库存，作废了什么单、退了什么款'],
+  ['assistantLogs', '智能助手记录', 'users', AssistantLogs, '系统', 'chat', '谁问了什么、用了哪些查询、代办了哪些操作、花了多少钱'],
 ];
 
 const App = {
@@ -1880,31 +1881,51 @@ const App = {
     <h1>这是门店账号</h1><p>{{user.display_name || user.username}} 没有后台权限，请到门店工作台收银和处理订单。</p>
     <el-button type="primary" size="large" @click="toStore">进入门店工作台</el-button>
     <div class="switch"><el-button link @click="logout">换个账号登录</el-button></div></div></div></div>
-  <div v-else class="layout" :class="{'nav-open': navOpen}">
+  <div v-else class="layout" :class="{'nav-open': navOpen, 'nav-mini': mini}">
     <div class="nav-mask" @click="navOpen = false"></div>
     <div class="aside">
-      <div class="brand"><div>{{shop.name || '收银系统'}}</div></div>
-      <label class="nav-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input ref="navQ" v-model="navKw" placeholder="搜索菜单" @keyup.enter="navGo"></label>
-      <div class="nav">
-        <template v-for="g in navGroups" :key="g">
-          <div class="group">{{g}}</div>
-          <div v-for="m in navMenu.filter(x => x[4] === g)" :key="m[0]" class="item" :class="{on: tab === m[0]}" @click="tab = m[0]; navOpen = false"><span class="ico" v-html="icon(m[5])"></span>{{m[1]}}</div>
+      <div class="brand"><span class="mark">收</span><div class="brand-t">{{shop.name || '收银系统'}}</div></div>
+      <div class="nav" ref="navEl">
+        <span class="nav-ind" :class="{ready: indReady}" :style="ind"></span>
+        <template v-for="g in groups" :key="g">
+          <div class="group"><span>{{g}}</span></div>
+          <div v-for="m in menu.filter(x => x[4] === g)" :key="m[0]" class="item" :class="{on: tab === m[0]}" :data-k="m[0]" :title="mini ? m[1] : null" @click="pick(m[0])">
+            <span class="ico" v-html="icon(m[5])"></span><span class="t">{{m[1]}}</span><span v-if="badges[m[0]]" class="badge-n">{{badges[m[0]]}}</span></div>
         </template>
         <div v-if="shop.address" class="shop">{{shop.address}}<template v-if="shop.phone"><br>电话 {{shop.phone}}</template></div>
       </div>
+      <button type="button" class="nav-fold" :title="mini ? '展开侧栏' : '收起侧栏'" @click="mini = !mini"><span class="ico" v-html="icon('sidebar')"></span><span class="t">收起侧栏</span></button>
     </div>
     <div class="main">
       <div class="topbar">
         <button type="button" class="nav-btn" aria-label="菜单" @click="navOpen = true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-        <div v-if="tab === 'dashboard'" class="title hello">经营概览<small>{{dateText}}</small></div>
-        <div v-else class="title">{{cur[1]}}</div>
+        <nav class="crumb" aria-label="当前位置">
+          <template v-if="tab !== home"><a @click="pick(home)">首页</a><i>/</i></template>
+          <span class="c-g">{{cur[4]}}</span><i class="c-g">/</i><b>{{cur[1]}}</b><small v-if="tab === 'dashboard'">{{dateText}}</small>
+        </nav>
         <div class="who">
-          <a class="pill ghost" href="/web/m/?ui=m" title="手机版"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg></span><span class="txt">手机版</span></a>
-          <a class="pill" href="/web/store/" title="门店工作台"><span class="ico" v-html="icon('cart')"></span><span class="txt">门店工作台</span></a>
-          <el-dropdown @command="c => c === 'pw' ? changePw() : logout()">
+          <div class="gs" :class="{open: sOpen}" @keydown.down.prevent="sMove(1)" @keydown.up.prevent="sMove(-1)" @keydown.enter.prevent="sGo()" @keydown.esc="sClose">
+            <button type="button" class="gs-btn" aria-label="搜索" @click="sOpenNow"><span v-html="icon('search')"></span></button>
+            <label class="gs-box"><span class="gs-ico" v-html="icon('search')"></span>
+              <input ref="sInput" v-model="sKw" placeholder="搜索页面、要货单、商品、订单号" @focus="sFocus" @blur="sBlur"><kbd v-if="!sKw">Ctrl K</kbd></label>
+            <div v-if="sOpen && sKw.trim()" class="gs-pop" @mousedown.prevent>
+              <template v-for="g in sGroups" :key="g.name"><div class="gs-h">{{g.name}}</div>
+                <div v-for="x in g.items" :key="x.key" class="gs-i" :class="{on: sIdx === x.i}" @mouseenter="sIdx = x.i" @click="sGo(x)">
+                  <span class="ico" v-html="icon(x.icon)"></span><span class="gs-t">{{x.title}}</span><span class="gs-s">{{x.sub}}</span></div></template>
+              <div v-if="!sFlat.length" class="gs-empty">{{ sBusy ? '正在查找…' : '没有找到' }}</div>
+            </div>
+          </div>
+          <el-popover placement="bottom-end" :width="300" trigger="click" popper-class="bell-pop" @show="loadBell">
+            <template #reference><button type="button" class="tb-btn" aria-label="消息"><span v-html="icon('bell')"></span><span v-if="bellN" class="bell-n">{{bellN > 99 ? '99+' : bellN}}</span></button></template>
+            <div class="bell-h">待办提醒</div>
+            <div v-for="x in bell" :key="x.k" class="bell-i" :class="{zero: !x.n}" @click="pick(x.tab)"><span class="ico" v-html="icon(x.icon)"></span><span class="t">{{x.title}}</span><b>{{x.n}}</b></div>
+            <div v-if="!bell.length" class="bell-empty">没有需要处理的事</div>
+          </el-popover>
+          <el-dropdown trigger="click" @command="onMe">
             <span class="me"><span class="avatar">{{(user.display_name || user.username).slice(0,1)}}</span><span class="txt">{{user.display_name || user.username}}</span></span>
-            <template #dropdown><el-dropdown-menu><el-dropdown-item disabled>{{user.role_name}}</el-dropdown-item><el-dropdown-item command="pw">修改密码</el-dropdown-item><el-dropdown-item command="out" divided>退出登录</el-dropdown-item></el-dropdown-menu></template>
+            <template #dropdown><el-dropdown-menu><el-dropdown-item disabled>{{user.role_name}}</el-dropdown-item>
+              <el-dropdown-item command="store" divided>门店工作台</el-dropdown-item><el-dropdown-item command="m">手机版</el-dropdown-item>
+              <el-dropdown-item command="pw" divided>修改密码</el-dropdown-item><el-dropdown-item command="out">退出登录</el-dropdown-item></el-dropdown-menu></template>
           </el-dropdown></div>
       </div>
       <div class="content" ref="contentEl" @scroll.passive="onScroll">
@@ -1928,12 +1949,84 @@ const App = {
     const viewProps = computed(() => cur.value[3] === Inventory ? { go, view: tab.value } : (tab.value === 'dashboard' ? { go } : {}));
     // 侧栏品牌块和底部信息：只有一家门店时显示它的名称、地址
     const shop = computed(() => meta.stores.length === 1 ? meta.stores[0] : {});
-    // 侧栏搜索：按名称和说明筛菜单，回车进第一个；Ctrl+K 聚焦
-    const navKw = ref(''), navQ = ref(null);
-    const navMenu = computed(() => { const k = navKw.value.trim(); return k ? menu.value.filter(m => (m[1] + m[6]).includes(k)) : menu.value; });
-    const navGroups = computed(() => [...new Set(navMenu.value.map(m => m[4]))]);
-    const navGo = () => { if (navMenu.value.length) { tab.value = navMenu.value[0][0]; navKw.value = ''; navQ.value && navQ.value.blur(); } };
-    window.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && navQ.value) { e.preventDefault(); navQ.value.focus(); } });
+    const home = computed(() => (menu.value[0] || [])[0]);
+    const pick = (k) => { tab.value = k; navOpen.value = false; };
+    // ---- 侧栏：收起后只留图标（本机记住）；选中项的底色滑到新位置 ----
+    const mini = ref((() => { try { return localStorage.getItem('admin.navMini') === '1'; } catch (e) { return false; } })());
+    const navEl = ref(null), ind = ref({ opacity: 0 }), indReady = ref(false);
+    const placeInd = () => Vue.nextTick(() => {
+      const el = navEl.value && navEl.value.querySelector('.item.on');
+      ind.value = el ? { transform: `translateY(${el.offsetTop}px)`, height: el.offsetHeight + 'px', opacity: 1 } : { opacity: 0 };
+      if (el && !indReady.value) requestAnimationFrame(() => requestAnimationFrame(() => { indReady.value = true; }));  // 第一次定位不做动画
+    });
+    watch(mini, v => { try { localStorage.setItem('admin.navMini', v ? '1' : '0'); } catch (e) {} setTimeout(placeInd, 220); });
+    watch([tab, menu], placeInd);
+    window.addEventListener('resize', placeInd);
+    // ---- 待办数：侧栏角标和顶栏消息 ----
+    const counts = reactive({ orders: 0, reqs: 0, low: 0, expiring: 0 });
+    const badges = computed(() => ({ orders: counts.orders, requests: counts.reqs }));
+    const can = (p) => !!user.value && user.value.permissions.includes(p);
+    const bell = computed(() => [
+      can('reports') && { k: 'o', title: '扫码点单待接单', n: counts.orders, tab: 'orders', icon: 'receipt' },
+      can('inventory') && { k: 'r', title: '要货申请待处理', n: counts.reqs, tab: 'requests', icon: 'transfer' },
+      can('inventory') && { k: 'l', title: '库存低于预警', n: counts.low, tab: 'inventory', icon: 'warehouse' },
+      can('inventory') && { k: 'e', title: '30 天内到期批次', n: counts.expiring, tab: 'batches', icon: 'hourglass' },
+    ].filter(Boolean));
+    const bellN = computed(() => bell.value.reduce((a, x) => a + x.n, 0));
+    const loadBell = async () => {
+      if (!user.value) return;
+      const q = (f) => f.catch(() => null);
+      const [o, r, l, e] = await Promise.all([can('reports') ? q(api.get('/api/orders', { status: 'pending', size: 1 })) : null,
+        can('inventory') ? q(api.get('/api/requisitions', { status: 'pending', size: 1 })) : null,
+        can('inventory') ? q(api.get('/api/stock-alerts')) : null, can('inventory') ? q(api.get('/api/expiry-alerts', { days: 30 })) : null]);
+      counts.orders = o ? o.total : 0; counts.reqs = r ? r.total : 0; counts.low = l ? l.length : 0; counts.expiring = e ? e.length : 0;
+    };
+    setInterval(() => { if (document.visibilityState === 'visible') loadBell(); }, 60000);
+    window.addEventListener('admin:counts', () => loadBell());
+    // ---- 顶栏搜索：页面、要货单、商品、订单号；Ctrl+K 聚焦，上下键选，回车打开 ----
+    const sKw = ref(''), sOpen = ref(false), sIdx = ref(0), sInput = ref(null), sBusy = ref(false);
+    const sProducts = ref([]), sOrders = ref([]);
+    let reqCache = null, sTimer = null, sSeq = 0;
+    const sOpenNow = () => { sOpen.value = true; Vue.nextTick(() => sInput.value && sInput.value.focus()); };
+    const sFocus = () => { sOpen.value = true;
+      if (can('inventory') && !reqCache) reqCache = api.get('/api/requisitions', { size: 200 }).then(r => r.items).catch(() => []); };
+    const sBlur = () => setTimeout(() => { sOpen.value = false; }, 120);
+    const sClose = () => { sKw.value = ''; sInput.value && sInput.value.blur(); };
+    const reqHits = ref([]);
+    watch(sKw, (v) => {
+      const k = v.trim(); sIdx.value = 0; clearTimeout(sTimer);
+      sProducts.value = []; sOrders.value = []; reqHits.value = [];
+      if (!k) return;
+      const seq = ++sSeq; sBusy.value = true;
+      sTimer = setTimeout(async () => {
+        const low = k.toLowerCase();
+        const [rs, ps, os] = await Promise.all([reqCache || [],
+          can('catalog') ? api.get('/api/products', { keyword: k, include_inactive: true }).catch(() => []) : [],
+          can('reports') && k.length >= 4 ? api.get('/api/orders', { keyword: k, size: 5 }).then(r => r.items).catch(() => []) : []]);
+        if (seq !== sSeq) return;
+        reqHits.value = rs.filter(r => [r.no, r.store_name, r.created_by_name, r.remark, ...r.lines.map(l => l.name)].join(' ').toLowerCase().includes(low)).slice(0, 5);
+        sProducts.value = ps.slice(0, 5); sOrders.value = os; sBusy.value = false;
+      }, 200);
+    });
+    const sGroups = computed(() => {
+      const k = sKw.value.trim(); if (!k) return [];
+      let i = 0;
+      const g = (name, items) => ({ name, items: items.map(x => ({ ...x, i: i++ })) });
+      return [
+        g('页面', menu.value.filter(m => (m[1] + m[4] + m[6]).includes(k)).slice(0, 5).map(m => ({ key: 'p' + m[0], title: m[1], sub: m[4], icon: m[5], go: () => pick(m[0]) }))),
+        g('要货单', reqHits.value.map(r => ({ key: 'r' + r.id, title: r.store_name + ' · ' + r.lines.map(l => l.name).join('、'), sub: r.status_text, icon: 'transfer',
+          go: () => { Object.assign(jump, { kind: 'req', id: r.id, n: jump.n + 1 }); pick('requests'); } }))),
+        g('商品', sProducts.value.map(p => ({ key: 'g' + p.id, title: p.name, sub: p.active ? (p.category_name || '') : '已下架', icon: 'package',
+          go: () => { Object.assign(jump, { kind: 'product', id: p.id, n: jump.n + 1 }); pick('products'); } }))),
+        g('订单', sOrders.value.map(o => ({ key: 'o' + o.id, title: o.no, sub: o.store_name + ' · ¥' + yuan(o.payable_amount), icon: 'receipt',
+          go: () => { Object.assign(jump, { kind: 'order', no: o.no, n: jump.n + 1 }); pick('orders'); } }))),
+      ].filter(x => x.items.length);
+    });
+    const sFlat = computed(() => sGroups.value.flatMap(x => x.items));
+    const sMove = (d) => { const n = sFlat.value.length; if (n) sIdx.value = (sIdx.value + d + n) % n; };
+    const sGo = (x) => { x = x || sFlat.value[sIdx.value]; if (!x) return; x.go(); sKw.value = ''; sOpen.value = false; sInput.value && sInput.value.blur(); };
+    window.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && sInput.value) { e.preventDefault(); sOpenNow(); } });
+    const onMe = (c) => { if (c === 'pw') changePw(); else if (c === 'out') logout(); else if (c === 'store') toStore(); else location.href = '/web/m/?ui=m'; };
     const hour = new Date().getHours(), greet = hour < 11 ? '早上好' : (hour < 13 ? '中午好' : (hour < 18 ? '下午好' : '晚上好'));
     const dateText = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
     const toStore = () => { location.href = '/web/store/'; };
@@ -1949,6 +2042,7 @@ const App = {
         safe(api.get('/api/areas'))]);
       if (menu.value.length && !menu.value.find(m => m[0] === tab.value)) tab.value = menu.value[0][0];
       ready.value = true;
+      placeInd(); loadBell();
       if (menu.value.length && window.ShouyinAssistant) ShouyinAssistant.mount({ storeId: () => (meta.stores.length === 1 ? meta.stores[0].id : null) });
     };
     const login = async () => {
@@ -1967,7 +2061,8 @@ const App = {
     };
     window.onUnauthorized = () => { user.value = null; ready.value = false; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await loadMeta(); } catch (e) {} } });
-    return { user, lf, busy, tab, navOpen, menu, groups, cur, shop, navKw, navQ, navMenu, navGroups, navGo, greet, dateText, meta, ready, login, logout, changePw, toStore, contentEl, showTop, onScroll, toTop, viewProps, icon: Shouyin.icon };
+    return { user, lf, busy, tab, navOpen, menu, groups, cur, shop, home, pick, mini, navEl, ind, indReady, badges, bell, bellN, loadBell,
+      sKw, sOpen, sIdx, sInput, sBusy, sOpenNow, sFocus, sBlur, sClose, sGroups, sFlat, sMove, sGo, onMe, greet, dateText, meta, ready, login, logout, changePw, toStore, contentEl, showTop, onScroll, toTop, viewProps, icon: Shouyin.icon };
   },
 };
 
