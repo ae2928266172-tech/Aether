@@ -750,3 +750,96 @@ body.kb-grabbing, body.kb-grabbing * { cursor: grabbing !important; user-select:
 .sku-table .el-table__cell { padding: 6px 0; }
 .sku-batch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; padding: 8px 10px; border-radius: 6px; background: var(--bg); font-size: 13px; }
 .prod-drawer { min-width: min(900px, 100vw); }
+
+/* ===== 2026-12-19 UI 优化 · 第二部分（设计规范统一与页面细节） ===== */
+/* 空状态：全站一种样子；表格自带的“暂无数据”也套同样的风格 */
+.empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 36px 16px; color: var(--text-2); text-align: center; }
+.empty-state svg { width: 44px; height: 44px; color: #C9CDD4; margin-bottom: 4px; }
+.empty-state.compact { padding: 20px 12px; }
+.empty-state.compact svg { width: 34px; height: 34px; }
+.empty-state .es-t { font-size: 14px; color: var(--text-2); }
+.empty-state .es-s { font-size: 12px; color: var(--muted); }
+.empty-state .es-a { margin-top: 8px; }
+.el-table__empty-block { min-height: 120px; }
+.el-table__empty-text { color: var(--text-2); line-height: 1.6; padding: 28px 0; }
+.kb-empty { color: var(--text-2); }
+
+/* 分页：右对齐；没有数据时页面里直接不渲染分页条 */
+.pager { display: flex; justify-content: flex-end; margin-top: 14px; }
+.el-pagination { justify-content: flex-end; }
+
+/* 下拉框默认文字（全部门店 / 全部分类 / 全部地点…）颜色加深 */
+.toolbar .el-select__placeholder:not(.is-transparent), .fin-bar .el-select__placeholder:not(.is-transparent) { color: var(--text-2); }
+.el-input__inner::placeholder { color: rgba(60, 60, 67, 0.48); }
+/* 禁用按钮对比度（如供应商月结“锁定全月”） */
+.el-button.is-disabled, .el-button.is-disabled:hover { color: #8A8F99 !important; border-color: #D5D8DE !important; background: #F4F5F7 !important; }
+.lock-btn:not(.is-disabled) { font-weight: 600; }
+
+/* 筛选栏右侧操作区（导出 / 导入），和查询区分开，窄一点时整体换行，不单独掉一个按钮 */
+.tb-right { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.tb-right .el-button + .el-button { margin-left: 0; }
+.fin-bar { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--border-soft); }
+.fin-bar .el-button + .el-button { margin-left: 0; }
+/* 收款对账：紧凑指标条 */
+.metric-strip { display: flex; flex-wrap: wrap; gap: 0; margin: 0 0 14px; border-radius: 8px; background: var(--bg); overflow: hidden; }
+.metric-strip .ms { display: flex; align-items: baseline; gap: 10px; padding: 10px 18px; border-right: 1px solid var(--border-soft); }
+.metric-strip .ms:last-child { border-right: 0; }
+.metric-strip .ms span { font-size: 12px; color: var(--text-2); }
+.metric-strip .ms b { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.metric-strip .ms.warn b { color: var(--warn); }
+
+/* 面包屑：日期用次级色 */
+.crumb .c-date { color: var(--muted); font-size: 13px; margin-left: 10px; }
+
+/* 细长半透明滚动条：侧栏和主内容区 */
+.aside .nav, .content { scrollbar-width: thin; scrollbar-color: rgba(0, 0, 0, .18) transparent; }
+.aside .nav::-webkit-scrollbar, .content::-webkit-scrollbar { width: 8px; height: 8px; }
+.aside .nav::-webkit-scrollbar-thumb, .content::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, .16); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+.aside .nav::-webkit-scrollbar-thumb:hover, .content::-webkit-scrollbar-thumb:hover { background-color: rgba(0, 0, 0, .28); }
+.aside .nav::-webkit-scrollbar-track, .content::-webkit-scrollbar-track { background: transparent; }
+
+/* 左侧导航改成 button 后去掉按钮默认样式，键盘 Tab 能聚焦 */
+button.item { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; }
+.aside button.item:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+/* 登录页：品牌、标签、图标；备案信息固定在底部 */
+.login-wrap { flex-direction: column; justify-content: flex-start; padding: 24px 24px 16px; }
+.login-wrap > .login-side { flex: 1; justify-content: center; }
+.login-wrap > .beian { margin-top: auto; padding-top: 16px; }
+.login-card { box-shadow: 0 2px 12px rgba(0, 0, 0, .06); border: 1px solid var(--border-soft); }
+.login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+.login-brand .mark { width: 40px; height: 40px; border-radius: 10px; background: var(--primary); font-size: 17px; }
+.login-brand h1 { margin: 0; font-size: 19px; }
+.login-brand p { margin: 2px 0 0; font-size: 12px; color: var(--text-2); }
+.login-label { display: block; font-size: 13px; color: var(--text-2); margin: 4px 0 6px; }
+.login-card .lg-ico { width: 16px; height: 16px; color: var(--muted); }
+.link-arrow { text-decoration: underline; text-underline-offset: 3px; }
+
+/* 经营概览：KPI 悬停、标题不孤字 */
+.quick .q span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.line-chart .lc-empty { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); font-size: 13px; color: var(--muted); background: var(--panel); padding: 2px 10px; pointer-events: none; }
+
+/* 订单：金额列和左边的列拉开距离；摘要行留白 */
+.el-table .col-money .cell { padding-right: 24px; }
+.sum-line { display: inline-flex; align-items: baseline; gap: 4px; }
+.sum-line .sep { width: 1px; height: 12px; background: var(--border); margin: 0 10px; align-self: center; }
+
+/* 库存总览：不再整行铺红，只给数字上色；数字和单位放一起 */
+.inv-table .unit { color: var(--text-2); font-size: 12px; margin-left: 2px; }
+.qty-bad { color: var(--danger); }
+.qty-warn { color: var(--warn); }
+
+/* 账号：权限标签折叠 */
+.chip.more { background: var(--primary-soft); color: var(--primary-text); cursor: default; }
+
+/* 业务规则：分组标题；数字框圆角跟输入框一致 */
+.form-group-t { font-size: 14px; font-weight: 600; color: var(--text); margin: 22px 0 12px; padding-top: 16px; border-top: 1px solid var(--border-soft); }
+.form-group-t:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.el-input-number .el-input__wrapper { border-radius: 12px; }
+.el-input-number__decrease { border-radius: 12px 0 0 12px; }
+.el-input-number__increase { border-radius: 0 12px 12px 0; }
+
+/* 商品档案：行悬停更明显 */
+.plist-row { transition: background-color 120ms; border-radius: 6px; }
+.plist-row:hover { background: rgba(10, 127, 121, .05); }
+.plist-row:hover .plist-chev { color: var(--primary); }

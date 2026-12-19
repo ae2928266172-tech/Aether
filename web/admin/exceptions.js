@@ -6,7 +6,7 @@ const ExceptionPage = {
         <el-date-picker v-model="day" value-format="YYYY-MM-DD" :clearable="false" @change="load"/>
         <el-select v-model="filter" style="width:135px"><el-option v-for="s in ['待核查','已记录','全部']" :value="s" :label="s" :key="s"/></el-select>
         <el-input v-model="keyword" placeholder="单号或原因" clearable style="width:200px"/>
-        <el-button @click="load">刷新</el-button><span>{{visible.length}} 项</span>
+        <el-button type="primary" @click="load">查询</el-button><el-button @click="filter='待核查'; keyword=''; day=today(); load()">重置</el-button><span class="muted">{{visible.length}} 项</span>
       </div>
       <p class="muted">疑似重复请逐笔核对渠道凭证。处理记录只作留痕，退款、回库请在原单操作。</p>
       <el-table :data="visible" v-loading="busy" :empty-text="busy ? ' ' : '本次筛选无异常'">
@@ -41,6 +41,6 @@ const ExceptionPage = {
       } catch(e){ if(e?.message) err(e); }
     }
     onMounted(load);
-    return {day,filter,keyword,busy,visible,load,review,yuan};
+    return {day,filter,keyword,busy,visible,load,review,yuan,today};
   }
 };

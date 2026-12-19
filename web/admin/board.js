@@ -56,7 +56,7 @@ const ReqBoard = (() => {
             </template>
           </div>
         </transition-group>
-        <div v-if="!shown(c[0]).length" class="kb-empty">{{ c[0] === 'done' ? '近 30 天没有' : '没有' }}</div>
+        <div v-if="!shown(c[0]).length" class="kb-empty">{{ c[0] === 'done' ? '近 30 天没有已完成的要货单' : (c[0] === 'todo' ? '没有待处理的要货申请' : '没有进行中的要货单') }}</div>
       </div>
     </div>
 

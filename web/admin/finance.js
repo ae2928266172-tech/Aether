@@ -3,21 +3,25 @@ const FinancePage = (monthly) => ({
   props: ['meta'],
   template: `
     <section class="panel">
-      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:18px">
+      <div class="toolbar fin-bar">
         <el-date-picker v-model="period" :type="monthly?'month':'date'" :value-format="monthly?'YYYY-MM':'YYYY-MM-DD'" :clearable="false" @change="load" />
         <el-select v-if="monthly" v-model="supplier" clearable placeholder="全部供应商" style="width:200px" @change="load">
           <el-option v-for="s in meta.suppliers" :key="s.id" :value="s.id" :label="s.name"/>
         </el-select>
-        <template v-else>
-          <el-select v-model="channel" style="width:140px"><el-option value="wechat" label="微信支付"/><el-option value="alipay" label="支付宝"/></el-select>
-          <el-button @click="sync()">下载商户账单</el-button>
-          <el-button @click="$refs.bill.click()">导入明细</el-button>
-          <input hidden ref="bill" type="file" accept=".zip,.csv" @change="sync($event.target)">
-        </template>
-        <el-button type="primary" @click="load">刷新</el-button>
-        <el-tag v-if="monthly && data?.locked" type="success">全月已锁账 · {{data.operator}} · {{data.closed_at.replace('T',' ')}}</el-tag>
-        <el-button v-else-if="monthly && data && !supplier" type="warning" :disabled="!!data.missing || period>=today().slice(0,7)" @click="closeMonth">锁定全月</el-button>
-        <el-button @click="download">导出 Excel</el-button>
+        <el-button type="primary" @click="load">查询</el-button>
+        <el-button @click="load">刷新</el-button>
+        <span class="grow"></span>
+        <div class="tb-right">
+          <template v-if="!monthly">
+            <el-select v-model="channel" style="width:120px"><el-option value="wechat" label="微信支付"/><el-option value="alipay" label="支付宝"/></el-select>
+            <el-button @click="sync()">下载商户账单</el-button>
+            <el-button @click="$refs.bill.click()">导入明细</el-button>
+            <input hidden ref="bill" type="file" accept=".zip,.csv" @change="sync($event.target)">
+          </template>
+          <el-tag v-if="monthly && data?.locked" type="success">全月已锁账 · {{data.operator}} · {{data.closed_at.replace('T',' ')}}</el-tag>
+          <el-button v-else-if="monthly && data && !supplier" type="warning" plain class="lock-btn" :disabled="!!data.missing || period>=today().slice(0,7)" @click="closeMonth">锁定全月</el-button>
+          <el-button @click="download">导出 Excel</el-button>
+        </div>
       </div>
       <el-alert v-if="message" :title="message" type="error" :closable="false"/>
       <div v-if="busy && !data" class="data-box" v-loading="true"></div>
@@ -26,12 +30,11 @@ const FinancePage = (monthly) => ({
           <div><div class="muted">已定价结算额</div><h2>¥{{yuan(data.priced_total)}}</h2></div>
           <div>待核对 {{data.missing}} 项 · 净销量 × 扣减量 × 库存单位结算价</div>
         </div>
-        <div v-else class="panel-head">
-          <div v-for="c in data.channels" :key="c.provider">
-            <div class="muted">{{method(c.provider)}} · {{c.source}} {{c.count==null?'':c.count+' 笔'}}</div>
-            <h2>{{cash(c.net)}}</h2>
+        <div v-else class="metric-strip">
+          <div v-for="c in data.channels" :key="c.provider" class="ms">
+            <span>{{method(c.provider)}} · {{c.source}}<template v-if="c.count!=null"> · {{c.count}} 笔</template></span><b>{{cash(c.net)}}</b>
           </div>
-          <div><div class="muted">待核对</div><h2>{{data.issues.length}} 项</h2></div>
+          <div class="ms" :class="{warn: data.issues.length}"><span>待核对</span><b>{{data.issues.length}} 项</b></div>
         </div>
         <p v-if="data.last_auto" class="muted">上次自动核对 {{data.last_auto.checked_at}} · 当时 {{data.last_auto.issues}} 项异常
           <span v-if="data.last_auto.missing.length"> · 账单未取得 {{data.last_auto.missing.map(method).join('、')}}</span> · 下表为实时核对</p>
