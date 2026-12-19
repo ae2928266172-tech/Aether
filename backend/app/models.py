@@ -320,6 +320,7 @@ class Requisition(Base):
     """门店要货申请：门店提，仓库照单（可改数量）调拨，调拨单号记在这里。
 
     status：pending 待处理 / done 已调拨 / rejected 已驳回 / cancelled 门店已撤回
+    pending 里 started_at 有值的算“备货中”（后台看板的“进行中”一列），状态仍是 pending，照常可调拨、驳回。
     """
     __tablename__ = "requisitions"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -332,6 +333,8 @@ class Requisition(Base):
     handled_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     handled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     handle_note: Mapped[str] = mapped_column(String(200), default="")  # 驳回原因 / 处理备注
+    started_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # 开始备货
     transfer_doc_id: Mapped[int | None] = mapped_column(ForeignKey("stock_docs.id"), nullable=True)
     request_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     lines: Mapped[list["RequisitionLine"]] = relationship(lazy="selectin", order_by="RequisitionLine.id")
@@ -421,6 +424,12 @@ class Order(Base, TimestampMixin):
     # 门店看到这单的先后号（新订单提醒按它取）。待付款的单付成功才编号，所以晚付的单不会被提醒漏掉
     seq: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     pay_deadline: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # 待付款的最晚付款时间
+    # 经办人（经手这单的员工）：订单完成后选。handler_required 只在本功能上线后完成的单上置真，老订单不提醒
+    handler_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    handler_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    handler_name: Mapped[str] = mapped_column(String(50), default="")  # 选定时的姓名快照，账号改名后仍能查到当时是谁
+    handler_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    handler_set_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     items: Mapped[list["OrderItem"]] = relationship(lazy="selectin", order_by="OrderItem.id")
     payments: Mapped[list["Payment"]] = relationship(lazy="selectin", order_by="Payment.id")
     store: Mapped[Store] = relationship(lazy="joined")

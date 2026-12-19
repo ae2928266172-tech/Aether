@@ -66,6 +66,44 @@ def test_pages(client, admin, world):
         page.get_by_placeholder("每包基本单位数").fill("10")
         page.get_by_text("换算结果 120", exact=False).wait_for()
         page.get_by_text("填入数量").click()
+        # 要货看板：拖到“进行中”记开始备货，拖到“已完成”弹出调拨单；顶栏搜索单号直达
+        rq = world["clerk"].post(f"/api/stores/{world['s1']['id']}/requisitions",
+                                 {"lines": [{"stock_item_id": world["cup"]["id"], "qty": 2}]})
+        page.evaluate("localStorage.setItem('admin.reqMode', 'board')")
+        page.locator(".aside").get_by_text("要货与调拨", exact=True).click()
+        page.locator(".who .gs-box").wait_for()
+        page.locator(".topbar .crumb").get_by_text("要货与调拨").wait_for()
+
+        def drag_to(rid, col):
+            box = page.locator(f'.kb-card[data-id="{rid}"]:not(.kb-leave-active)').bounding_box()
+            tgt = page.locator(f".kb-{col} .kb-list").bounding_box()
+            page.mouse.move(box["x"] + 40, box["y"] + 15)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 50, box["y"] + 25, steps=2)
+            page.mouse.move(tgt["x"] + 60, tgt["y"] + 20, steps=8)
+            page.locator(f".kb-{col}.over").wait_for()  # 确认已经拖进目标列再松手
+            page.mouse.up()
+        page.locator(f'.kb-todo .kb-card[data-id="{rq["id"]}"]:not(.kb-leave-active)').wait_for()
+        page.wait_for_timeout(300)
+        with page.expect_response("**/start"):
+            drag_to(rq["id"], "doing")
+        page.locator(f'.kb-doing .kb-card[data-id="{rq["id"]}"]:not(.kb-leave-active)').wait_for()
+        page.wait_for_load_state("networkidle")  # 等看板按服务器结果刷新完再拖第二次
+        page.wait_for_timeout(300)
+        mine = [r for r in admin.get("/api/requisitions", status="pending")["items"] if r["id"] == rq["id"]]
+        assert mine[0]["stage"] == "doing" and mine[0]["started_by_name"]
+        drag_to(rq["id"], "done")
+        page.get_by_text("处理要货单：", exact=False).wait_for()
+        page.keyboard.press("Escape")
+        page.get_by_text("时间轴", exact=True).click()
+        page.locator(f'.tl-row[data-id="{rq["id"]}"] .tl-node[aria-label="开始备货"]').hover()
+        page.locator(".tl-pop").get_by_text("经手人").wait_for()
+        page.locator(".aside").get_by_text("库存总览", exact=True).click()
+        page.locator(".gs-box input").fill(rq["no"])
+        page.locator(".gs-i").first.wait_for()
+        page.keyboard.press("Enter")
+        page.wait_for_url("**/web/admin/#requests")
+        page.locator(f'.tl-row[data-id="{rq["id"]}"]').wait_for()
         page.set_viewport_size({"width": 390, "height": 844})
         visit("m/", admin)
         page.get_by_text("更多", exact=True).first.click()
@@ -234,7 +272,7 @@ def test_pages(client, admin, world):
 
 def test_store_entry_loads_modules_in_order(client):
     page = client.get("/web/store/").text
-    modules = ["shared", "pay-dialog", "offline", "checkout", "orders", "shift", "store"]
+    modules = ["shared", "pay-dialog", "offline", "handler", "checkout", "orders", "shift", "store"]
     starts = [page.index('src="'+name+'.js?v=') for name in modules]
     assert starts == sorted(starts)
     for name in modules:
