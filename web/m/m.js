@@ -752,12 +752,17 @@ const App = {
     // 第一次打开不写 #，网址保持 /web/m/
     let hashReady = false;
     const TAB_HASH = { dash: 'dashboard', orders: 'orders', goods: 'goods', more: 'more' };
-    const syncHash = () => {
-      if (!hashReady || !user.value) return;
+    // 换主标签时新增一条历史（手机返回键回到上一个标签）；同一标签里换子标签只改当前这条
+    let fromPop = false;
+    const syncHash = (push) => {
+      if (!hashReady || !user.value || fromPop) return;
       let h = TAB_HASH[tab.value] || 'dashboard';
       if (tab.value === 'goods') h += '/' + goodsSeg.value;
       if (tab.value === 'orders' && ord.status !== 'all') h += '/' + ord.status;
-      if (location.hash.slice(1) !== h) history.replaceState(null, '', '#' + h);
+      if (location.hash.slice(1) === h) return;
+      const curTab = decodeURIComponent(location.hash.slice(1)).split('/')[0];
+      if (push === true && curTab !== h.split('/')[0]) history.pushState(null, '', '#' + h);
+      else history.replaceState(null, '', '#' + h);
     };
     const readHash = () => {
       const [t, s2] = decodeURIComponent(location.hash.slice(1)).split('/');
@@ -767,9 +772,14 @@ const App = {
       if (k === 'orders' && s2 && ordFilters[s2]) ord.status = s2;
       goTab(k); return true;
     };
-    window.addEventListener('hashchange', () => { if (user.value && user.value.is_admin) readHash(); });
+    // 返回 / 前进：按网址切回对应标签，不再写历史；回到第一次打开时（没有 #）就是看板
+    window.addEventListener('popstate', () => {
+      if (!user.value || !user.value.is_admin) return;
+      fromPop = true;
+      try { if (!readHash()) { tab.value = 'dash'; sub.value = ''; loadDash(); } } finally { fromPop = false; }
+    });
     const goTab = (t) => {
-      tab.value = t; sub.value = ''; hashReady = true; syncHash();
+      tab.value = t; sub.value = ''; hashReady = true; syncHash(true);
       if (t === 'dash') loadDash();
       else if (t === 'orders') loadOrders();
       else if (t === 'goods') { if (goodsSeg.value === 'stock') loadStock(); else if (goodsSeg.value === 'expiry') loadExpiry(); else loadProducts(); }

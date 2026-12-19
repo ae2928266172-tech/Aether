@@ -769,7 +769,7 @@ body.kb-grabbing, body.kb-grabbing * { cursor: grabbing !important; user-select:
 .el-pagination { justify-content: flex-end; }
 
 /* 下拉框默认文字（全部门店 / 全部分类 / 全部地点…）颜色加深 */
-.toolbar .el-select__placeholder:not(.is-transparent), .fin-bar .el-select__placeholder:not(.is-transparent) { color: var(--text-2); }
+.toolbar .el-select__placeholder.is-transparent, .fin-bar .el-select__placeholder.is-transparent { color: var(--text-2); }
 .el-input__inner::placeholder { color: rgba(60, 60, 67, 0.48); }
 /* 禁用按钮对比度（如供应商月结“锁定全月”） */
 .el-button.is-disabled, .el-button.is-disabled:hover { color: #8A8F99 !important; border-color: #D5D8DE !important; background: #F4F5F7 !important; }
@@ -897,3 +897,25 @@ button.item { width: 100%; border: 0; background: transparent; font: inherit; te
   .upload-row { flex-direction: column; align-items: flex-start; }
   .receipt-preview { width: 100%; }
 }
+
+/* ===== 2026-12-19 复核修正 ===== */
+/* 入库 / 出库 / 盘点：底部按钮栏吸在可视区底部，一打开就能看到“提交”；右边让出智能助手入口的位置 */
+.panel .sticky-foot { position: sticky; bottom: 0; z-index: 6; margin: 14px -22px -20px; padding: 12px 172px 12px 22px;
+  background: var(--panel); border-top: 1px solid var(--border-soft); border-radius: 0 0 var(--radius) var(--radius); box-shadow: 0 -6px 16px rgba(0, 0, 0, .05); }
+@media (max-width: 760px) { .panel .sticky-foot { margin: 12px -12px -14px; padding: 10px 12px; } }
+/* 表格单元格里“输入框 + 小按钮”并排 */
+.cell-pair { display: flex; align-items: center; gap: 4px; }
+.cell-pair .el-input { flex: 1; min-width: 0; }
+.cell-pair .el-button { margin-left: 0; padding: 0 2px; }
+/* 页签和导出按钮同一行 */
+.seg-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.seg-row .segs { margin-bottom: 0; }
+/* 筛选栏里的复选框不要 Element 默认的 30px 右边距，免得把按钮挤到第二行 */
+.toolbar .el-checkbox { margin-right: 4px; }
+/* 单选按钮组（小票设置的字号、对齐、分隔线、行距等）：统一成浅灰底 + 白色浮起滑块 */
+.el-radio-group:has(.el-radio-button) { display: inline-flex; flex-wrap: nowrap; padding: 3px; gap: 2px; border-radius: 8px; background: var(--fill); }
+.el-radio-button__inner { border: 0 !important; border-radius: 6px !important; background: transparent; color: var(--text-2); box-shadow: none !important; font-weight: 500; }
+.el-radio-button:first-child .el-radio-button__inner, .el-radio-button:last-child .el-radio-button__inner { border-radius: 6px !important; border-left: 0; }
+.el-radio-button__inner:hover { color: var(--text); }
+.el-radio-button.is-active .el-radio-button__inner, .el-radio-button__original-radio:checked + .el-radio-button__inner {
+  background: var(--panel) !important; color: var(--text) !important; font-weight: 600; box-shadow: var(--lenso-segment-shadow) !important; }

@@ -70,7 +70,8 @@
       dock.classList.toggle('min', v);
       fold.title = v ? '展开' : '贴边收起';
       fold.setAttribute('aria-label', fold.title);
-      btn.title = v ? '智能助手' : '';
+      btn.title = v ? '展开智能助手' : '';
+      btn.setAttribute('aria-label', v ? '展开智能助手' : '智能助手');
       try { localStorage.setItem('ai.fabMin', v ? '1' : '0'); } catch (e) {}
     };
     let min0 = false; try { min0 = localStorage.getItem('ai.fabMin') === '1'; } catch (e) {}
@@ -92,7 +93,8 @@
     document.body.appendChild(panel);
     const body = panel.querySelector('.ai-body'), input = panel.querySelector('input'), form = panel.querySelector('form');
     s.body = body; s.input = input; s.clear = panel.querySelector('.ai-clear');
-    btn.addEventListener('click', () => toggle(true));
+    // 贴边收起时点把手先展开入口，再点才打开对话
+    btn.addEventListener('click', () => { if (dock.classList.contains('min')) setMin(false); else toggle(true); });
     panel.querySelector('.ai-close').addEventListener('click', () => toggle(false));
     panel.querySelector('.ai-clear').addEventListener('click', () => { s.history = []; welcome(); });
     form.addEventListener('submit', (e) => { e.preventDefault(); send(input.value); });

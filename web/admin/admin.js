@@ -67,12 +67,12 @@ const Products = {
   template: `
   <div class="panel">
     <div class="toolbar">
-      <el-input v-model="kw" placeholder="名称 / 助记码 / 货号 / 条码" clearable style="width:220px" @keyup.enter="load" />
-      <el-select v-model="cat" placeholder="全部分类" clearable style="width:160px" @change="load">
+      <el-input v-model="kw" placeholder="名称 / 助记码 / 货号 / 条码" clearable style="width:200px" @keyup.enter="load" />
+      <el-select v-model="cat" placeholder="全部分类" clearable style="width:140px" @change="load">
         <el-option v-for="c in meta.categories" :key="c.id" :label="catLabel(c)" :value="c.id" />
       </el-select>
       <el-checkbox v-model="showOff" @change="load">显示已下架</el-checkbox>
-      <el-checkbox v-model="showDeduct" style="margin-right:12px">显示扣库存</el-checkbox>
+      <el-checkbox v-model="showDeduct" style="margin-right:16px">显示扣库存</el-checkbox>
       <el-button type="primary" @click="load">查询</el-button>
       <el-button @click="kw = ''; cat = null; showOff = false; load()">重置</el-button>
       <el-button @click="exp">导出</el-button>
@@ -103,7 +103,7 @@ const Products = {
     </div>
     </template>
 
-    <el-drawer v-model="dlg" :title="form.id ? '编辑商品' : '新增商品'" direction="rtl" size="78%" class="prod-drawer">
+    <el-drawer v-model="dlg" :title="form.id ? '编辑商品' : '新增商品'" direction="rtl" size="82%" class="prod-drawer">
       <el-form :model="form" label-width="110px">
         <el-row :gutter="16">
           <el-col :span="12"><el-form-item label="商品名称" required><el-input v-model="form.name" placeholder="必填" /></el-form-item></el-col>
@@ -132,16 +132,16 @@ const Products = {
         </div>
         <el-table :data="form.skus" border size="small" class="sku-table">
           <el-table-column label="图片" width="76"><template #default="{row}"><image-drop v-model="row.image" :size="52" style="margin:0 auto" /></template></el-table-column>
-          <el-table-column label="规格名称" min-width="180"><template #default="{row}"><el-input v-model="row.name" size="small" placeholder="如 S 码、10 片装" /></template></el-table-column>
-          <el-table-column label="条码" min-width="140"><template #default="{row}"><el-input v-model="row.barcode" size="small" placeholder="选填" /></template></el-table-column>
-          <el-table-column label="售价（元）" width="100"><template #default="{row}"><el-input v-model="row.price_y" size="small" placeholder="必填" /></template></el-table-column>
-          <el-table-column label="成本（元）" width="100"><template #default="{row}"><el-input v-model="row.cost_y" size="small" placeholder="按库存品" /></template></el-table-column>
-          <el-table-column label="库存品" min-width="240"><template #default="{row}">
+          <el-table-column label="规格名称" min-width="150"><template #default="{row}"><el-input v-model="row.name" size="small" placeholder="如 S 码、10 片装" /></template></el-table-column>
+          <el-table-column label="条码" min-width="120"><template #default="{row}"><el-input v-model="row.barcode" size="small" placeholder="选填" /></template></el-table-column>
+          <el-table-column label="售价（元）" width="92"><template #default="{row}"><el-input v-model="row.price_y" size="small" placeholder="必填" /></template></el-table-column>
+          <el-table-column label="成本（元）" width="92"><template #default="{row}"><el-input v-model="row.cost_y" size="small" placeholder="按库存品" /></template></el-table-column>
+          <el-table-column label="库存品" min-width="200"><template #default="{row}">
             <el-select v-model="row.stock_item_id" size="small" clearable filterable placeholder="不扣库存" style="width:100%">
               <el-option v-for="i in meta.stockItems" :key="i.id" :label="i.name + '（' + i.unit + '）'" :value="i.id" /></el-select></template></el-table-column>
-          <el-table-column label="扣减量" width="80"><template #default="{row}"><el-input v-model="row.deduct_qty" size="small" /></template></el-table-column>
-          <el-table-column label="启用" width="70" align="center"><template #default="{row}"><el-switch v-model="row.active" size="small" /></template></el-table-column>
-          <el-table-column label="操作" width="64" align="center"><template #default="{$index}"><el-button link type="danger" @click="form.skus.splice($index,1)">删除</el-button></template></el-table-column>
+          <el-table-column label="扣减量" width="72"><template #default="{row}"><el-input v-model="row.deduct_qty" size="small" /></template></el-table-column>
+          <el-table-column label="启用" width="64" align="center"><template #default="{row}"><el-switch v-model="row.active" size="small" /></template></el-table-column>
+          <el-table-column label="操作" width="60" align="center"><template #default="{$index}"><el-button link type="danger" @click="form.skus.splice($index,1)">删除</el-button></template></el-table-column>
         </el-table>
         <el-button style="margin-top:8px" @click="addSku">添加规格</el-button>
 
@@ -517,7 +517,7 @@ const DlgPage = {
   template: `
   <div v-if="inline" class="panel">
     <slot />
-    <div v-if="$slots.footer" class="page-foot"><slot name="footer" /></div>
+    <div v-if="$slots.footer" class="page-foot sticky-foot"><slot name="footer" /></div>
   </div>
   <el-dialog v-else :model-value="modelValue" @update:model-value="v => $emit('update:modelValue', v)" :title="title" :width="width" :top="top">
     <slot /><template v-if="$slots.footer" #footer><slot name="footer" /></template>
@@ -617,17 +617,15 @@ const Inventory = {
         <span class="muted">共 {{ docMatched.length }} 项</span>
       </div>
       <el-table ref="dTable" v-loading="dLoading" :data="docShown" border size="small" :max-height="docInline ? undefined : 420" row-key="key">
-        <el-table-column prop="name" label="库存品" min-width="160" />
-        <el-table-column prop="unit" label="单位" width="60" />
-        <el-table-column :label="doc.kind==='out' ? '来源现有' : (doc.kind==='transfer' ? '调出现有' : '当前库存')" width="90"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
-        <el-table-column :label="doc.kind==='adjust' ? '实盘数' : '数量'" width="110"><template #default="{row}"><el-input v-model="row.qty" size="small" :placeholder="doc.kind==='adjust' ? '不盘' : '不处理'" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" width="63"><template #default="{row}"><el-button link type="primary" @click="openPack(row)">换算</el-button></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="批号" width="110"><template #default="{row}"><el-input v-model="row.batch_no" size="small" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="生产日期" width="140"><template #default="{row}"><el-date-picker v-model="row.production_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:124px" placeholder="选填" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="有效期至" width="140"><template #default="{row}"><el-date-picker v-model="row.expiry_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:124px" placeholder="选填" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" width="64"><template #default="{row, $index}"><el-button link size="small" @click="splitLine(row)">+批次</el-button></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="进价（元）" width="110"><template #default="{row}"><el-input v-model="row.price" size="small" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="金额" width="90" align="right"><template #default="{row}">{{ lineAmt(row) == null ? '' : yuan(lineAmt(row)) }}</template></el-table-column>
+        <el-table-column prop="name" label="库存品" min-width="140" />
+        <el-table-column prop="unit" label="单位" width="56" />
+        <el-table-column :label="doc.kind==='out' ? '来源现有' : (doc.kind==='transfer' ? '调出现有' : '当前库存')" width="84"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
+        <el-table-column :label="doc.kind==='adjust' ? '实盘数' : '数量'" :width="doc.kind==='in' ? 128 : 110"><template #default="{row}"><div class="cell-pair"><el-input v-model="row.qty" size="small" :placeholder="doc.kind==='adjust' ? '不盘' : '不处理'" /><el-button v-if="doc.kind==='in'" link type="primary" size="small" @click="openPack(row)">换算</el-button></div></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="批号" width="132"><template #default="{row}"><div class="cell-pair"><el-input v-model="row.batch_no" size="small" /><el-button link size="small" title="同一库存品再加一个批次" @click="splitLine(row)">+批次</el-button></div></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="生产日期" width="126"><template #default="{row}"><el-date-picker v-model="row.production_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:112px" placeholder="选填" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="有效期至" width="126"><template #default="{row}"><el-date-picker v-model="row.expiry_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:112px" placeholder="选填" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="进价（元）" width="92"><template #default="{row}"><el-input v-model="row.price" size="small" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="金额" width="84" align="right"><template #default="{row}">{{ lineAmt(row) == null ? '' : yuan(lineAmt(row)) }}</template></el-table-column>
         <el-table-column v-if="doc.kind==='adjust'" label="盈亏" width="80" align="right"><template #default="{row}"><span v-if="diffOf(row) != null" :style="{color: diffOf(row) < 0 ? 'var(--danger)' : (diffOf(row) > 0 ? 'var(--success, #16a34a)' : '')}">{{ diffOf(row) > 0 ? '+' : '' }}{{ diffOf(row) }}</span></template></el-table-column>
       </el-table>
       <div v-if="docMatched.length > dSize" style="display:flex;justify-content:flex-end;margin-top:12px;position:relative;z-index:1"><el-pagination v-model:current-page="dPage" :page-size="dSize" :total="docMatched.length" layout="total, prev, pager, next" background small /></div>
@@ -1022,23 +1020,23 @@ const Orders = {
       <span class="muted sum-line">共 <b style="color:var(--text)">{{total}}</b> 单<span class="sep"></span>应收合计 <b class="money" style="color:var(--text)">¥{{yuan(sumPayable)}}</b></span>
     </div>
     <el-table :data="rows" @row-click="open" row-class-name="clickable">
-      <el-table-column label="订单" min-width="210"><template #default="{row}">
+      <el-table-column label="订单" min-width="190"><template #default="{row}">
         <div class="c-main mono">{{row.no}}</div><div class="c-sub">{{row.created_at.slice(5, 16)}} · {{row.store_name}}</div></template></el-table-column>
-      <el-table-column label="来源" min-width="150"><template #default="{row}">
+      <el-table-column label="来源" min-width="120"><template #default="{row}">
         <el-tag :type="row.source === 'online' ? 'primary' : 'info'" size="small">{{row.source === 'online' ? '扫码点单' : '门店收银'}}</el-tag>
         <div class="c-sub" v-if="row.area_name">{{row.area_name}} {{row.location_note}}</div></template></el-table-column>
-      <el-table-column label="商品" min-width="240"><template #default="{row}">
+      <el-table-column label="商品" min-width="200"><template #default="{row}">
         <div class="c-main ellipsis" :title="goods(row)">{{goods(row)}}</div><div class="c-sub">共 {{row.item_count}} 件</div></template></el-table-column>
       <el-table-column label="应收" width="130" align="right" class-name="col-money"><template #default="{row}">
         <div class="c-main money">¥{{yuan(row.payable_amount)}}</div>
         <div class="c-sub" v-if="row.refunded_amount" style="color:var(--danger)">退 ¥{{yuan(row.refunded_amount)}}</div>
         <div class="c-sub" v-else-if="row.discount_amount">优惠 ¥{{yuan(row.discount_amount)}}</div></template></el-table-column>
-      <el-table-column label="状态" width="170"><template #default="{row}">
+      <el-table-column label="状态" width="150"><template #default="{row}">
         <el-tag :type="statusType(row)" size="small">{{row.status_text}}</el-tag>
         <el-tag v-if="row.status !== 'cancelled'" :type="payType(row)" size="small" effect="plain" style="margin-left:4px">{{row.pay_status_text}}</el-tag></template></el-table-column>
-      <el-table-column label="经办人" width="110"><template #default="{row}">
+      <el-table-column label="经办人" width="90"><template #default="{row}">
         <span v-if="row.handler_name">{{row.handler_name}}</span><span v-else-if="row.handler_pending" style="color:var(--warn)">未选</span><span v-else class="muted">—</span></template></el-table-column>
-      <el-table-column label="操作" width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">详情 ›</span></template></el-table-column>
+      <el-table-column label="操作" width="70" align="right"><template #default><span class="muted" style="white-space:nowrap">详情 ›</span></template></el-table-column>
     </el-table>
     <div v-if="total" class="pager"><el-pagination layout="total, prev, pager, next" :total="total" :page-size="50" :current-page="page" @current-change="load" hide-on-single-page /></div>
     <el-drawer v-model="drawer" title="订单详情" size="720px"><order-detail :order="cur" /></el-drawer>
@@ -1223,12 +1221,10 @@ const Revenue = {
     <div class="panel toolbar" style="margin-bottom:16px">
       <div class="segs mini"><div v-for="g in [['day', '日报'], ['week', '周报'], ['month', '月报']]" :key="g[0]" class="seg" :class="{on: group === g[0]}" @click="group = g[0]; load()">{{g[1]}}</div></div>
       <el-select v-model="store" placeholder="全部门店" clearable style="width:150px" @change="load"><el-option v-for="s in meta.stores" :key="s.id" :label="s.name" :value="s.id" /></el-select>
-      <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width:260px" @change="load" />
+      <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width:240px" @change="load" />
       <div class="segs mini"><div v-for="x in quick" :key="x[0]" class="seg" :class="{on: quickOn === x[0]}" @click="setQuick(x[0])">{{x[1]}}</div></div>
       <el-button type="primary" @click="load">查询</el-button>
       <el-button @click="group = 'day'; store = null; range = [daysAgo(6), today()]; load()">重置</el-button>
-      <span class="grow"></span>
-      <el-button @click="exp">导出 Excel</el-button>
     </div>
     <div class="stats" v-if="data.total">
       <div class="stat"><div class="k">{{rangeText}} · 总实收</div><div class="v">¥{{yuan(data.total.net)}}</div><div class="s">收款 ¥{{yuan(data.total.received)}} · 退款 ¥{{yuan(data.total.refunded)}}</div></div>
@@ -1268,7 +1264,7 @@ const Revenue = {
       </div>
     </div>
     <div class="panel">
-    <div class="panel-title" style="margin-bottom:12px">明细</div>
+    <div class="panel-head" style="margin-bottom:12px"><div class="panel-title">明细</div><el-button @click="exp">导出 Excel</el-button></div>
     <el-table :data="rowsWithTotal" :row-class-name="({row}) => row.period === '合计' ? 'row-total' : ''">
       <el-table-column label="期间" min-width="150" fixed><template #default="{row}"><div class="c-main">{{row.period}}</div><div class="c-sub" v-if="row.store_name">{{row.store_name}}</div></template></el-table-column>
       <el-table-column prop="orders" label="单数" min-width="70" align="right" />
@@ -1315,9 +1311,18 @@ const ProductSales = {
   props: ['meta'],
   template: `
   <div class="panel">
+    <div class="seg-row">
     <div class="segs">
       <div class="seg" :class="{on: view === 'product'}" @click="view = 'product'; load()">按商品</div>
       <div class="seg" :class="{on: view === 'category'}" @click="view = 'category'; load()">按分类</div>
+    </div>
+      <div class="tb-right">
+        <template v-if="view === 'product'">
+          <el-button @click="exp('/api/reports/product-sales')">导出汇总</el-button>
+          <el-button @click="exp('/api/reports/product-sales/detail')">导出全部明细</el-button>
+        </template>
+        <el-button v-else @click="exp('/api/reports/category-sales')">导出分类汇总</el-button>
+      </div>
     </div>
     <div class="toolbar">
       <el-select v-model="store" placeholder="全部门店" clearable style="width:140px" @change="load"><el-option v-for="s in meta.stores" :key="s.id" :label="s.name" :value="s.id" /></el-select>
@@ -1329,14 +1334,6 @@ const ProductSales = {
       </template>
       <el-button type="primary" @click="load">查询</el-button>
       <el-button @click="store = null; range = [daysAgo(6), today()]; catId = null; kw = ''; load()">重置</el-button>
-      <span class="grow"></span>
-      <div class="tb-right">
-        <template v-if="view === 'product'">
-          <el-button @click="exp('/api/reports/product-sales')">导出汇总</el-button>
-          <el-button @click="exp('/api/reports/product-sales/detail')">导出全部明细</el-button>
-        </template>
-        <el-button v-else @click="exp('/api/reports/category-sales')">导出分类汇总</el-button>
-      </div>
     </div>
 
     <template v-if="view === 'category'">
@@ -1688,8 +1685,8 @@ const Shifts = {
   <div class="panel">
     <div class="toolbar">
       <el-select v-model="q.store_id" placeholder="全部门店" clearable style="width:160px" @change="load"><el-option v-for="s in stores" :key="s.id" :label="s.name" :value="s.id" /></el-select>
-      <el-date-picker v-model="q.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" style="width:250px" @change="load" />
-      <el-button @click="load">查询</el-button><el-button @click="exp">导出</el-button>
+      <el-date-picker v-model="q.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width:250px" @change="load" />
+      <el-button type="primary" @click="load">查询</el-button><el-button @click="q.store_id = null; q.range = [daysAgo(6), today()]; load()">重置</el-button><el-button @click="exp">导出</el-button>
       <span class="grow"></span>
     </div>
     <div class="stats" style="margin-bottom:14px">
@@ -1725,7 +1722,7 @@ const Shifts = {
     const diffRows = computed(() => rows.value.filter(r => r.status === 'closed' && r.cash_diff));
     const diffSum = computed(() => diffRows.value.reduce((a, r) => a + r.cash_diff, 0));
     onMounted(async () => { try { stores.value = await api.get('/api/stores'); } catch (e) {} load(); });
-    return { q, rows, stores, diffRows, diffSum, load, exp, yuan };
+    return { q, rows, stores, diffRows, diffSum, load, exp, yuan, daysAgo, today };
   },
 };
 
@@ -1855,14 +1852,14 @@ const Dashboard = {
         </div>
       </div>
     </div>
-    <div class="dash-row" v-if="alerts !== null || expiring !== null">
+    <div class="dash-row even" v-if="alerts !== null || expiring !== null">
       <div v-if="alerts !== null" class="panel">
         <div class="panel-head"><div><div class="panel-title">库存预警 <span v-if="alerts.length" style="color:var(--danger)">{{alerts.length}}</span></div></div><span class="link-more" @click="go('inventory')">库存总览 ›</span></div>
         <el-table v-if="alerts.length" :data="alerts.slice(0, 8)">
-          <el-table-column prop="location_name" label="仓库 / 门店" min-width="110" />
-          <el-table-column prop="name" label="库存品" min-width="150" />
-          <el-table-column label="现有" width="90" align="right"><template #default="{row}"><el-tag :type="row.qty <= 0 ? 'danger' : 'warning'">{{row.qty}}</el-tag></template></el-table-column>
-          <el-table-column prop="alert_qty" label="预警量" width="80" align="right" />
+          <el-table-column prop="location_name" label="仓库 / 门店" min-width="100" />
+          <el-table-column prop="name" label="库存品" min-width="120" />
+          <el-table-column label="现有" width="80" align="right"><template #default="{row}"><el-tag :type="row.qty <= 0 ? 'danger' : 'warning'">{{row.qty}}</el-tag></template></el-table-column>
+          <el-table-column prop="alert_qty" label="预警量" width="72" align="right" />
         </el-table>
         <div v-if="alerts.length > 8" class="muted" style="margin-top:8px;font-size:12px">还有 {{alerts.length - 8}} 条，到“库存总览”里查看</div>
         <empty-state v-if="!alerts.length" text="没有低于预警量的库存品" compact />
@@ -1870,10 +1867,10 @@ const Dashboard = {
       <div v-if="expiring !== null" class="panel">
         <div class="panel-head"><div><div class="panel-title">临期提醒 <span v-if="expiring.length" style="color:var(--danger)">{{expiring.length}}</span></div></div><span class="link-more" @click="go('batches')">批次 / 有效期 ›</span></div>
         <el-table v-if="expiring.length" :data="expiring.slice(0, 8)">
-          <el-table-column prop="name" label="库存品" min-width="150" />
-          <el-table-column prop="batch_no" label="批号" width="100" />
-          <el-table-column label="有效期至" min-width="150"><template #default="{row}"><el-tag :type="row.expired ? 'danger' : 'warning'">{{row.expiry_date}}{{ row.expired ? ' 已过期' : '' }}</el-tag></template></el-table-column>
-          <el-table-column label="剩余" width="80" align="right"><template #default="{row}">{{row.qty}}</template></el-table-column>
+          <el-table-column prop="name" label="库存品" min-width="110" />
+          <el-table-column prop="batch_no" label="批号" width="88" />
+          <el-table-column label="有效期至" min-width="130"><template #default="{row}"><el-tag :type="row.expired ? 'danger' : 'warning'">{{row.expiry_date}}{{ row.expired ? ' 已过期' : '' }}</el-tag></template></el-table-column>
+          <el-table-column label="剩余" width="64" align="right"><template #default="{row}">{{row.qty}}</template></el-table-column>
         </el-table>
         <div v-if="expiring.length > 8" class="muted" style="margin-top:8px;font-size:12px">还有 {{expiring.length - 8}} 条，到“批次 / 有效期”里查看</div>
         <empty-state v-if="!expiring.length" text="没有临期的批次" compact />

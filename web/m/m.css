@@ -507,3 +507,8 @@ body.m-page .ai-dock { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
   .m-body::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, .16); border-radius: 6px; }
   .m-body::-webkit-scrollbar-track { background: transparent; }
 }
+
+/* 复核修正：触控热区都不小于 40px */
+.m-seg button { height: 40px; }
+.m-switch { position: relative; }
+.m-switch::before { content: ""; position: absolute; inset: -7px -4px; }
