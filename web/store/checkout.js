@@ -1,7 +1,7 @@
 // ---------------- 收银 ----------------
 const Pos = {
   props: ['user', 'storeId', 'settings', 'agent', 'sync'],
-  components: { PayDialog, PosKeyboard, PickDialog },
+  components: { PayDialog, PosKeyboard, PickDialog, HandlerDialog },
   template: `
   <div class="ws-body pos">
     <div class="pos-main">
@@ -65,6 +65,7 @@ const Pos = {
             <button type="button" class="fb" :class="{set: remark}" @click="openRemark"><span class="ico" v-html="icon('note')"></span>备注</button>
             <button type="button" class="fb" :disabled="!last.id" @click="reprint"><span class="ico" v-html="icon('printer')"></span>补打小票</button>
             <button type="button" class="fb" @click="drawer"><span class="ico" v-html="icon('cash')"></span>开钱箱</button>
+            <button type="button" class="fb" @click="hdTodo"><span class="ico" v-html="icon('users')"></span>经办人<em v-if="hdCount" class="dot">{{hdCount}}</em></button>
             <button type="button" class="fb danger" :disabled="!cart.length" @click="clear"><span class="ico" v-html="icon('trash')"></span>清空</button>
           </div>
         </div>
@@ -81,6 +82,7 @@ const Pos = {
       <el-button v-if="pendingTid" :disabled="checking" @click="lookup(true)">撤销未付款交易</el-button>
       <el-button v-if="unposted" @click="acknowledge">已记录异常，清空购物车</el-button>
     </el-dialog>
+    <handler-dialog v-model="hdDlg" :store-id="storeId" :orders="hdOrders" :me="user.id" @done="loadHd" />
     <pay-dialog v-model="payDlg" :user="user" :save-attempt="saveAttempt" :clear-attempt="clearAttempt" :lines="lines" :store-id="storeId" :remark="remark" @pay="pay" :checkout-id="checkoutId" @online="paidOnline" />
     <pick-dialog v-model="scanDlg" :matches="scanMatches" shortcuts @pick="add" />
     <el-dialog v-model="heldDlg" width="min(960px, 94vw)" class="held-dlg">
@@ -156,6 +158,16 @@ const Pos = {
       if (old && old.checkout_id === checkoutId.value) localStorage.removeItem(pendingKey);
     };
     const scanDlg = ref(false), scanMatches = ref([]);
+    // 经办人：hdCount 是本店完成后还没选经办人的单数
+    const hdDlg = ref(false), hdOrders = ref(null), hdCount = ref(0);
+    let hdSeq = 0;
+    const loadHd = async () => {
+      const n = ++hdSeq;
+      try { const r = await api.get('/api/orders/handler-todo', { store_id: props.storeId }); if (n === hdSeq) hdCount.value = r.count; } catch (e) {}
+    };
+    const hdTodo = () => { hdOrders.value = null; hdDlg.value = true; };
+    const hdTimer = setInterval(loadHd, 60000);
+    onUnmounted(() => clearInterval(hdTimer));
     const payDlg = ref(false), skuDlg = ref(false), skuProduct = ref(null), doneDlg = ref(false), last = ref({}), lastChange = ref(0), lastReceived = ref(0), scan = ref(null);
     const topCats = computed(() => cats.value.filter(c => !c.parent_id && c.active));
     const shown = computed(() => {
@@ -309,6 +321,8 @@ const Pos = {
       // 收款成功只在顶部提示，不弹框、不用点；现金有找零时提示停留久一点（要补打小票点右侧“补打小票”或按 F8）
       ElMessage({ type: 'success', duration: p.change ? 6000 : 2500, showClose: !!p.change,
         message: '收款成功　应收 ¥' + yuan(o.payable_amount) + (lastReceived.value !== o.payable_amount ? '　实收 ¥' + yuan(lastReceived.value) : '') + (p.change ? '　找零 ¥' + yuan(p.change) : '') });
+      // 收款完成后选经办人；不选直接扫下一件也行，没选的计入“经办人”按钮上的红点
+      hdOrders.value = [o]; hdDlg.value = true; loadHd();
       setTimeout(focusScan, 350);  // 收款框关闭动画结束后回到搜索框，接着扫下一单
       if (props.settings.sound) { beep(1); speak('收款成功，' + yuan(o.payable_amount) + '元' + (p.change ? '，找零' + yuan(p.change) + '元' : '')); }
       if (deskInfo && deskInfo.drawer && p.payments.some(x => x.method === 'cash')) openDrawer(true);
@@ -403,6 +417,11 @@ const Pos = {
       if (e.isComposing || e.keyCode === 229 || msgBoxOpen() || localCash.cashOpen.value || recentOpen.value || recovery.value || payDlg.value) return;  // 输入法打字中、确认框、收款框（收款框自己处理）
       const c = K.combo(e), t = e.target, now = e.timeStamp || performance.now();
       const inScan = isEl(scan, t), inRemark = isEl(remarkRef, t), qi = qtyEls.indexOf(t);
+      if (hdDlg.value) {  // 选经办人：用手点名字；Esc 稍后再选；直接扫下一件也行（这单先不选）
+        if (c === 'Escape') { e.preventDefault(); hdDlg.value = false; focusScan(); return; }
+        if (!K.printable(e)) return;
+        hdDlg.value = false;
+      }
       if (doneDlg.value) {  // 收款成功框：回车继续；直接扫下一件也行
         if (['Enter', 'Escape', 'Space'].includes(c)) { e.preventDefault(); doneDlg.value = false; focusScan(); return; }
         if (c === 'F8') { e.preventDefault(); reprint(); return; }
@@ -458,13 +477,13 @@ const Pos = {
       if (fn) { e.preventDefault(); det.reset(); fn(); }
     };
     // 弹框关掉后回到搜索框，接着扫
-    watch([payDlg, skuDlg, scanDlg, heldDlg, doneDlg, remarkDlg, dropDlg], (now, before) => { if (now.every(v => !v) && before.some(v => v)) focusScan(); });
+    watch([payDlg, skuDlg, scanDlg, heldDlg, doneDlg, remarkDlg, dropDlg, hdDlg], (now, before) => { if (now.every(v => !v) && before.some(v => v)) focusScan(); });
     const kbOpen = ref(props.settings.osk === 'always');
     watch(() => props.settings.osk, (v) => { if (v === 'always') kbOpen.value = true; else if (v === 'off') kbOpen.value = false; });
-    onMounted(() => { if (recovery.value) lookup(); load(); setTimeout(() => scan.value && scan.value.focus(), 300); window.addEventListener('keydown', onKey, true); });
-    watch(() => props.sync, load);  // 顶部“同步”：重新拉商品、价格、分类，购物车里已加的不动
+    onMounted(() => { if (recovery.value) lookup(); load(); loadHd(); setTimeout(() => scan.value && scan.value.focus(), 300); window.addEventListener('keydown', onKey, true); });
+    watch(() => props.sync, () => { load(); loadHd(); });  // 顶部“同步”：重新拉商品、价格、分类，购物车里已加的不动
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
-    return { payNow, ...localCash, recentOpen, recent, showRecent, resumeRecent, recovery, checking, pendingTid, unposted, recoveryMsg, lookup, acknowledge, saveAttempt, clearAttempt,
+    return { hdDlg, hdOrders, hdCount, loadHd, hdTodo, payNow, ...localCash, recentOpen, recent, showRecent, resumeRecent, recovery, checking, pendingTid, unposted, recoveryMsg, lookup, acknowledge, saveAttempt, clearAttempt,
       checkoutId, paidOnline, kbOpen, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
       scanDlg, scanMatches, priceText, add, pick, tap, onScan, held, heldDlg, hold, takeHeld, dropHeld, askDropHeld, dropDlg, dropTarget, heldPg, heldPages, heldPage, inCart, dec, fix, clear, count, total, lines, pay, reprint, yuan,
       visible, more, thumb: Shouyin.thumb, sel, qtyEls, remarkRef, remarkDlg, openRemark, drawer, remove, icon, posKeys: K.POS_KEYS, kbPress,

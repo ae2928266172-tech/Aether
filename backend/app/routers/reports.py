@@ -224,6 +224,7 @@ class _Row(NamedTuple):
     area_name: str
     location_note: str
     paid_at: datetime
+    handler_name: str
     store_name: str
 
 
@@ -239,7 +240,7 @@ def _sales(db: Session, start, stop, store_id, keyword, sku_id=None, product_ids
     at = func.coalesce(OrderItem.added_at, Order.paid_at)  # 换规格换进来的行按换货时间
     # 只取需要的列：整行取 Order / Refund 会顺带把每单的商品行、收款记录全读出来
     oc = (Order.id, Order.no, Order.store_id, Order.source, Order.area_name, Order.location_note, Order.paid_at,
-          Store.name.label("store_name"))
+          Order.handler_name, Store.name.label("store_name"))
     q = select(OrderItem, *oc).join(Order, Order.id == OrderItem.order_id).join(Store, Store.id == Order.store_id) \
         .where(Order.paid_at.is_not(None), at >= start, at < stop)
     if store_id:
@@ -256,7 +257,7 @@ def _sales(db: Session, start, stop, store_id, keyword, sku_id=None, product_ids
         o = _Row(*o)
         lines.append({**_trace_fields(it), "type": "sale", "type_text": "换货换出" if it.added_at else "销售", "time": it.added_at or o.paid_at, "order_id": o.id, "order_no": o.no,
                       "store_id": o.store_id, "store_name": o.store_name, "source": o.source,
-                      "area": (o.area_name + " " + o.location_note).strip(), "sku_id": it.sku_id,
+                      "area": (o.area_name + " " + o.location_note).strip(), "handler": o.handler_name, "sku_id": it.sku_id,
                       "product_name": it.product_name, "sku_name": it.sku_name, "qty": it.qty,
                       "unit_price": it.unit_price, "amount": it.amount, "paid": it.paid_share,
                       "discount": it.amount - it.paid_share, "cost": it.unit_cost * it.qty})
@@ -278,7 +279,7 @@ def _sales(db: Session, start, stop, store_id, keyword, sku_id=None, product_ids
         o = _Row(*o)
         lines.append({**_trace_fields(it), "type": "refund", "type_text": "换货退回" if rf_kind == "exchange" else "退货", "time": rf_at, "order_id": o.id, "order_no": o.no,
                       "refund_no": rf_no, "store_id": o.store_id, "store_name": o.store_name, "source": o.source,
-                      "area": (o.area_name + " " + o.location_note).strip(), "sku_id": it.sku_id,
+                      "area": (o.area_name + " " + o.location_note).strip(), "handler": o.handler_name, "sku_id": it.sku_id,
                       "product_name": it.product_name, "sku_name": it.sku_name, "qty": -ln.qty,
                       "unit_price": it.unit_price, "amount": -it.unit_price * ln.qty, "paid": -ln.amount,
                       "discount": -(it.unit_price * ln.qty - ln.amount), "cost": -it.unit_cost * ln.qty})
@@ -420,8 +421,8 @@ def product_sales_detail(sku_id: int | None = None, begin: date | None = None, e
         return {"begin": b.isoformat(), "end": e.isoformat(), "total": total, "page": page, "size": size,
                 "sums": {"qty": qty, "amount": amount, "paid": paid, "discount": amount - paid}, "rows": rows}
     lines = _sales(db, start, stop, store_id, keyword, sku_id, product_ids=pids)
-    header = ["时间", "类型", "单号", "退款单号", "门店", "区域/位置", "商品", "规格", "数量", "单价", "原价金额", "优惠", "实收", "注册证号", "批号"]
+    header = ["时间", "类型", "单号", "退款单号", "门店", "区域/位置", "商品", "规格", "数量", "单价", "原价金额", "优惠", "实收", "注册证号", "批号", "经办人"]
     out = [[l["time"].strftime("%Y-%m-%d %H:%M:%S"), l["type_text"], l["order_no"], l.get("refund_no", ""),
             l["store_name"], l["area"], l["product_name"], l["sku_name"], l["qty"], y(l["unit_price"]),
-            y(l["amount"]), y(l["discount"]), y(l["paid"]), l["reg_cert_no"], l["batch_no"]] for l in lines]
+            y(l["amount"]), y(l["discount"]), y(l["paid"]), l["reg_cert_no"], l["batch_no"], l["handler"]] for l in lines]
     return _xlsx("逐单明细", header, out, f"商品销售明细_{b}_{e}")

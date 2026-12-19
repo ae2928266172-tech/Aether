@@ -214,7 +214,7 @@ def test_pages(client, admin, world):
 
 def test_store_entry_loads_modules_in_order(client):
     page = client.get("/web/store/").text
-    modules = ["shared", "pay-dialog", "offline", "checkout", "orders", "shift", "store"]
+    modules = ["shared", "pay-dialog", "offline", "handler", "checkout", "orders", "shift", "store"]
     starts = [page.index('src="'+name+'.js?v=') for name in modules]
     assert starts == sorted(starts)
     for name in modules:

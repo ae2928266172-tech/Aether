@@ -414,6 +414,7 @@ def pos_checkout(db: Session, user: User, store: Store, lines: list[dict], payme
     deduct_stock(db, order, rules["pos_allow_negative"], user)
     order.accepted_at = order.completed_at = now()
     order.accepted_by = user.id
+    order.handler_required = True
     log(db, order, "收银", f"应收 {order.payable_amount / 100:.2f}", user)
     db.flush()
     auto_enqueue(db, order, user)
@@ -515,6 +516,7 @@ def collect(db: Session, order: Order, user: User, payments: list[dict], discoun
     _record_payments(db, order, payments, user)
     order.status = "completed"
     order.completed_at = now()
+    order.handler_required = True
     order.collect_request_id = request_id
     log(db, order, "收款", f"应收 {order.payable_amount / 100:.2f}", user)
     db.flush()
@@ -849,3 +851,34 @@ def refund(db: Session, order: Order, user: User, lines: list[dict], restock: bo
     db.flush()
     db.refresh(rf)
     return rf
+
+
+# ---------------- 经办人 ----------------
+
+def handler_candidates(db: Session, store_id: int) -> list[dict]:
+    """可选经办人：全部在用账号；本店员工排前面，其余按姓名。"""
+    users = db.scalars(select(User).where(User.active.is_(True)).order_by(User.id)).all()
+    out = [{"id": u.id, "name": u.display_name or u.username, "here": any(s.id == store_id for s in u.stores)}
+           for u in users]
+    out.sort(key=lambda x: (not x["here"]))
+    return out
+
+
+def unassigned_filter():
+    """完成后还没选经办人的订单（取消的单不算）。"""
+    return (Order.handler_required.is_(True)) & (Order.handler_id.is_(None)) & (Order.status == "completed")
+
+
+def set_handler(db: Session, order: Order, handler: User, user: User) -> bool:
+    """选定 / 更换经办人。返回是否有变化；更换时在订单日志里写明原经办人。"""
+    if order.status != "completed":
+        raise HTTPException(409, f"订单{STATUS_TEXT[order.status]}，完成后才能选经办人")
+    if order.handler_id == handler.id:
+        return False
+    name = handler.display_name or handler.username
+    old = order.handler_name
+    order.handler_id, order.handler_name = handler.id, name
+    order.handler_at, order.handler_set_by = now(), user.id
+    order.handler_required = True
+    log(db, order, "经办人", f"{old} → {name}" if old else name, user)
+    return True
