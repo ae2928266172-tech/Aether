@@ -548,7 +548,7 @@ a { color: var(--primary-text); }
 .nav-fold:hover { color: var(--primary-text); background: var(--lenso-fill-quaternary, rgba(116, 116, 128, 0.08)); }
 .nav-fold .ico { display: flex; }
 .nav-fold svg { width: 18px; height: 18px; }
-@media (min-width: 761px) {
+@media (min-width: 992px) {
   .nav-mini .aside { width: 64px; }
   .nav-mini .aside .brand { padding-left: 17px; padding-right: 17px; }
   .nav-mini .aside .brand-t, .nav-mini .aside .item .t, .nav-mini .nav-fold .t, .nav-mini .aside .shop { display: none; }
@@ -843,3 +843,57 @@ button.item { width: 100%; border: 0; background: transparent; font: inherit; te
 .plist-row { transition: background-color 120ms; border-radius: 6px; }
 .plist-row:hover { background: rgba(10, 127, 121, .05); }
 .plist-row:hover .plist-chev { color: var(--primary); }
+
+/* ===== 2026-12-19 UI 优化 · 第三部分（窄屏兜底） ===== */
+.main { min-width: 0; overflow-x: hidden; }
+.content { min-width: 0; }
+.el-table { max-width: 100%; }
+.table-scroll, .wide-table { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.el-dialog { max-width: 94vw; }
+.el-drawer { max-width: 100vw; }
+
+/* 1024 及以下：内容区收紧留白，图表行改单列 */
+@media (max-width: 1024px) {
+  .content { padding-left: 16px; padding-right: 16px; }
+  .topbar { padding: 0 16px; }
+  .gs-box { width: 220px; }
+  .dash-row, .dash-row.even { grid-template-columns: minmax(0, 1fr); }
+  .prod-drawer { min-width: 0; width: 100% !important; }
+}
+
+/* 小于 992：左侧导航收成抽屉菜单（顶栏左边出现菜单按钮） */
+@media (max-width: 991px) {
+  .aside { display: flex; position: fixed; z-index: 2001; top: 0; bottom: 0; left: 0; width: 264px; max-width: 82vw;
+    translate: -100% 0; transition: translate 220ms var(--ease-drawer); box-shadow: 0 0 24px rgba(0, 0, 0, .12); }
+  .nav-open .aside { translate: 0 0; }
+  .nav-open .nav-mask { display: block; position: fixed; inset: 0; z-index: 2000; background: rgba(0, 0, 0, .35); }
+  .nav-btn { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin: 0 4px 0 -8px;
+    border: 0; border-radius: 8px; background: none; color: var(--text); flex-shrink: 0; cursor: pointer; }
+  .nav-btn:hover, .nav-btn:active { background: var(--hover); }
+  .nav-fold { display: none; }
+  .el-dialog { width: min(94vw, var(--el-dialog-width, 900px)) !important; }
+}
+
+/* 小于 768：筛选栏竖排、指标卡两列、图表和卡片单列、弹窗铺满 */
+@media (max-width: 767px) {
+  .toolbar { flex-direction: column; align-items: stretch; }
+  .toolbar > *, .toolbar .el-input, .toolbar .el-select, .toolbar .el-date-editor { width: 100% !important; max-width: 100% !important; }
+  .toolbar > .el-button { margin-left: 0; }
+  .toolbar .grow { display: none; }
+  .toolbar .tb-right { flex-wrap: wrap; }
+  .toolbar .segs { align-self: flex-start; width: auto !important; }
+  .toolbar > .muted, .toolbar > span { width: auto !important; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .stats .stat { border-bottom: 1px solid var(--border-soft); }
+  .stats .stat:nth-child(2n) { border-right: 0; }
+  .stats .stat .v { font-size: 22px; }
+  .dash-row, .dash-row.even, .kb { grid-template-columns: minmax(0, 1fr); }
+  .inv-head { flex-direction: column; align-items: stretch; }
+  .inv-head .inv-btns { flex-wrap: wrap; gap: 8px; }
+  .inv-head .inv-btns .el-button + .el-button { margin-left: 0; }
+  .metric-strip .ms { flex: 1 1 50%; }
+  .el-dialog { width: 100vw !important; max-width: 100vw; margin: 0 !important; min-height: 100%; border-radius: 0; }
+  .el-drawer.rtl, .el-drawer.ltr, .prod-drawer { width: 100% !important; min-width: 0; }
+  .upload-row { flex-direction: column; align-items: flex-start; }
+  .receipt-preview { width: 100%; }
+}
