@@ -423,3 +423,25 @@ def test_assistant_limits_at_proposal_and_confirmation(admin, world, fake, monke
     monkeypatch.setenv("ASSISTANT_MAX_DAILY_ACTIONS","1")
     failed = admin.post(f"/api/assistant/actions/{act['id']}/confirm")
     assert failed["status"] == "failed" and "上限" in failed["result"]
+
+
+def test_product_info_for_everyone_cost_hidden(client, admin, world, fake):
+    clerk = world["clerk"]
+    m = fake(("product_info", {"keyword": "杯装水"}), ("product_info", {"keyword": "690002"}),
+             ("product_info", {"keyword": "护理垫"}), ("list_categories", {}))
+    clerk.post("/api/assistant/ask", {"question": "杯装水多少钱"})
+    d = json.loads(m.tool_results[0])
+    [p] = d["商品"]
+    assert {s["规格"]: s["售价"] for s in p["规格"]} == {"小份": 10.0, "大份": 18.0}
+    assert "成本" not in m.tool_results[0] and "供应商" not in m.tool_results[0]
+    assert json.loads(m.tool_results[1])["商品"][0]["商品"] == "杯装水"          # 按条码
+    assert json.loads(m.tool_results[2])["商品"][0]["商品"] == "一次性护理垫"     # 按库存品名称
+    cats = {c["分类"]: c["商品数"] for c in json.loads(m.tool_results[3])["分类"]}
+    assert cats["饮品"] == 2
+    # 后台能看到成本和供应商
+    m = fake(("product_info", {"keyword": "杯装水"}))
+    admin.post("/api/assistant/ask", {"question": "杯装水多少钱"})
+    assert "成本" in m.tool_results[0] and "南京供应商" in m.tool_results[0]
+    # 系统提示里有业务规则和门店
+    assert "退款期限收款后 14 天" in m.seen[0][0]["content"] and "一号店" in m.seen[0][0]["content"]
+    assert any("多少钱" in s for s in clerk.get("/api/assistant/status")["suggestions"])
