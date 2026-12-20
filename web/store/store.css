@@ -10,7 +10,7 @@
   /* 对齐 Lenso UI 浅色语义色板（light-standard-base） */
   --bg: var(--lenso-background-grouped-primary, #F2F2F7);
   --panel: var(--lenso-background-grouped-secondary, #FFFFFF);
-  --topbar: #E3F1EF;  /* 收银顶栏：浅青 */
+  --topbar: #E8F3FF;  /* 收银顶栏：浅青 */
   --text: var(--lenso-label-primary, #000000);
   --text-2: var(--lenso-label-secondary, rgba(60, 60, 67, 0.62));
   --muted: rgba(60, 60, 67, 0.48);
@@ -21,10 +21,10 @@
   --border: var(--lenso-separator, rgba(0, 0, 0, 0.10));
   --border-soft: var(--lenso-separator-soft, rgba(0, 0, 0, 0.06));
 
-  --primary: var(--lenso-tint, #0A7F79);
-  --primary-text: var(--lenso-tint-text, #0A7F79);
-  --primary-soft: var(--lenso-tint-soft, rgba(10, 127, 121, 0.11));
-  --primary-press: var(--lenso-tint-hover, #066560);
+  --primary: var(--lenso-tint, #0285FF);
+  --primary-text: var(--lenso-tint-text, #0285FF);
+  --primary-soft: var(--lenso-tint-soft, rgba(2, 133, 255, 0.11));
+  --primary-press: var(--lenso-tint-hover, #0169CC);
   --danger: var(--lenso-status-error-text, #D22E31);
   --danger-dot: var(--lenso-system-red, #FF383C);
   --danger-soft: var(--lenso-status-error-soft, rgba(255, 56, 60, 0.11));
@@ -34,13 +34,13 @@
   --warn-soft: var(--lenso-status-warning-soft, rgba(255, 141, 40, 0.13));
 
   /* Element Plus 令牌同步 */
-  --el-color-primary: #0A7F79;
-  --el-color-primary-light-3: #54A5A1;
-  --el-color-primary-light-5: #84BFBC;
-  --el-color-primary-light-7: #B5D9D7;
-  --el-color-primary-light-8: #CEE6E4;
-  --el-color-primary-light-9: #E6F4F3;
-  --el-color-primary-dark-2: #066560;
+  --el-color-primary: #0285FF;
+  --el-color-primary-light-3: #4EAAFF;
+  --el-color-primary-light-5: #80C2FF;
+  --el-color-primary-light-7: #B3DAFF;
+  --el-color-primary-light-8: #CCE6FF;
+  --el-color-primary-light-9: #E6F3FF;
+  --el-color-primary-dark-2: #0169CC;
   --el-color-success: #217F39;
   --el-color-danger: #D22E31;
   --el-color-warning: #A75C1A;
@@ -88,7 +88,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
   backdrop-filter: var(--lenso-glass-chrome-blur);
   -webkit-backdrop-filter: var(--lenso-glass-chrome-blur);
   color: var(--text);
-  border-bottom: 1px solid #CFE3E0;
+  border-bottom: 1px solid #CCE4FF;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -123,7 +123,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
   gap: 3px;
   padding: 4px;
   border-radius: var(--lenso-shape-pill, 9999px);
-  background: rgba(10, 127, 121, 0.08);
+  background: rgba(2, 133, 255, 0.08);
   flex-shrink: 0;
   margin-left: 12px;
 }
@@ -182,7 +182,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
 }
 .ws-top .clock .ico { color: var(--text-2); display: flex; align-items: center; }
 .ws-top .clock .ico svg { width: 16px; height: 16px; }
-.ws-top .tb-sep { width: 1px; height: 20px; background: #CFE3E0; margin: 0 2px; flex-shrink: 0; }
+.ws-top .tb-sep { width: 1px; height: 20px; background: #CCE4FF; margin: 0 2px; flex-shrink: 0; }
 .ws-top .tb {
   display: inline-flex;
   align-items: center;
@@ -322,7 +322,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
 }
 .scan .el-input__wrapper.is-focus {
   background: var(--panel);
-  box-shadow: inset 0 0 0 1.5px var(--primary), 0 1px 4px rgba(10, 127, 121, 0.12);
+  box-shadow: inset 0 0 0 1.5px var(--primary), 0 1px 4px rgba(2, 133, 255, 0.12);
 }
 .scan .el-input__inner { font-size: 16px; height: 48px; color: var(--text); }
 .scan .el-input__prefix-inner { margin-right: 6px; }
@@ -363,7 +363,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
 }
 .kb-btn .ico { color: var(--text-2); display: flex; align-items: center; }
 .kb-btn .ico svg { width: 18px; height: 18px; display: block; }
-.kb-btn.on { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; box-shadow: inset 0 0 0 1px rgba(10, 127, 121, 0.25); }
+.kb-btn.on { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; box-shadow: inset 0 0 0 1px rgba(2, 133, 255, 0.25); }
 .kb-btn.on .ico { color: var(--primary-text); }
 
 .cats {
@@ -419,7 +419,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
   contain-intrinsic-size: 164px 160px;
 }
 .card.in {
-  box-shadow: inset 0 0 0 1.5px var(--primary), 0 4px 14px rgba(10, 127, 121, 0.12);
+  box-shadow: inset 0 0 0 1.5px var(--primary), 0 4px 14px rgba(2, 133, 255, 0.12);
 }
 .card .img {
   height: 64px;
@@ -471,7 +471,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   padding: 0 8px;
-  box-shadow: 0 0 0 2px var(--panel), 0 3px 8px rgba(10, 127, 121, 0.28);
+  box-shadow: 0 0 0 2px var(--panel), 0 3px 8px rgba(2, 133, 255, 0.28);
 }
 
 /* 左栏底部触控键盘托盘：按需展开，铺满宽度无冗余空白 */
@@ -703,7 +703,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
   gap: 8px;
 }
 .paybtn:active:not(:disabled) { background: var(--primary-press); }
-.paybtn:disabled { background: #B5D9D7; box-shadow: none; cursor: default; }
+.paybtn:disabled { background: #B3DAFF; box-shadow: none; cursor: default; }
 
 .fn { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .fb {
@@ -1162,7 +1162,7 @@ body.osk-dock .pos-right { padding-bottom: var(--osk-h, 0px); }
   .ws-top .tb:hover, .ws-top .who:hover { background: var(--lenso-glass-small-bg-hover); }
   .me-menu button:hover { background: var(--fill); }
   .rc:not(.on):hover, .chip:not(.on):hover, .fb:not(.set):not(:disabled):hover, .kb-btn:not(.on):hover { background: var(--fill-press); }
-  .card:not(.in):hover, .pick:hover, .ocard:not(.pending):hover, .xd .x-card:hover { box-shadow: inset 0 0 0 1.5px var(--primary), 0 4px 12px rgba(10, 127, 121, 0.08); }
+  .card:not(.in):hover, .pick:hover, .ocard:not(.pending):hover, .xd .x-card:hover { box-shadow: inset 0 0 0 1.5px var(--primary), 0 4px 12px rgba(2, 133, 255, 0.08); }
   .rmk:hover { border-color: var(--text-2); }
   .kb-k:hover { background: var(--hover); }
   .kb-enter:hover { background: var(--primary-press); color: #fff; }
@@ -1243,3 +1243,34 @@ body.osk-dock .pos-right { padding-bottom: var(--osk-h, 0px); }
 .hd-more .ico.up svg { transform: rotate(180deg); }
 @media (max-width: 1100px) { .od-info { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .ocard .f-r .hd-miss { white-space: nowrap; }
+
+/* ===== 2026-12-20 新风格：蓝色强调、白顶栏、无边框白卡、更圆的控件、价格加粗 ===== */
+:root {
+  --topbar: #FFFFFF;
+  --lenso-shape-sheet: 18px;
+  --lenso-shape-group: 16px;
+  --lenso-shape-content: 14px;
+  --lenso-shape-card: 14px;
+  --lenso-shape-field: 12px;
+  --lenso-shape-pill: 9999px;
+  --lenso-surface-shadow: none;
+}
+.ws-top { border-bottom: 1px solid #EEF0F3; }
+.ws-top .store { font-size: 18px; font-weight: 700; }
+.ws-top .tabs { background: #F2F3F5; }
+.ws-top .tab { color: var(--text-2); }
+.ws-top .tab.on { font-weight: 700; }
+.ws-top .tb { border-radius: 9999px; }
+.pos-left, .pos-right { box-shadow: none; }
+.card { background: #fff; box-shadow: inset 0 0 0 1px #EEF0F3; }
+.card.in { box-shadow: inset 0 0 0 2px var(--primary); }
+.card .img { height: 72px; border-radius: 10px; background: #EEF6FF; color: var(--primary); }
+.card .n { font-weight: 600; }
+.card .p { color: #E5484D; font-size: 17px; font-weight: 700; }
+.chip.on { background: #1D2129; color: #fff; box-shadow: none; }
+.cart-head b { font-size: 18px; font-weight: 700; }
+.paybtn { border-radius: 16px; font-weight: 700; }
+.fb { border-radius: 12px; background: #F2F3F5; }
+.rc.on { background: #1D2129; color: #fff; box-shadow: none; }
+.pick .pimg { background: #EEF6FF; color: var(--primary); }
+.pick .pp { color: #E5484D; font-weight: 700; }

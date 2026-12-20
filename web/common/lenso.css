@@ -1,4 +1,4 @@
-/* 共享视觉令牌：青碧主色 #0A7F79，浅灰底、白色面板、6–8px 圆角，不用毛玻璃和发光阴影。
+/* 共享视觉令牌：蓝色主色 #0285FF，浅灰底、白色面板、6–8px 圆角，不用毛玻璃和发光阴影。
  * 变量名沿用 --lenso-*，各端样式都从这里取值。兼容 Electron 22 / Chromium 108。 */
 :root {
   color-scheme: light;
@@ -34,7 +34,7 @@
   --lenso-separator-opaque: #C6C6C8;
 
   /* 苹果系统色与无障碍文字适配色（>= 4.5:1 对比度） */
-  --lenso-system-blue: #0A7F79;
+  --lenso-system-blue: #0285FF;
   --lenso-system-cyan: #00C0E8;
   --lenso-system-green: #34C759;
   --lenso-system-orange: #FF8D28;
@@ -47,11 +47,11 @@
   --lenso-system-gray-6: #F2F2F7;
 
   /* 主强调色与状态语义角色 */
-  --lenso-tint: #0A7F79;
-  --lenso-tint-hover: #066560;
-  --lenso-tint-text: #0A7F79;
-  --lenso-tint-soft: rgba(10, 127, 121, 0.11);
-  --lenso-tint-soft-hover: rgba(10, 127, 121, 0.17);
+  --lenso-tint: #0285FF;
+  --lenso-tint-hover: #0169CC;
+  --lenso-tint-text: #0169CC;
+  --lenso-tint-soft: rgba(2, 133, 255, 0.11);
+  --lenso-tint-soft-hover: rgba(2, 133, 255, 0.17);
   --lenso-label-on-tint: #FFFFFF;
 
   --lenso-status-success-fill: #34C759;

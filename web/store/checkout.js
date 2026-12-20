@@ -83,7 +83,7 @@ const Pos = {
       <el-button v-if="unposted" @click="acknowledge">已记录异常，清空购物车</el-button>
     </el-dialog>
     <handler-dialog v-model="hdDlg" :store-id="storeId" :orders="hdOrders" :me="user.id" @done="loadHd" />
-    <pay-dialog v-model="payDlg" :user="user" :save-attempt="saveAttempt" :clear-attempt="clearAttempt" :lines="lines" :store-id="storeId" :remark="remark" @pay="pay" :checkout-id="checkoutId" @online="paidOnline" />
+    <pay-dialog v-model="payDlg" :on-state="payState" :user="user" :save-attempt="saveAttempt" :clear-attempt="clearAttempt" :lines="lines" :store-id="storeId" :remark="remark" @pay="pay" :checkout-id="checkoutId" @online="paidOnline" />
     <pick-dialog v-model="scanDlg" :matches="scanMatches" shortcuts @pick="add" />
     <el-dialog v-model="heldDlg" width="min(960px, 94vw)" class="held-dlg">
       <template #header><span class="pick-title">挂单</span><span class="muted pick-tip">共 {{held.length}} 单</span></template>
@@ -185,7 +185,7 @@ const Pos = {
     const flashLine = (i) => Vue.nextTick(() => {
       const el = document.querySelectorAll('.pos-right .line')[i];
       if (el && el.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-        el.animate([{ backgroundColor: '#CEE6E4' }, { backgroundColor: '#E6F4F3' }], { duration: 600, easing: 'cubic-bezier(.23, 1, .32, 1)' });
+        el.animate([{ backgroundColor: '#CCE6FF' }, { backgroundColor: '#E6F3FF' }], { duration: 600, easing: 'cubic-bezier(.23, 1, .32, 1)' });
     });
     // 选中行（新加的、再加一件的、上下键选的）不在可见范围内时，购物车滚到这一行
     watch(() => [sel.value, cart.value.length], () => Vue.nextTick(() => {
@@ -286,6 +286,13 @@ const Pos = {
     const count = computed(() => cart.value.reduce((a, l) => a + qtyOf(l), 0));
     const total = computed(() => cart.value.reduce((a, l) => a + qtyOf(l) * l.price, 0));
     const lines = computed(() => cart.value.map(l => ({ sku_id: l.sku_id, qty: l.qty })));
+    // 顾客副屏：购物车、收款框里的金额、收款成功，有变化就发给副屏
+    const payInfo = ref(null), doneInfo = ref(null);
+    const payState = (v) => { payInfo.value = v; };
+    const toDisplay = () => window.ShouyinDisplay && ShouyinDisplay.sender.send(ShouyinDisplay.compose({ cart: cart.value, pay: payDlg.value ? payInfo.value : null, done: doneInfo.value }));
+    watch(cart, (c) => { if (c.length) doneInfo.value = null; }, { deep: true });
+    watch([cart, payInfo, payDlg, doneInfo], toDisplay, { deep: true, immediate: true });
+    onUnmounted(() => window.ShouyinDisplay && ShouyinDisplay.sender.send({ mode: 'idle' }));
     let paying = false;
     const pay = async (p) => {
       if (paying || recovery.value) return;  // 连按回车不会重复收款
@@ -317,7 +324,9 @@ const Pos = {
     const afterPaid = async (o, p) => {
       // 到这里收款已经成功。后面的提示音、打印出错都不能让店员误以为没收到钱
       clearAttempt();
-      checkoutId.value = rid(); last.value = o; lastChange.value = p.change; lastReceived.value = p.received != null ? p.received : o.payable_amount; payDlg.value = false; resetCart();
+      checkoutId.value = rid(); last.value = o; lastChange.value = p.change; lastReceived.value = p.received != null ? p.received : o.payable_amount;
+      doneInfo.value = { payable: o.payable_amount, received: lastReceived.value, change: p.change, method: p.payments && p.payments[0] && p.payments[0].method };
+      payDlg.value = false; resetCart();
       // 收款成功只在顶部提示，不弹框、不用点；现金有找零时提示停留久一点（要补打小票点右侧“补打小票”或按 F8）
       ElMessage({ type: 'success', duration: p.change ? 6000 : 2500, showClose: !!p.change,
         message: '收款成功　应收 ¥' + yuan(o.payable_amount) + (lastReceived.value !== o.payable_amount ? '　实收 ¥' + yuan(lastReceived.value) : '') + (p.change ? '　找零 ¥' + yuan(p.change) : '') });
@@ -484,7 +493,7 @@ const Pos = {
     watch(() => props.sync, () => { load(); loadHd(); });  // 顶部“同步”：重新拉商品、价格、分类，购物车里已加的不动
     onUnmounted(() => window.removeEventListener('keydown', onKey, true));
     return { hdDlg, hdOrders, hdCount, loadHd, hdTodo, payNow, ...localCash, recentOpen, recent, showRecent, resumeRecent, recovery, checking, pendingTid, unposted, recoveryMsg, lookup, acknowledge, saveAttempt, clearAttempt,
-      checkoutId, paidOnline, kbOpen, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
+      checkoutId, paidOnline, payState, kbOpen, products, cats, cat, topCats, shown, scanText, cart, remark, payDlg, skuDlg, skuProduct, doneDlg, last, lastChange, lastReceived, scan,
       scanDlg, scanMatches, priceText, add, pick, tap, onScan, held, heldDlg, hold, takeHeld, dropHeld, askDropHeld, dropDlg, dropTarget, heldPg, heldPages, heldPage, inCart, dec, fix, clear, count, total, lines, pay, reprint, yuan,
       visible, more, thumb: Shouyin.thumb, sel, qtyEls, remarkRef, remarkDlg, openRemark, drawer, remove, icon, posKeys: K.POS_KEYS, kbPress,
       noteQty: (l, i) => { qtyBefore = l.qty; sel.value = i; } };

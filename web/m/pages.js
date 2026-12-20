@@ -118,10 +118,12 @@
       <m-head v-if="!embedded" title="商品档案" @back="$emit('back')"><button type="button" class="mp-hbtn" aria-label="筛选" @click="sheet = true" v-html="ico('filter')"></button></m-head>
       <div class="mp-bar">
         <m-search v-model.trim="kw" placeholder="名称、条码、助记码" scan @enter="load" @code="c => { kw = c; load(); }"></m-search>
-        <div class="mp-tabs" role="tablist">
-          <button v-for="c in catTabs" :key="c.id" type="button" role="tab" :aria-selected="cat === c.id" :class="{on: cat === c.id}" @click="cat = c.id; load()">{{c.name}}</button>
-        </div>
       </div>
+      <div class="mp-split">
+      <nav class="mp-rail" role="tablist" aria-label="分类">
+        <button v-for="c in catTabs" :key="c.id" type="button" role="tab" :aria-selected="cat === c.id" :class="{on: cat === c.id}" @click="cat = c.id; load()">{{c.name}}</button>
+      </nav>
+      <div class="mp-splitmain">
       <div class="mp-meta"><span>共 {{rows.length}} 个商品<template v-if="inactive"> · 含停用</template></span>
         <span v-if="embedded" class="mp-meta-btns"><button type="button" class="mp-link" @click="sheet = true">筛选</button>
           <button v-if="ctx.can('catalog')" type="button" class="mp-link" @click="$emit('open', 'productEdit', {})">＋ 新建</button></span><span v-else>{{sortText}}</span></div>
@@ -139,6 +141,7 @@
         </button>
         <button v-if="rows.length > limit" type="button" class="mp-more" @click="limit += 60">再显示 {{Math.min(60, rows.length - limit)}} 个</button>
       </main>
+      </div></div>
       <div v-if="ctx.can('catalog') && !embedded" class="mp-foot">
         <template v-if="!picking"><button type="button" class="mp-b2" @click="picking = true; chosen = []">批量</button>
           <button type="button" class="mp-b1" @click="$emit('open', 'productEdit', {})">新建商品</button></template>
