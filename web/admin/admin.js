@@ -539,7 +539,7 @@ const Inventory = {
       <el-button v-if="locLoaded" link type="primary" @click="newWarehouse">＋ 新增仓库</el-button>
     </div>
     <div class="inv-btns">
-      <el-button type="primary" @click="go('stockIn')">入库</el-button><el-button @click="go('stockIn', 'out')">出库</el-button>
+      <el-button type="primary" @click="go('stockIn', 'in')">入库</el-button><el-button @click="go('stockIn', 'out')">出库</el-button>
       <el-button @click="go('stockCount')">盘点</el-button><el-button @click="go('requests')">调拨到门店<span v-if="reqPending" class="badge-n">{{reqPending}}</span></el-button></div>
   </div>
   <template v-if="view === 'inventory'">
@@ -583,21 +583,40 @@ const Inventory = {
       <el-button type="primary" @click="load">查询</el-button>
       <el-button @click="expLedger">导出</el-button>
     </div>
-    <el-table :data="shownRows.slice(0, lim)" v-loading="!loaded" show-summary :summary-method="summary" :row-class-name="({row}) => row.current <= 0 || row.low ? 'row-low' : ''">
-      <el-table-column label="库存品" min-width="150" fixed><template #default="{row}"><div class="c-main">{{row.name}}<el-tag v-if="row.low" type="danger" size="small" style="margin-left:6px">低于预警 {{row.alert_qty}}</el-tag><el-tag v-if="nearExp(row.earliest_expiry)" type="warning" size="small" style="margin-left:6px">{{ expText(row.earliest_expiry) }}</el-tag></div><div class="c-sub">{{row.unit}}<span v-if="row.earliest_expiry"> · 最早到期 {{row.earliest_expiry}}</span></div></template></el-table-column>
-      <el-table-column v-for="c in cols" :key="c[0]" :label="c[1]" min-width="88" align="right">
-        <template #default="{row}"><span v-if="!row[c[0]]" class="zero">–</span>
-          <el-button v-else link :class="{strong: c[0] === 'closing'}" @click="showMoves(row)">{{fmtN(row[c[0]])}}</el-button></template></el-table-column>
-      <el-table-column label="当前库存" min-width="104" align="right" fixed="right"><template #default="{row}">
-        <b class="money" :style="row.current <= 0 ? 'color:var(--danger)' : ''">{{fmtN(row.current)}}</b></template></el-table-column>
+    <el-table :data="ledgerShown.slice(0, lim)" v-loading="!loaded" show-summary :summary-method="summary" class="ledger-table">
+      <el-table-column label="库存品" min-width="220"><template #default="{row}"><div class="c-main">{{row.name}}</div><div class="c-sub">{{row.unit}}<span v-if="row.earliest_expiry"> · 最早到期 {{row.earliest_expiry}}</span></div></template></el-table-column>
+      <el-table-column v-for="c in lcols" :key="c[0]" :label="c[1]" min-width="80" align="center">
+        <template #default="{row}"><span v-if="!lval(row, c[0])" class="zero">–</span>
+          <el-button v-else link :class="{strong: c[0] === 'closing'}" :style="c[0] === 'closing' && lval(row, c[0]) < 0 ? 'color:var(--danger)' : ''" @click="showMoves(row)">{{ c[2] && lval(row, c[0]) > 0 ? '+' : '' }}{{fmtN(lval(row, c[0]))}}</el-button></template></el-table-column>
+      <template #empty><div class="empty-state compact"><div class="es-t">这段时间没有库存变动</div></div></template>
     </el-table>
-    <div v-if="shownRows.length > lim" v-more="() => lim += PAGE" class="muted" style="padding:16px 0;text-align:center">加载中…</div>
-    <div class="muted" style="margin-top:10px;font-size:12px">期初 = 开始日之前的累计；结余 = 期初 + 入库 − 出库 + 调入 − 调出 − 销售 + 退货回补 − 换货出库 + 换货入库 ± 盘点。</div>
+    <div v-if="ledgerShown.length > lim" v-more="() => lim += PAGE" class="muted" style="padding:16px 0;text-align:center">加载中…</div>
+    <div class="muted" style="margin-top:10px;font-size:12px">只列这段时间有变动的库存品。调拨 = 调入 − 调出，销售 = 销售 − 退货回补，换货 = 换入 − 换出；结余 = 期初 + 入库 − 出库 + 调拨 − 销售 + 换货 ± 盘点。</div>
     </div>
   </template>
 
-    <dlg-page v-model="dDlg" :inline="docInline" :title="docInline ? '' : docTitle" :width="doc.kind==='in' ? '1180px' : '720px'" top="4vh">
-      <div v-if="view === 'stockIn'" class="segs" style="margin-bottom:16px"><div class="seg" :class="{on: doc.kind === 'in'}" @click="openDoc('in')">入库</div><div class="seg" :class="{on: doc.kind === 'out'}" @click="openDoc('out')">出库</div></div>
+    <div v-if="view === 'stockIn' && !editing" class="panel">
+      <div class="toolbar">
+        <el-button type="primary" @click="startEdit('in')">新建入库</el-button><el-button @click="startEdit('out')">新建出库</el-button>
+        <div class="segs mini" style="margin-left:8px"><div v-for="(t, k) in {'': '全部', in: '入库', out: '出库'}" :key="k" class="seg" :class="{on: recentKind === k}" @click="recentKind = k">{{t}}</div></div>
+        <span class="grow"></span>
+        <span class="link-more" @click="go('docs', 'docs')">全部单据 ›</span>
+      </div>
+      <el-table v-loading="recentLoading" :data="recentShown" class="io-recent">
+        <el-table-column label="单号" min-width="180"><template #default="{row}"><div class="c-main">{{row.no}}</div><div class="c-sub">{{row.created_at}}</div></template></el-table-column>
+        <el-table-column label="类型" min-width="120" align="center"><template #default="{row}">{{row.kind_text}}<span v-if="row.reason" class="muted"> · {{row.reason}}</span></template></el-table-column>
+        <el-table-column label="地点" min-width="130" align="center"><template #default="{row}">{{ row.from_location || row.to_location }}</template></el-table-column>
+        <el-table-column label="供应商" min-width="130" align="center"><template #default="{row}">{{ row.supplier_name || '–' }}</template></el-table-column>
+        <el-table-column label="品项" width="80" align="center"><template #default="{row}">{{ row.lines.length }}</template></el-table-column>
+        <el-table-column label="数量" width="90" align="center"><template #default="{row}">{{ row.total_qty }}</template></el-table-column>
+        <el-table-column label="金额" width="110" align="center"><template #default="{row}">{{ row.total_amount == null ? '–' : yuan(row.total_amount) }}</template></el-table-column>
+        <el-table-column label="制单" width="100" align="center"><template #default="{row}">{{ row.created_by_name }}</template></el-table-column>
+        <el-table-column label="状态" width="90" align="center"><template #default="{row}"><el-tag v-if="row.voided" type="info" size="small">已作废</el-tag><span v-else class="muted">正常</span></template></el-table-column>
+        <template #empty><div class="empty-state compact"><div class="es-t">近 30 天没有{{ {'': '出入库', in: '入库', out: '出库'}[recentKind] }}单</div></div></template>
+      </el-table>
+    </div>
+    <dlg-page v-if="view !== 'stockIn' || editing" v-model="dDlg" :inline="docInline" :title="docInline ? '' : docTitle" :width="doc.kind==='in' ? '1180px' : '720px'" top="4vh">
+      <div v-if="picker" class="io-head"><el-button link @click="leaveEdit">‹ 返回</el-button><span class="io-title">新建{{docTitle}}单</span></div>
       <el-form label-width="auto" inline>
         <el-form-item v-if="doc.kind==='out' || doc.kind==='transfer'" label="调出" required><el-select v-model="doc.from" placeholder="请选择出库地点" style="width:170px"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
         <el-form-item v-if="doc.kind!=='out'" :label="doc.kind==='transfer' ? '调入' : (doc.kind==='adjust' ? '盘点地点' : '入库到')" required><el-select v-model="doc.to" :placeholder="doc.kind==='adjust' ? '请选择盘点地点' : '请选择入库地点'" style="width:170px"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
@@ -610,27 +629,37 @@ const Inventory = {
         </el-form-item>
         <el-form-item label="备注"><el-input v-model="doc.remark" placeholder="选填" style="width:170px" /></el-form-item>
       </el-form>
-      <div class="toolbar" style="margin-bottom:6px">
+      <div v-if="picker" class="toolbar" style="margin-bottom:6px">
+        <el-autocomplete ref="dqInput" v-model="dq" :fetch-suggestions="suggest" highlight-first-item :trigger-on-focus="false" value-key="name" placeholder="扫码，或输入名称、编码添加" clearable style="width:360px" @select="addLine" @keyup.enter="pickEnter">
+          <template #default="{item}"><div class="io-opt"><span>{{item.name}}</span><span class="muted">{{item.unit}}<template v-if="stockAt(doc.kind === 'in' ? doc.to : doc.from, item.id) !== ''"> · 现有 {{ stockAt(doc.kind === 'in' ? doc.to : doc.from, item.id) }}</template></span></div></template>
+        </el-autocomplete>
+        <span class="grow"></span>
+        <span class="muted">已添加 {{ doc.lines.length }} 项</span>
+      </div>
+      <div v-else class="toolbar" style="margin-bottom:6px">
         <el-input ref="dqInput" v-model="dq" placeholder="搜索名称或编码，空格分隔多个词" clearable style="width:280px" @keyup.enter="dqEnter" />
         <el-checkbox v-model="dFilled">只看已填（{{ filledCount }}）</el-checkbox>
         <span class="grow"></span>
         <span class="muted">共 {{ docMatched.length }} 项</span>
       </div>
-      <el-table ref="dTable" v-loading="dLoading" :data="docShown" border size="small" :max-height="docInline ? undefined : 420" row-key="key">
-        <el-table-column prop="name" label="库存品" min-width="130" />
-        <el-table-column prop="unit" label="单位" width="50" />
-        <el-table-column :label="doc.kind==='out' ? '来源现有' : (doc.kind==='transfer' ? '调出现有' : '当前库存')" width="80"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
-        <el-table-column :label="doc.kind==='adjust' ? '实盘数' : '数量'" :width="doc.kind==='in' ? 128 : 110"><template #default="{row}"><div class="cell-pair"><el-input v-model="row.qty" size="small" :placeholder="doc.kind==='adjust' ? '不盘' : '不处理'" /><el-button v-if="doc.kind==='in'" link type="primary" size="small" @click="openPack(row)">换算</el-button></div></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="批号" width="132"><template #default="{row}"><div class="cell-pair"><el-input v-model="row.batch_no" size="small" /><el-button link size="small" title="同一库存品再加一个批次" @click="splitLine(row)">+批次</el-button></div></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="生产日期" width="126"><template #default="{row}"><el-date-picker v-model="row.production_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:100%" placeholder="选填" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="有效期至" width="126"><template #default="{row}"><el-date-picker v-model="row.expiry_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:100%" placeholder="选填" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="进价（元）" width="92"><template #default="{row}"><el-input v-model="row.price" size="small" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="金额" width="84" align="right"><template #default="{row}">{{ lineAmt(row) == null ? '' : yuan(lineAmt(row)) }}</template></el-table-column>
-        <el-table-column v-if="doc.kind==='adjust'" label="盈亏" width="80" align="right"><template #default="{row}"><span v-if="diffOf(row) != null" :style="{color: diffOf(row) < 0 ? 'var(--danger)' : (diffOf(row) > 0 ? 'var(--success, #16a34a)' : '')}">{{ diffOf(row) > 0 ? '+' : '' }}{{ diffOf(row) }}</span></template></el-table-column>
+      <el-table ref="dTable" v-loading="dLoading" :data="picker ? doc.lines : docShown" border size="small" :max-height="docInline ? undefined : 420" row-key="key" :row-class-name="({row}) => 'ln-' + row.key" :class="{'io-lines': picker}">
+        <el-table-column prop="name" label="库存品" min-width="150" />
+        <el-table-column prop="unit" label="单位" min-width="70" align="center" />
+        <el-table-column :label="doc.kind==='out' ? '来源现有' : (doc.kind==='transfer' ? '调出现有' : '当前库存')" min-width="90" align="center"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
+        <el-table-column :label="doc.kind==='adjust' ? '实盘数' : '数量'" min-width="100" align="center"><template #default="{row}"><el-input v-model="row.qty" size="small" class="qty-in" :placeholder="doc.kind==='adjust' ? '不盘' : (picker ? '' : '不处理')" /></template></el-table-column>
+        <el-table-column v-if="picker && doc.kind==='out'" label="出库后" min-width="90" align="center"><template #default="{row}"><span v-if="afterOut(row) != null" :style="afterOut(row) < 0 ? 'color:var(--danger)' : ''">{{ afterOut(row) }}</span></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="批号" min-width="110" align="center"><template #default="{row}"><el-input v-model="row.batch_no" size="small" placeholder="选填" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="生产日期" min-width="130" align="center"><template #default="{row}"><el-date-picker v-model="row.production_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:100%" placeholder="选填" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="有效期至" min-width="130" align="center"><template #default="{row}"><el-date-picker v-model="row.expiry_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:100%" placeholder="选填" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="进价（元）" min-width="100" align="center"><template #default="{row}"><el-input v-model="row.price" size="small" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="金额" min-width="96" align="center"><template #default="{row}">{{ lineAmt(row) == null ? '' : yuan(lineAmt(row)) }}</template></el-table-column>
+        <el-table-column v-if="doc.kind==='adjust'" label="盈亏" min-width="80" align="center"><template #default="{row}"><span v-if="diffOf(row) != null" :style="{color: diffOf(row) < 0 ? 'var(--danger)' : (diffOf(row) > 0 ? 'var(--success, #16a34a)' : '')}">{{ diffOf(row) > 0 ? '+' : '' }}{{ diffOf(row) }}</span></template></el-table-column>
+        <el-table-column v-if="picker" label="操作" :min-width="doc.kind==='in' ? 110 : 80" align="center" fixed="right"><template #default="{row}"><el-button v-if="doc.kind==='in'" link type="primary" size="small" title="同一库存品再加一个批次" @click="splitLine(row)">加批次</el-button><el-button link type="danger" size="small" @click="dropLine(row)">删除</el-button></template></el-table-column>
+        <template v-if="picker" #empty><div class="empty-state compact"><div class="es-t">扫码，或在上方搜索添加{{docTitle}}的商品</div></div></template>
       </el-table>
-      <div v-if="docMatched.length > dSize" style="display:flex;justify-content:flex-end;margin-top:12px;position:relative;z-index:1"><el-pagination v-model:current-page="dPage" :page-size="dSize" :total="docMatched.length" layout="total, prev, pager, next" background small /></div>
+      <div v-if="!picker && docMatched.length > dSize" style="display:flex;justify-content:flex-end;margin-top:12px;position:relative;z-index:1"><el-pagination v-model:current-page="dPage" :page-size="dSize" :total="docMatched.length" layout="total, prev, pager, next" background small /></div>
       <div v-if="doc.kind==='in' && docAmt" style="text-align:right;margin-top:8px">进货金额合计 <b class="money">¥{{yuan(docAmt)}}</b></div>
-      <template #footer><el-button @click="docInline ? openDoc(doc.kind) : (dDlg = false)">{{ docInline ? '清空' : '取消' }}</el-button><el-tooltip :disabled="!submitBlock" :content="submitBlock" placement="top"><span style="margin-left:8px"><el-button type="primary" :loading="saving" :disabled="!!submitBlock" @click="submitDoc">提交</el-button></span></el-tooltip></template>
+      <template #footer><el-button @click="picker ? leaveEdit() : (docInline ? openDoc(doc.kind) : (dDlg = false))">{{ picker ? '取消' : (docInline ? '清空' : '取消') }}</el-button><el-tooltip :disabled="!submitBlock" :content="submitBlock" placement="top"><span style="margin-left:8px"><el-button type="primary" :loading="saving" :disabled="!!submitBlock" @click="submitDoc">提交</el-button></span></el-tooltip></template>
     </dlg-page>
     <div v-if="view === 'requests'" class="panel"><req-board :reqs="reqs" :stores="meta.stores" :focus="jump" :fulfill="openFulfill" :reject="rejectReq" @reload="loadReqs" @transfer="openDoc('transfer')" /></div>
     <el-dialog v-model="ffDlg" :title="'处理要货单：' + (ff.req ? ff.req.store_name : '')" width="680px" top="6vh">
@@ -643,16 +672,6 @@ const Inventory = {
         <el-table-column label="实发" width="120"><template #default="{row}"><el-input v-model="row.qty" size="small" /></template></el-table-column>
       </el-table>
       <template #footer><el-button @click="ffDlg=false">取消</el-button><el-button type="primary" :loading="saving" @click="submitFulfill">确认调拨</el-button></template>
-    </el-dialog>
-    <el-dialog v-model="pack.open" title="包装数量换算" width="450px" append-to-body>
-      <template v-if="pack.row">
-        <p>{{pack.row.name}} · 基本单位 {{pack.row.unit}}，无此包装层级填 1。进价仍按基本单位填写。</p>
-        <el-form label-width="130px">
-          <el-form-item v-for="(label,i) in pack.labels" :key="label" :label="label"><el-input v-model="pack.values[i]" :placeholder="label" inputmode="decimal"/></el-form-item>
-        </el-form>
-        <b>换算结果 {{packed ?? '请检查输入'}} {{pack.row.unit}}</b>
-      </template>
-      <template #footer><el-button @click="pack.open=false">取消</el-button><el-button type="primary" :disabled="!packed" @click="pack.row.qty=String(packed);pack.open=false">填入数量</el-button></template>
     </el-dialog>
     <el-dialog v-model="trace.open" :title="'批号追溯 · '+trace.no" width="85%" append-to-body>
       <el-button @click="downloadTrace">导出流水</el-button>
@@ -757,14 +776,6 @@ const Inventory = {
     const daysTo = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
     const nearExp = (d) => !!d && daysTo(d) <= expiryDays.value;
     const expText = (d) => { const n = daysTo(d); return n < 0 ? '已过期 ' + (-n) + ' 天' : (n === 0 ? '今天到期' : n + ' 天后到期'); };
-    const pack = reactive({open:false,row:null,values:[],labels:['箱数','每箱盒数','每盒包数','每包基本单位数','散装基本单位数']});
-    const openPack = row => Object.assign(pack, {row,open:true,values:['1','1','1','1','0']});
-    const packed = computed(() => {
-      if (pack.values.length !== 5 || !pack.values.every((v,i)=> (i===4 ? /^\d+(\.\d{1,3})?$/ : /^\d+$/).test(v))) return null;
-      const [a,b,c,d,e]=pack.values.map(Number);
-      const n=a*b*c*d*1000+Math.round(e*1000);
-      return b && c && d && Number.isSafeInteger(n) ? n/1000 : null;
-    });
     const trace = reactive({open:false,busy:false,input:'',no:'',balances:[],moves:[]});
     const lookupBatch = async () => {
       if (!trace.input || trace.busy) return;
@@ -885,9 +896,20 @@ const Inventory = {
     // 合计行：各列数量相加（不同单位相加只用于核对，和表格里点出来的流水对得上即可）
     const summary = ({ columns }) => columns.map((c, i) => {
       if (i === 0) return '合计';
-      const key = i <= cols.length ? cols[i - 1][0] : 'current';
-      return fmtN(sumOf(key)) || '–';
+      const key = lcols[i - 1][0];
+      return fmtN(ledgerShown.value.reduce((a, r) => a + lval(r, key), 0)) || '–';
     });
+    // 库存台账：相关列合并成净额，只列期间有变动的库存品
+    const lcols = [['opening', '期初'], ['in', '入库'], ['out', '出库'], ['transfer', '调拨', 1], ['sale', '销售'], ['exchange', '换货', 1], ['adjust', '盘点', 1], ['closing', '结余']];
+    const lval = (r, k) => {
+      const n = (x) => +r[x] || 0;
+      if (k === 'transfer') return +(n('transfer_in') - n('transfer_out')).toFixed(3);
+      if (k === 'sale') return +(n('sale') - n('sale_return')).toFixed(3);
+      if (k === 'exchange') return +(n('exchange_in') - n('exchange_out')).toFixed(3);
+      return n(k);
+    };
+    const moved = (r) => cols.some(c => c[0] !== 'opening' && c[0] !== 'closing' && +r[c[0]]);
+    const ledgerShown = computed(() => shownRows.value.filter(moved));
     const docTitle = computed(() => ({ in: '入库', out: '出库', transfer: '调拨（仓库 → 门店）', adjust: '盘点' }[doc.kind]));
     const stockAt = (lid, sid) => { const m = balances[lid]; if (!m) return ''; return m.get(sid) ?? 0; };
     const fetchBal = async (lid) => { if (lid && !balances[lid]) balances[lid] = Vue.markRaw(new Map((await api.get('/api/stock', { location_id: lid })).map(x => [x.stock_item_id, x.qty]))); };
@@ -905,9 +927,11 @@ const Inventory = {
       Vue.nextTick(() => dqInput.value && dqInput.value.focus());
       let all = props.meta.stockItems;
       try { all = await api.get('/api/stock-items'); } catch (e) {}
-      doc.lines = [...all.filter(i => i.active), ...all.filter(i => !i.active)]
+      const items = [...all.filter(i => i.active), ...all.filter(i => !i.active)]
         .map(i => ({ key: String(i.id), id: i.id, name: i.name + (i.active ? '' : '（已停用）'), unit: i.unit, search: (i.name + ' ' + (i.code || '')).toLowerCase(),
-          qty: '', price: i.cost == null ? '' : yuan(i.cost), batch_no: '', production_date: null, expiry_date: null }));
+          code: (i.code || '').toLowerCase(), qty: '', price: i.cost == null ? '' : yuan(i.cost), batch_no: '', production_date: null, expiry_date: null }));
+      // 入库 / 出库页：先空着，扫码或搜索把商品加进来；盘点、调拨仍列出全部库存品
+      if (picker.value) { catalog = items; doc.lines = []; } else doc.lines = items;
       dLoading.value = false;
     };
     const submitDoc = async () => {
@@ -931,7 +955,8 @@ const Inventory = {
           to_location_id: doc.kind === 'out' ? null : doc.to, supplier_id: doc.kind === 'in' || doc.reason === '退供应商' ? doc.supplier_id : null,
           reason: doc.kind === 'out' ? (doc.reason || '') : '', remark: doc.remark, request_id: doc.rid, lines });
         ok('已提交');
-        if (docInline.value) openDoc(doc.kind); else { dDlg.value = false; load(); }
+        if (picker.value) { editing.value = false; loadRecent(); }
+        else if (docInline.value) openDoc(doc.kind); else { dDlg.value = false; load(); }
       } catch (e) { err(e); } finally { saving.value = false; }
     };
     const showMoves = async (row) => {
@@ -944,19 +969,58 @@ const Inventory = {
       try { await api.post('/api/warehouses', { name }); ok(); loadLocs(); } catch (e) { err(e); }
     };
     const docInline = computed(() => props.view === 'stockIn' || props.view === 'stockCount');
+    // 入库 / 出库：页面先列最近的单据，点“新建入库 / 新建出库”进单独的开单页面
+    const picker = computed(() => props.view === 'stockIn');
+    const editing = ref(false);
+    let catalog = [];
+    const recent = ref([]), recentKind = ref(''), recentLoading = ref(false);
+    const recentShown = computed(() => recent.value.filter(d => recentKind.value ? d.kind === recentKind.value : (d.kind === 'in' || d.kind === 'out')));
+    const loadRecent = async () => { recentLoading.value = true; try { recent.value = await api.get('/api/stock-docs', { begin: daysAgo(30), end: today() }); } catch (e) { err(e); } finally { recentLoading.value = false; } };
+    const startEdit = (kind) => { editing.value = true; openDoc(kind); };
+    const leaveEdit = async () => {
+      if (doc.lines.length) { try { await ElMessageBox.confirm('已添加的 ' + doc.lines.length + ' 项不会保存，确定返回吗？', '返回', { type: 'warning', confirmButtonText: '返回', cancelButtonText: '继续填写' }); } catch (e) { return; } }
+      editing.value = false; doc.lines = []; loadRecent();
+    };
+    const matchItems = (q) => { const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean); return words.length ? catalog.filter(i => words.every(w => i.search.includes(w))) : []; };
+    const suggest = (q, cb) => cb(matchItems(q || '').slice(0, 30));
+    const focusQty = (key) => Vue.nextTick(() => { const i = dTable.value && dTable.value.$el.querySelector('.ln-' + CSS.escape(key) + ' .qty-in input'); if (i) { i.focus(); i.select(); } });
+    const addLine = (item) => {
+      dq.value = '';
+      const had = doc.lines.find(l => l.id === item.id);
+      if (had) { focusQty(had.key); return; }
+      const line = { ...item, key: item.key + '-' + (++lineSeq) };
+      doc.lines.push(line); focusQty(line.key);
+    };
+    // 回车（含扫码枪）：编码完全一致或只匹配一项时直接加入；都没有再按商品条码查绑定的库存品
+    const pickEnter = async () => {
+      const q = (dq.value || '').trim(); if (!q) return;
+      const exact = catalog.filter(i => i.code && i.code === q.toLowerCase()), hits = matchItems(q);
+      if (exact.length === 1) return addLine(exact[0]);
+      if (hits.length === 1) return addLine(hits[0]);
+      if (hits.length) return;
+      try {
+        const r = await api.get('/api/products/by-barcode/' + encodeURIComponent(q));
+        const ids = [...new Set(r.matches.map(m => (m.product.skus.find(x => x.id === m.sku_id) || {}).stock_item_id).filter(Boolean))];
+        const found = catalog.filter(i => ids.includes(i.id));
+        if (found.length === 1) return addLine(found[0]);
+        ElMessage.warning(found.length ? '这个条码对应多个库存品，请输入名称选择' : '条码 ' + q + ' 没有绑定库存品');
+      } catch (e) { ElMessage.warning('没有找到 ' + q); }
+    };
+    const dropLine = (r) => { doc.lines.splice(doc.lines.indexOf(r), 1); };
+    const afterOut = (r) => { const s = stockAt(doc.from, r.id), q = parseFloat(r.qty); return s === '' || !(q > 0) ? null : +(s - q).toFixed(3); };
     onMounted(async () => {
       try { await loadLocs(); } catch (e) { err(e); }
       countReqs();
       if (props.view === 'inventory') load();
-      else if (props.view === 'stockIn') { let k = 'in'; try { if (sessionStorage.getItem('stockKind') === 'out') k = 'out'; } catch (e) {} openDoc(k); }
+      else if (props.view === 'stockIn') { let k = ''; try { k = sessionStorage.getItem('stockKind'); } catch (e) {} if (k === 'in' || k === 'out') startEdit(k); else { dLoading.value = false; loadRecent(); } }
       else if (props.view === 'stockCount') openDoc('adjust');
       else if (props.view === 'requests') openReqs();
       else if (props.view === 'batches') openBatches();
       else if (props.view === 'docs') { let k = ''; try { k = sessionStorage.getItem('stockKind'); } catch (e) {} if (k === 'docs') { docTab.value = 'docs'; openDocs(); } else openLedger(); }
       try { sessionStorage.removeItem('stockKind'); } catch (e) {}
     });
-    return { jump, writeOff, redate, openRedate, saveRedate, pack, packed, openPack, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
-      docTab, openLedger, docInline, loaded, locLoaded, submitBlock, lim, PAGE, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
+    return { jump, writeOff, redate, openRedate, saveRedate, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
+      docTab, openLedger, docInline, lcols, lval, ledgerShown, picker, editing, recentKind, recentLoading, recentShown, startEdit, leaveEdit, suggest, addLine, pickEnter, dropLine, afterOut, loaded, locLoaded, submitBlock, lim, PAGE, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
   },
 };
 

@@ -920,3 +920,10 @@ button.item { width: 100%; border: 0; background: transparent; font: inherit; te
 .el-radio-button__inner:hover { color: var(--text); }
 .el-radio-button.is-active .el-radio-button__inner, .el-radio-button__original-radio:checked + .el-radio-button__inner {
   background: var(--panel) !important; color: var(--text) !important; font-weight: 600; box-shadow: var(--lenso-segment-shadow) !important; }
+/* 入库 / 出库开单页 */
+.io-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line, #F0F2F5); }
+.io-head .el-button { font-size: 14px; }
+.io-title { font-size: 16px; font-weight: 600; color: var(--text); }
+.io-opt { display: flex; justify-content: space-between; gap: 12px; }
+.io-opt .muted { flex: none; font-size: 12px; }
+.io-lines .el-input__inner { text-align: center; }
