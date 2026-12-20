@@ -169,13 +169,24 @@ def test_pages(client, admin, world):
         visit("admin/", admin)
         assert page.url.endswith("/web/m/")
         page.locator(".m-tab", has_text="全部功能").click()
+        assert page.locator(".m-pc").count() == 0  # 全部功能都有手机页面，不再跳电脑版
         page.get_by_text("异常中心", exact=True).first.click()
-        page.wait_for_url("**/web/admin/#exceptions")
-        page.get_by_text("待核查", exact=True).first.wait_for()
-        visit("m/", admin)
-        page.locator(".m-tab", has_text="全部功能").click()
+        page.locator(".mp-chips button", has_text="待核查").wait_for()
+        page.go_back()
+        page.get_by_text("业务规则", exact=True).first.click()
+        alert_days = page.locator(".mp-row", has_text="临期提醒").locator("input")
+        alert_days.fill("45")
+        with page.expect_response(lambda r: r.url.endswith("/api/settings/rules") and r.request.method == "PUT") as saved:
+            page.locator(".mp-foot").get_by_text("保存", exact=True).click()
+        assert saved.value.ok and admin.get("/api/settings/rules")["expiry_alert_days"] == 45
+        page.go_back()
         page.get_by_text("门店与区域", exact=True).first.click()
-        page.wait_for_url("**/web/admin/#stores")
+        page.locator(".mp-page .mp-row", has_text=world["s1"]["name"]).first.click()
+        page.locator(".m-sheet").get_by_text("编辑门店", exact=True).wait_for()
+        page.locator(".m-sheet").get_by_text("取消", exact=True).click()
+        page.go_back()
+        # 电脑版后台在窄屏下仍是抽屉菜单
+        visit("admin/?ui=pc#stores", admin)
         page.get_by_text("新增门店", exact=True).first.wait_for()
         assert not page.locator(".aside").is_visible() or page.locator(".aside").bounding_box()["x"] < 0
         page.locator(".nav-btn").click()

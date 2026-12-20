@@ -98,9 +98,9 @@ const App = {
         <section v-if="commonApps.length" class="m-apps" aria-label="常用功能">
           <h3>常用功能<button type="button" class="m-apps-all" @click="goTab('more')">全部功能 ›</button></h3>
           <div class="m-apps-grid">
-            <component :is="x.href ? 'a' : 'button'" v-for="x in commonApps" :key="x.name" class="m-app" :href="x.href" :type="x.href ? null : 'button'" @click="x.go && x.go()">
-              <span class="m-app-ico" v-html="appIcon(x.icon)"></span><span class="m-app-n">{{x.name}}</span><span v-if="x.href" class="m-pc" title="在电脑版后台页面打开">PC</span>
-            </component>
+            <button v-for="x in commonApps" :key="x.name" type="button" class="m-app" @click="x.go()">
+              <span class="m-app-ico" v-html="appIcon(x.icon)"></span><span class="m-app-n">{{x.name}}</span>
+            </button>
           </div>
         </section>
 
@@ -339,9 +339,9 @@ const App = {
         <section v-for="g in appGroups" :key="g.name" class="m-apps">
           <h3>{{g.name}}</h3>
           <div class="m-apps-grid">
-            <component :is="x.href ? 'a' : 'button'" v-for="x in g.items" :key="x.name" class="m-app" :href="x.href" :type="x.href ? null : 'button'" @click="x.go && x.go()">
-              <span class="m-app-ico" v-html="appIcon(x.icon)"></span><span class="m-app-n">{{x.name}}</span><span v-if="x.href" class="m-pc" title="在电脑版后台页面打开">PC</span>
-            </component>
+            <button v-for="x in g.items" :key="x.name" type="button" class="m-app" @click="x.go()">
+              <span class="m-app-ico" v-html="appIcon(x.icon)"></span><span class="m-app-n">{{x.name}}</span>
+            </button>
           </div>
         </section>
 
@@ -716,7 +716,7 @@ const App = {
       const [t, s2] = decodeURIComponent(location.hash.slice(1)).split('/');
       // 刷新时停在功能页：先回到“全部功能”，再打开这一页（编辑页回到商品档案）
       if (t === 'p' && MPages.pages[s2]) {
-        const name = ({ productEdit: 'products', stockDoc: 'stockIO' })[s2] || s2;
+        const name = ({ productEdit: 'products', stockDoc: 'stockIO', areaRules: 'stores' })[s2] || s2;
         history.replaceState(null, '', '#more'); goTab('more'); openPage(name); return true;
       }
       const k = Object.keys(TAB_HASH).find(x => TAB_HASH[x] === t);
@@ -769,23 +769,22 @@ const App = {
     const popPage = () => { pages.value.pop(); };
     watch(() => pages.value.length, (n) => document.body.classList.toggle('mp-open', n > 0));
     // “全部功能”页：按分类排的功能图标。手机版已有的打开手机页面，其余打开后台对应页（手机排版）；按权限显示
-    const A = (name, icon, perm, k) => ({ name, icon, perm, href: '/web/admin/#' + k });
     const P = (name, icon, perm, k) => ({ name, icon, perm, go: () => openPage(k) });
     const APPS = [
       ['经营', [{ name: '经营概况', icon: 'home', perm: 'reports', go: () => goTab('dash') }, { name: '订单管理', icon: 'receipt', perm: 'reports', go: () => goTab('orders') },
-        A('营收报表', 'chart', 'reports', 'revenue'), A('异常中心', 'alert', 'reports', 'exceptions'), A('收款对账', 'cash', 'reports', 'dailyFinance'),
+        P('营收报表', 'chart', 'reports', 'revenue'), P('异常中心', 'alert', 'reports', 'exceptions'), P('收款对账', 'cash', 'reports', 'dailyFinance'),
         { name: '收款异常', icon: 'check', perm: 'reports', go: () => exceptions() },
         { name: '交班记录', icon: 'clock', perm: 'reports', go: () => openShifts() },
-        { name: '销售核对', icon: 'bars', perm: 'reports', go: () => openSales() }, A('供应商月结', 'calendar', 'reports', 'monthlyFinance')]],
+        { name: '销售核对', icon: 'bars', perm: 'reports', go: () => openSales() }, P('供应商月结', 'calendar', 'reports', 'monthlyFinance')]],
       ['库存', [{ name: '扫码盘点', icon: 'scan', perm: 'inventory', go: () => { sub.value = 'count'; } }, P('库存总览', 'warehouse', 'inventory', 'inventory'), P('入库出库', 'box', 'inventory', 'stockIO'),
         P('按表盘点', 'list', 'inventory', 'stockCount'), P('要货调拨', 'transfer', 'inventory', 'requests'),
         P('批次效期', 'hourglass', 'inventory', 'batches'), P('单据台账', 'inbox', 'inventory', 'docs')]],
       ['商品资料', [P('商品档案', 'package', 'catalog', 'products'), P('线上商品', 'globe', 'catalog', 'online'), P('商品分类', 'tag', 'catalog', 'categories'),
         P('库存品', 'layers', 'catalog', 'stockItems'), P('供应商', 'truck', 'catalog', 'suppliers')]],
-      ['门店设置', [A('门店与区域', 'store', 'stores', 'stores'), A('小票设置', 'printer', 'receipt_config', 'receipt'),
-        A('业务规则', 'sliders', 'stores', 'rules')]],
-      ['系统', [{ name: '账号管理', icon: 'users', perm: 'users', go: () => openAccounts() }, A('角色权限', 'lock', 'users', 'accounts'),
-        { name: '操作日志', icon: 'history', perm: 'users', go: () => openAudit() }, A('助手记录', 'chat', 'users', 'assistantLogs')]],
+      ['门店设置', [P('门店与区域', 'store', 'stores', 'stores'), P('小票设置', 'printer', 'receipt_config', 'receipt'),
+        P('业务规则', 'sliders', 'stores', 'rules')]],
+      ['系统', [{ name: '账号管理', icon: 'users', perm: 'users', go: () => openAccounts() }, P('角色权限', 'lock', 'users', 'roles'),
+        { name: '操作日志', icon: 'history', perm: 'users', go: () => openAudit() }, P('助手记录', 'chat', 'users', 'assistantLogs')]],
     ];
     const appGroups = computed(() => APPS.map(([name, items]) => ({ name, items: items.filter(x => can(x.perm)) })).filter(g => g.items.length));
     const appIcon = (n) => n === 'globe'
