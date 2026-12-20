@@ -716,7 +716,7 @@ const App = {
       const [t, s2] = decodeURIComponent(location.hash.slice(1)).split('/');
       // 刷新时停在功能页：先回到“全部功能”，再打开这一页（编辑页回到商品档案）
       if (t === 'p' && MPages.pages[s2]) {
-        const name = s2 === 'productEdit' ? 'products' : s2;
+        const name = ({ productEdit: 'products', stockDoc: 'stockIO' })[s2] || s2;
         history.replaceState(null, '', '#more'); goTab('more'); openPage(name); return true;
       }
       const k = Object.keys(TAB_HASH).find(x => TAB_HASH[x] === t);
@@ -777,9 +777,9 @@ const App = {
         { name: '收款异常', icon: 'check', perm: 'reports', go: () => exceptions() },
         { name: '交班记录', icon: 'clock', perm: 'reports', go: () => openShifts() },
         { name: '销售核对', icon: 'bars', perm: 'reports', go: () => openSales() }, A('供应商月结', 'calendar', 'reports', 'monthlyFinance')]],
-      ['库存', [{ name: '扫码盘点', icon: 'scan', perm: 'inventory', go: () => { sub.value = 'count'; } }, A('库存总览', 'warehouse', 'inventory', 'inventory'), A('入库出库', 'box', 'inventory', 'stockIn'),
-        A('按表盘点', 'list', 'inventory', 'stockCount'), A('要货调拨', 'transfer', 'inventory', 'requests'),
-        A('批次效期', 'hourglass', 'inventory', 'batches'), A('单据台账', 'inbox', 'inventory', 'docs')]],
+      ['库存', [{ name: '扫码盘点', icon: 'scan', perm: 'inventory', go: () => { sub.value = 'count'; } }, P('库存总览', 'warehouse', 'inventory', 'inventory'), P('入库出库', 'box', 'inventory', 'stockIO'),
+        P('按表盘点', 'list', 'inventory', 'stockCount'), P('要货调拨', 'transfer', 'inventory', 'requests'),
+        P('批次效期', 'hourglass', 'inventory', 'batches'), P('单据台账', 'inbox', 'inventory', 'docs')]],
       ['商品资料', [P('商品档案', 'package', 'catalog', 'products'), P('线上商品', 'globe', 'catalog', 'online'), P('商品分类', 'tag', 'catalog', 'categories'),
         P('库存品', 'layers', 'catalog', 'stockItems'), P('供应商', 'truck', 'catalog', 'suppliers')]],
       ['门店设置', [A('门店与区域', 'store', 'stores', 'stores'), A('小票设置', 'printer', 'receipt_config', 'receipt'),
