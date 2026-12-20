@@ -1,7 +1,7 @@
 // 优惠（打折 / 调低应收）+ 收款，收银和订单收款共用
 const PayDialog = {
   // storeId + onOnline：收银时传，微信 / 支付宝开通后走在线收款（付成功才开单），onOnline 收到开好的订单
-  props: ['modelValue', 'user', 'lines', 'title', 'onPay', 'storeId', 'onOnline', 'remark', 'checkoutId', 'saveAttempt', 'clearAttempt'],
+  props: ['modelValue', 'user', 'lines', 'title', 'onPay', 'storeId', 'onOnline', 'remark', 'checkoutId', 'saveAttempt', 'clearAttempt', 'onState'],
   emits: ['update:modelValue'],
   template: `
   <el-dialog :model-value="modelValue" :before-close="closeDlg" :close-on-click-modal="false" :close-on-press-escape="!locked" :title="title || '收款'" width="min(900px, 96vw)" class="paybox" @open="reset" @opened="focusReceived">
@@ -246,6 +246,13 @@ const PayDialog = {
         e.preventDefault(); submit();
       }
     };
+    // 顾客副屏：收款框开着时把应付、优惠、实收报给收银页
+    watch(() => [props.modelValue, q.payable_amount, q.discount_amount, method.value, received.value], () => {
+      if (!props.onState) return;
+      if (!props.modelValue) return props.onState(null);
+      const r = method.value === 'cash' ? Shouyin.parseMoney(received.value) : null;
+      props.onState({ payable: q.payable_amount, discount: q.discount_amount, method: method.value, received: r });
+    });
     onMounted(() => window.addEventListener('keydown', onKey, true));
     onUnmounted(() => { polling++; window.removeEventListener('keydown', onKey, true); });
     return { q, qErr, rate, rateInput, payableInput, method, received, busy, canDiscount, canAdjust, limitText, quote, reset, roundDown, change, quick, submit, yuan, methods: METHODS,
