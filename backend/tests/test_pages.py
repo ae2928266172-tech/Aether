@@ -141,18 +141,53 @@ def test_pages(client, admin, world):
         page.locator(".mp-row.tall:visible", has_text="预警 5 片").wait_for()
         page.go_back()
         page.locator(".m-tab", has_text="全部功能").wait_for()
+        # 库存功能页：入库出库 → 开入库单提交；要货调拨按单发货
+        page.get_by_text("入库出库", exact=True).first.click()
+        page.locator(".mp-foot:visible .mp-b1", has_text="入库").click()
+        page.locator(".mp-row:visible", has_text="入库到").click()
+        page.locator(".mp-opt", has_text=world["wh"]["name"]).click()
+        page.get_by_text("＋ 选择库存品", exact=True).click()
+        page.locator(".mp-opt", has_text="护理垫").first.click()
+        page.get_by_text("完成", exact=True).click()
+        page.locator(".mp-step input").fill("7")
+        page.once("dialog", lambda d: d.accept())
+        with page.expect_response("**/api/stock-docs") as made:
+            page.locator(".mp-foot:visible .mp-b1", has_text="提交入库").click()
+        assert made.value.ok and made.value.json()["lines"][0]["qty"] == 7
+        page.locator(".mp-row:visible", has_text=made.value.json()["no"]).wait_for()
+        page.go_back()
+        rq2 = world["clerk"].post(f"/api/stores/{world['s1']['id']}/requisitions",
+                                  {"lines": [{"stock_item_id": world["pad"]["id"], "qty": 2}]})
+        page.get_by_text("要货调拨", exact=True).first.click()
+        page.locator(".mp-row:visible", has_text=rq2["no"]).click()
+        page.once("dialog", lambda d: d.accept())
+        with page.expect_response(f"**/api/requisitions/{rq2['id']}/fulfill") as sent:
+            page.locator(".m-sheet").get_by_text("调拨发货", exact=True).click()
+        assert sent.value.ok and sent.value.json()["status"] == "done"
+        page.go_back()
         # 手机 / 电脑自动切换：窄屏打开后台进手机版；“更多”里打开后台页面用手机排版，菜单在抽屉里
         visit("admin/", admin)
         assert page.url.endswith("/web/m/")
         page.locator(".m-tab", has_text="全部功能").click()
+        assert page.locator(".m-pc").count() == 0  # 全部功能都有手机页面，不再跳电脑版
         page.get_by_text("异常中心", exact=True).first.click()
-        page.wait_for_url("**/web/admin/#exceptions")
-        page.get_by_text("待核查", exact=True).first.wait_for()
-        visit("m/", admin)
-        page.locator(".m-tab", has_text="全部功能").click()
-        page.get_by_text("库存总览", exact=True).first.click()
-        page.wait_for_url("**/web/admin/#inventory")
-        page.get_by_text("调拨到门店", exact=True).first.wait_for()
+        page.locator(".mp-chips button", has_text="待核查").wait_for()
+        page.go_back()
+        page.get_by_text("业务规则", exact=True).first.click()
+        alert_days = page.locator(".mp-row", has_text="临期提醒").locator("input")
+        alert_days.fill("45")
+        with page.expect_response(lambda r: r.url.endswith("/api/settings/rules") and r.request.method == "PUT") as saved:
+            page.locator(".mp-foot").get_by_text("保存", exact=True).click()
+        assert saved.value.ok and admin.get("/api/settings/rules")["expiry_alert_days"] == 45
+        page.go_back()
+        page.get_by_text("门店与区域", exact=True).first.click()
+        page.locator(".mp-page .mp-row", has_text=world["s1"]["name"]).first.click()
+        page.locator(".m-sheet").get_by_text("编辑门店", exact=True).wait_for()
+        page.locator(".m-sheet").get_by_text("取消", exact=True).click()
+        page.go_back()
+        # 电脑版后台在窄屏下仍是抽屉菜单
+        visit("admin/?ui=pc#stores", admin)
+        page.get_by_text("新增门店", exact=True).first.wait_for()
         assert not page.locator(".aside").is_visible() or page.locator(".aside").bounding_box()["x"] < 0
         page.locator(".nav-btn").click()
         page.locator(".aside").get_by_text("供应商", exact=True).click()

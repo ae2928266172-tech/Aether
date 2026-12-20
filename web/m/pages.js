@@ -546,9 +546,8 @@
   });
 
   window.MPages = {
-    common,
+    common, ico,
     pages: { products: MProducts, productEdit: MProductEdit, online: MOnline, categories: MCategories, suppliers: MSuppliers, stockItems: MStockItems },
-    titles: { products: '商品档案', productEdit: '编辑商品', online: '线上商品', categories: '商品分类', suppliers: '供应商', stockItems: '库存品' },
     productBody,
   };
 })();
