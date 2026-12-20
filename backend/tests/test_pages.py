@@ -112,6 +112,35 @@ def test_pages(client, admin, world):
         scan.fill("690001")
         scan.press("Enter")
         page.get_by_text("累计至实盘").wait_for()
+        # 手机功能页：商品档案 → 编辑商品改价保存；线上商品里下线；返回键一页页退回
+        pid = world["padp"]["id"]
+        visit("m/", admin)
+        page.locator(".m-tab", has_text="全部功能").click()
+        page.get_by_text("商品档案", exact=True).first.click()
+        page.locator(".mp-prow:visible", has_text="一次性护理垫").click()
+        page.locator(".mp-row.tall:visible", has_text="10片装").click()
+        page.locator(".m-sheet .mp-row", has_text="售价").locator("input").fill("32")
+        page.get_by_text("确定", exact=True).click()
+        with page.expect_response(f"**/api/products/{pid}") as saved:
+            page.locator(".mp-foot:visible .mp-b1").click()
+        assert saved.value.ok
+        page.locator(".mp-head:visible", has_text="商品档案").wait_for()
+        assert admin.get(f"/api/products/{pid}")["skus"][0]["price"] == 3200
+        page.go_back()
+        page.get_by_text("线上商品", exact=True).first.click()
+        page.locator(".mp-prow:visible", has_text="一次性护理垫").click()
+        with page.expect_response(f"**/api/products/{pid}"):
+            page.locator(".mp-foot:visible .mp-b1", has_text="下线").click()
+        page.get_by_text("未上线 1", exact=True).wait_for()
+        assert admin.get(f"/api/products/{pid}")["online_visible"] is False
+        page.go_back()
+        page.get_by_text("库存品", exact=True).first.click()
+        page.locator(".mp-row.tall:visible", has_text="护理垫").click()
+        page.locator(".m-sheet .mp-row", has_text="预警量").locator("input").fill("5")
+        page.locator(".m-sheet").get_by_text("保存", exact=True).click()
+        page.locator(".mp-row.tall:visible", has_text="预警 5 片").wait_for()
+        page.go_back()
+        page.locator(".m-tab", has_text="全部功能").wait_for()
         # 手机 / 电脑自动切换：窄屏打开后台进手机版；“更多”里打开后台页面用手机排版，菜单在抽屉里
         visit("admin/", admin)
         assert page.url.endswith("/web/m/")
