@@ -24,7 +24,7 @@ const ICONS = {
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k] || ''}</svg>`;
 
 const App = {
-  components: { MobileCount },
+  components: { MobileCount, MProducts: MPages.pages.products, ...MPages.pages },
   template: `
   <div class="m-shell">
     <div v-if="toast" class="m-toast">{{toast}}</div>
@@ -312,30 +312,8 @@ const App = {
           <div class="m-sub" style="text-align:center">临期天数可在电脑端“业务规则”中调整</div>
         </template>
 
-        <!-- 商品 -->
-        <template v-if="goodsSeg==='products'">
-          <label class="m-search">
-            <span style="display:flex" v-html="svg('search')"></span>
-            <input v-model.trim="prodKw" type="search" placeholder="名称 / 助记码 / 条码" @keyup.enter="loadProducts">
-          </label>
-          <div v-if="!prodLoaded" class="m-skel" aria-label="加载中"><i v-for="k in 6" :key="k"></i></div>
-          <div v-else-if="!prodRows.length" class="m-empty">{{ prodKw ? '没有匹配的商品' : '还没有商品' }}</div>
-          <div v-else class="m-list">
-            <div v-for="p in prodRows.slice(0, 80)" :key="p.id" class="m-item" style="min-height:68px">
-              <div class="m-thumb" :style="p.image ? {backgroundImage:'url(' + JSON.stringify(thumb(p.image, 120)) + ')'} : {}"><template v-if="!p.image"><svg class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></template></div>
-              <div class="m-item-main">
-                <span class="m-name">{{p.name}}</span>
-                <button v-if="can('catalog')" type="button" style="text-align:left;color:var(--primary);font-size:14px;font-weight:500" class="num" @click="openPrice(p)">¥{{priceText(p)}} · 改价</button>
-                <span v-else class="m-sub num">¥{{priceText(p)}}</span>
-              </div>
-              <div v-if="can('catalog')" style="display:flex;flex-direction:column;align-items:center;gap:2px">
-                <button type="button" class="m-switch" :class="{on: p.online_visible}" role="switch" :aria-checked="p.online_visible" aria-label="线上可见" @click="toggleOnline(p)"></button>
-                <span class="m-sub" style="font-size:11px">线上</span>
-              </div>
-            </div>
-          </div>
-          <div class="m-sub" style="text-align:center">新增商品、规格和库存品绑定请在电脑端操作</div>
-        </template>
+        <!-- 商品：和“商品档案”同一个列表，点商品进编辑；线上上下架在“线上商品”里管 -->
+        <m-products v-if="goodsSeg==='products'" embedded :ctx="ctx" :active="!pages.length" @open="openPage"></m-products>
       </main>
 
       <!-- ===== Tab 4：全部功能 ===== -->
@@ -471,6 +449,12 @@ const App = {
       </nav>
     </template>
 
+    <!-- 功能页（商品档案、线上商品…）：盖在主界面上，一页叠一页；返回时回到上一页，下面的页面保留滚动位置 -->
+    <template v-if="user && user.is_admin">
+      <component v-for="(pg, i) in pages" :key="pg.key" :is="pg.name" v-show="i === pages.length - 1" v-bind="pg.props" :ctx="ctx" :active="i === pages.length - 1"
+        @back="closePage" @open="openPage"></component>
+    </template>
+
     <!-- 门店选择弹窗 -->
     <div v-if="storeSheet" class="m-mask" @click.self="storeSheet=false">
       <section class="m-sheet">
@@ -505,22 +489,6 @@ const App = {
           <button v-for="l in locations" :key="l.id" type="button" class="m-item m-opt" :class="{on: locId === l.id}" @click="locId = l.id; locSheet = false; loadStock()"><span>{{l.name}}</span><span class="m-check" aria-hidden="true">✓</span></button>
         </div>
         <div class="m-list"><button type="button" class="m-item m-cancel" @click="locSheet=false">取消</button></div>
-      </section>
-    </div>
-
-    <!-- 商品改价弹窗 -->
-    <div v-if="priceProd" class="m-mask" @click.self="priceProd=null">
-      <section class="m-sheet">
-        <div class="m-grab"></div>
-        <div style="text-align:center"><b style="font-size:17px">{{priceProd.name}}</b><div class="m-sub">修改售价（元）</div></div>
-        <div class="m-list">
-          <div v-for="s in priceSkus" :key="s.id" class="m-item">
-            <span class="m-name" style="flex:1">{{s.name === '默认' ? '统一售价' : s.name}}</span>
-            <input v-model="s.price_y" inputmode="decimal" class="m-inp num" style="width:120px;height:38px;text-align:right" />
-          </div>
-        </div>
-        <button type="button" class="m-btn pri block" :disabled="saving" @click="savePrice">{{saving ? '正在保存…' : '保存售价'}}</button>
-        <button type="button" class="m-btn block" @click="priceProd=null">取消</button>
       </section>
     </div>
 
@@ -656,8 +624,8 @@ const App = {
 
     // 货品（库存 / 临期 / 商品）
     // 库存默认看全部：只看“低于预警”时，数据多但没有预警的店首屏会是空的
-    const goodsSeg = ref('stock'), stockKw = ref(''), stockFilter = ref('all'), stockRows = ref([]), expiryRows = ref([]), prodKw = ref(''), prodRows = ref([]);
-    const stockLoaded = ref(false), prodLoaded = ref(false), expiryLoaded = ref(false);
+    const goodsSeg = ref('stock'), stockKw = ref(''), stockFilter = ref('all'), stockRows = ref([]), expiryRows = ref([]);
+    const stockLoaded = ref(false), expiryLoaded = ref(false);
     const goodsAlertCount = computed(() => dash.expiry.filter(x => x.expired).length + dash.alerts.filter(x => x.qty <= 0).length);
     const stockLowCount = computed(() => stockRows.value.filter(r => r.low).length);
     const stockZeroCount = computed(() => stockRows.value.filter(r => r.current <= 0).length);
@@ -682,27 +650,7 @@ const App = {
       try { const d = today(); stockRows.value = await api.get('/api/stock-ledger', { location_id: locId.value, begin: d, end: d }); } catch (e) { tip(e.message); } finally { stockLoaded.value = true; }
     };
     const loadExpiry = async () => { syncHash(); try { expiryRows.value = await api.get('/api/expiry-alerts'); dash.expiry = expiryRows.value; } catch (e) { tip(e.message); } finally { expiryLoaded.value = true; } };
-    const loadProducts = async () => { syncHash(); try { prodRows.value = await api.get('/api/products', { keyword: prodKw.value || undefined }); } catch (e) { tip(e.message); } finally { prodLoaded.value = true; } };
-    const priceText = (p) => { const ps = (p.skus || []).map(s => s.price); if (!ps.length) return '0.00'; const a = Math.min(...ps), b = Math.max(...ps); return a === b ? yuan(a) : yuan(a) + ' 起'; };
-    const toggleOnline = async (p) => {
-      const next = !p.online_visible;
-      try {
-        await api.put('/api/products/' + p.id, { ...p, online_visible: next });
-        p.online_visible = next; tip(next ? '已设为线上可见' : '已从线上点单下架');
-      } catch (e) { tip(e.message); }
-    };
-    const priceProd = ref(null), priceSkus = ref([]);
-    const openPrice = (p) => { priceProd.value = p; priceSkus.value = (p.skus || []).map(s => ({ ...s, price_y: yuan(s.price) })); };
-    const savePrice = async () => {
-      for (const s of priceSkus.value) { if (parseMoney(s.price_y) === null) return tip('售价请填合法数字，如 12 或 12.5'); }
-      saving.value = true;
-      try {
-        const body = { ...priceProd.value, skus: priceSkus.value.map((s, i) => ({ id: s.id, name: s.name, barcode: s.barcode || '', price: parseMoney(s.price_y), cost: s.cost, stock_item_id: s.stock_item_id || null, deduct_qty: s.deduct_qty || 1, image: s.image || '', active: s.active !== false, sort: i })) };
-        await api.put('/api/products/' + priceProd.value.id, body);
-        tip('售价已更新'); priceProd.value = null; loadProducts();
-      } catch (e) { tip(e.message); } finally { saving.value = false; }
-    };
-
+    const loadProducts = () => syncHash();
     // 全部功能：门店开关 / 交班 / 销售核对 / 日志 / 账号
     const toggleStoreOnline = async (s) => {
       const next = s.accept_online_orders === false;
@@ -766,6 +714,11 @@ const App = {
     };
     const readHash = () => {
       const [t, s2] = decodeURIComponent(location.hash.slice(1)).split('/');
+      // 刷新时停在功能页：先回到“全部功能”，再打开这一页（编辑页回到商品档案）
+      if (t === 'p' && MPages.pages[s2]) {
+        const name = s2 === 'productEdit' ? 'products' : s2;
+        history.replaceState(null, '', '#more'); goTab('more'); openPage(name); return true;
+      }
       const k = Object.keys(TAB_HASH).find(x => TAB_HASH[x] === t);
       if (!k) return false;
       if (k === 'goods' && ['stock', 'expiry', 'products'].includes(s2)) goodsSeg.value = s2;
@@ -773,8 +726,10 @@ const App = {
       goTab(k); return true;
     };
     // 返回 / 前进：按网址切回对应标签，不再写历史；回到第一次打开时（没有 #）就是看板
-    window.addEventListener('popstate', () => {
+    window.addEventListener('popstate', (e) => {
       if (!user.value || !user.value.is_admin) return;
+      const depth = (e.state && e.state.mp) || 0;
+      if (pages.value.length > depth) { while (pages.value.length > depth) popPage(); return; }
       fromPop = true;
       try { if (!readHash()) { tab.value = 'dash'; sub.value = ''; loadDash(); } } finally { fromPop = false; }
     });
@@ -798,11 +753,24 @@ const App = {
       try { const r = await api.post('/api/auth/login', lf); api.setToken(r.token); user.value = r.user; await afterLogin(); }
       catch (e) { tip(e.message); } finally { busy.value = false; }
     };
-    const logout = () => { if (!confirm('确定退出登录？')) return; api.setToken(''); user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
-    window.onUnauthorized = () => { user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
+    const logout = () => { if (!confirm('确定退出登录？')) return; api.setToken(''); user.value = null; sub.value = ''; pages.value = []; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
+    window.onUnauthorized = () => { user.value = null; sub.value = ''; pages.value = []; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await afterLogin(); } catch (e) {} } });
+    // 功能页：一页叠一页（商品档案 → 编辑商品），每开一页记一条历史，手机返回键回到上一页
+    const pages = ref([]);
+    let pageSeq = 0;
+    const ctx = { can, tip, stores };
+    const openPage = (name, props) => {
+      if (!MPages.pages[name]) return;
+      pages.value.push({ key: ++pageSeq, name, props: props || {} });
+      history.pushState({ mp: pages.value.length }, '', '#p/' + name);
+    };
+    const closePage = () => { if (pages.value.length) history.back(); };
+    const popPage = () => { pages.value.pop(); };
+    watch(() => pages.value.length, (n) => document.body.classList.toggle('mp-open', n > 0));
     // “全部功能”页：按分类排的功能图标。手机版已有的打开手机页面，其余打开后台对应页（手机排版）；按权限显示
     const A = (name, icon, perm, k) => ({ name, icon, perm, href: '/web/admin/#' + k });
+    const P = (name, icon, perm, k) => ({ name, icon, perm, go: () => openPage(k) });
     const APPS = [
       ['经营', [{ name: '经营概况', icon: 'home', perm: 'reports', go: () => goTab('dash') }, { name: '订单管理', icon: 'receipt', perm: 'reports', go: () => goTab('orders') },
         A('营收报表', 'chart', 'reports', 'revenue'), A('异常中心', 'alert', 'reports', 'exceptions'), A('收款对账', 'cash', 'reports', 'dailyFinance'),
@@ -812,15 +780,17 @@ const App = {
       ['库存', [{ name: '扫码盘点', icon: 'scan', perm: 'inventory', go: () => { sub.value = 'count'; } }, A('库存总览', 'warehouse', 'inventory', 'inventory'), A('入库出库', 'box', 'inventory', 'stockIn'),
         A('按表盘点', 'list', 'inventory', 'stockCount'), A('要货调拨', 'transfer', 'inventory', 'requests'),
         A('批次效期', 'hourglass', 'inventory', 'batches'), A('单据台账', 'inbox', 'inventory', 'docs')]],
-      ['商品资料', [{ name: '商品档案', icon: 'package', perm: 'catalog', go: () => { goodsSeg.value = 'products'; goTab('goods'); } }, A('商品分类', 'tag', 'catalog', 'categories'),
-        A('库存品', 'layers', 'catalog', 'stockItems'), A('供应商', 'truck', 'catalog', 'suppliers')]],
+      ['商品资料', [P('商品档案', 'package', 'catalog', 'products'), P('线上商品', 'globe', 'catalog', 'online'), P('商品分类', 'tag', 'catalog', 'categories'),
+        P('库存品', 'layers', 'catalog', 'stockItems'), P('供应商', 'truck', 'catalog', 'suppliers')]],
       ['门店设置', [A('门店与区域', 'store', 'stores', 'stores'), A('小票设置', 'printer', 'receipt_config', 'receipt'),
         A('业务规则', 'sliders', 'stores', 'rules')]],
       ['系统', [{ name: '账号管理', icon: 'users', perm: 'users', go: () => openAccounts() }, A('角色权限', 'lock', 'users', 'accounts'),
         { name: '操作日志', icon: 'history', perm: 'users', go: () => openAudit() }, A('助手记录', 'chat', 'users', 'assistantLogs')]],
     ];
     const appGroups = computed(() => APPS.map(([name, items]) => ({ name, items: items.filter(x => can(x.perm)) })).filter(g => g.items.length));
-    const appIcon = (n) => Shouyin.icon(n);
+    const appIcon = (n) => n === 'globe'
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>'
+      : Shouyin.icon(n);
     // 看板上的常用功能：每天要用的放出来，其余进“全部功能”；按权限显示，最多 8 个
     const COMMON = ['入库出库', '扫码盘点', '要货调拨', '库存总览', '商品档案', '营收报表', '收款对账', '交班记录'];
     const commonApps = computed(() => { const all = appGroups.value.flatMap(g => g.items); return COMMON.map(n => all.find(x => x.name === n)).filter(Boolean).slice(0, 8); });
@@ -833,10 +803,10 @@ const App = {
       ord, ordDetail, orderTitle, ordTagCls, loadOrders, openOrder, acceptOrd, printOrd,
       hdSheet, hdList, hdBusy, openHandlers, pickHandler,
       goodsSeg, goodsAlertCount, stockKw, stockFilter, stockRows, stockLowCount, stockZeroCount, shownStock, loadStock,
-      expiryRows, expiredList, soonList, loadExpiry, prodKw, prodRows, loadProducts, priceText, toggleOnline, priceProd, priceSkus, openPrice, savePrice,
+      expiryRows, expiredList, soonList, loadExpiry, loadProducts, pages, ctx, openPage, closePage,
       toggleStoreOnline, shiftRows, openShifts, salesPeriod, salesRows, loadSales, openSales, auditRows, openAudit,
       userRows, acctSel, openAccounts, resetUserPw, toggleUserActive, changeMyPw,
-      dayCheck, checkData, exceptions, goTab, backSub, login, logout, stockLoaded, prodLoaded, expiryLoaded,
+      dayCheck, checkData, exceptions, goTab, backSub, login, logout, stockLoaded, expiryLoaded,
     };
   },
 };
