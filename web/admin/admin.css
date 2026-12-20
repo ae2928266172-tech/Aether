@@ -927,3 +927,5 @@ button.item { width: 100%; border: 0; background: transparent; font: inherit; te
 .io-opt { display: flex; justify-content: space-between; gap: 12px; }
 .io-opt .muted { flex: none; font-size: 12px; }
 .io-lines .el-input__inner { text-align: center; }
+/* 单据表格里的输入框和日期框：与规格表一致用小圆角，不用胶囊形 */
+.doc-lines .el-input__wrapper, .doc-lines .el-select__wrapper { border-radius: 4px; }

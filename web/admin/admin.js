@@ -642,7 +642,7 @@ const Inventory = {
         <span class="grow"></span>
         <span class="muted">共 {{ docMatched.length }} 项</span>
       </div>
-      <el-table ref="dTable" v-loading="dLoading" :data="picker ? doc.lines : docShown" border size="small" :max-height="docInline ? undefined : 420" row-key="key" :row-class-name="({row}) => 'ln-' + row.key" :class="{'io-lines': picker}">
+      <el-table ref="dTable" v-loading="dLoading" :data="picker ? doc.lines : docShown" border size="small" :max-height="docInline ? undefined : 420" row-key="key" :row-class-name="({row}) => 'ln-' + row.key" :class="['doc-lines', {'io-lines': picker}]">
         <el-table-column prop="name" label="库存品" min-width="150" />
         <el-table-column prop="unit" label="单位" min-width="70" align="center" />
         <el-table-column :label="doc.kind==='out' ? '来源现有' : (doc.kind==='transfer' ? '调出现有' : '当前库存')" min-width="90" align="center"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
