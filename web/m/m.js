@@ -99,7 +99,7 @@ const App = {
           <h3>常用功能<button type="button" class="m-apps-all" @click="goTab('more')">全部功能 ›</button></h3>
           <div class="m-apps-grid">
             <button v-for="x in commonApps" :key="x.name" type="button" class="m-app" @click="x.go()">
-              <span class="m-app-ico" v-html="appIcon(x.icon)"></span><span class="m-app-n">{{x.name}}</span>
+              <span class="m-app-ico" :class="x.c" v-html="appIcon(x.icon)"></span><span class="m-app-n">{{x.name}}</span>
             </button>
           </div>
         </section>
@@ -149,7 +149,7 @@ const App = {
         <div class="m-card">
           <div class="m-h">渠道占比</div>
           <div class="m-split-bar">
-            <span :style="{width: posPct + '%', background: '#0A7F79'}"></span>
+            <span :style="{width: posPct + '%', background: '#0285FF'}"></span>
             <span :style="{width: (100 - posPct) + '%', background: '#00C0E8'}"></span>
           </div>
           <div class="m-line"><span>门店收银</span><b>{{rev.total.pos_orders || 0}} 单（{{posPct}}%）</b></div>
@@ -340,7 +340,7 @@ const App = {
           <h3>{{g.name}}</h3>
           <div class="m-apps-grid">
             <button v-for="x in g.items" :key="x.name" type="button" class="m-app" @click="x.go()">
-              <span class="m-app-ico" v-html="appIcon(x.icon)"></span><span class="m-app-n">{{x.name}}</span>
+              <span class="m-app-ico" :class="x.c" v-html="appIcon(x.icon)"></span><span class="m-app-n">{{x.name}}</span>
             </button>
           </div>
         </section>
@@ -786,6 +786,7 @@ const App = {
       ['系统', [{ name: '账号管理', icon: 'users', perm: 'users', go: () => openAccounts() }, P('角色权限', 'lock', 'users', 'roles'),
         { name: '操作日志', icon: 'history', perm: 'users', go: () => openAudit() }, P('助手记录', 'chat', 'users', 'assistantLogs')]],
     ];
+    APPS.forEach(([, items], gi) => items.forEach(x => { x.c = 'c' + (gi + 1); }));  // 每类一种颜色
     const appGroups = computed(() => APPS.map(([name, items]) => ({ name, items: items.filter(x => can(x.perm)) })).filter(g => g.items.length));
     const appIcon = (n) => n === 'globe'
       ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>'

@@ -1071,7 +1071,7 @@ const Orders = {
 
 // ---------------- 图表（纯 HTML/SVG，不引第三方库） ----------------
 const PAY_COLORS = { wechat: '#07C160', alipay: '#1677FF', cash: '#E8A33D', other: '#AEAEB2' };  // 微信、支付宝用各自品牌色
-const CHART_COLORS = ['#0A7F79', '#34C759', '#FF8D28', '#00C0E8', '#8E8E93', '#6155F5'];
+const CHART_COLORS = ['#0285FF', '#34C759', '#FF8D28', '#00C0E8', '#8E8E93', '#6155F5'];
 const niceMax = (v) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; };
 // 柱状图：items = [{ label, value, tip }]；悬停显示数值，最高的一根和悬停的一根用主色
 const BarChart = {
@@ -1133,13 +1133,13 @@ const LineChart = {
   template: `
   <div class="line-chart" @mouseleave="hover = -1">
     <svg :viewBox="'0 0 640 ' + height" role="img" aria-label="走势图" @mousemove="move">
-      <defs><linearGradient id="lc-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0A7F79" stop-opacity=".16" /><stop offset="1" stop-color="#0A7F79" stop-opacity="0" /></linearGradient></defs>
+      <defs><linearGradient id="lc-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0285FF" stop-opacity=".16" /><stop offset="1" stop-color="#0285FF" stop-opacity="0" /></linearGradient></defs>
       <g stroke="#EFEFF4"><line v-for="t in ticks" :key="t.y" x1="44" :y1="t.y" x2="630" :y2="t.y" /></g>
       <g font-size="11" fill="#737378" text-anchor="end"><text v-for="t in ticks" :key="'t' + t.y" x="36" :y="t.y + 4">{{t.label}}</text></g>
       <path v-if="pts.length > 1" :d="area" fill="url(#lc-area)" />
-      <path v-if="pts.length > 1" :d="line" fill="none" stroke="#0A7F79" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+      <path v-if="pts.length > 1" :d="line" fill="none" stroke="#0285FF" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
       <line v-if="hover >= 0" :x1="pts[hover].x" :x2="pts[hover].x" y1="20" :y2="base" stroke="#C7C7CC" stroke-dasharray="3 3" />
-      <circle v-for="(p, i) in pts" :key="i" v-show="pts.length <= 31 || i === hover" :cx="p.x" :cy="p.y" :r="i === hover ? 4.5 : 3" fill="#fff" stroke="#0A7F79" stroke-width="2" />
+      <circle v-for="(p, i) in pts" :key="i" v-show="pts.length <= 31 || i === hover" :cx="p.x" :cy="p.y" :r="i === hover ? 4.5 : 3" fill="#fff" stroke="#0285FF" stroke-width="2" />
       <g font-size="12" fill="#737378" text-anchor="middle"><text v-for="(p, i) in pts" :key="'x' + i" v-show="showLabel(i)" :x="p.x" :y="base + 22">{{p.label}}</text></g>
     </svg>
     <div v-if="empty && hover < 0" class="lc-empty">这段时间还没有数据</div>
@@ -1183,7 +1183,7 @@ const HeatMap = {
     const hours = computed(() => { let a = 8, b = 20; (props.heat || []).forEach(r => r.forEach((v, h) => { if (v) { a = Math.min(a, h); b = Math.max(b, h); } }));
       return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
     const max = computed(() => Math.max(1, ...(props.heat || []).flat()));
-    const color = (v) => !v ? '#F2F2F7' : `rgba(10, 127, 121, ${(.10 + .84 * Math.min(1, v / max.value)).toFixed(2)})`;
+    const color = (v) => !v ? '#F2F2F7' : `rgba(2, 133, 255, ${(.10 + .84 * Math.min(1, v / max.value)).toFixed(2)})`;
     return { days, hours, max, color };
   },
 };
