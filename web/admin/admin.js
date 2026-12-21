@@ -8,6 +8,15 @@ const blank = (v) => String(v == null ? '' : v).trim() === '';
 const err = (e) => ElMessage.error(e.message || String(e));
 const daysAgo = (n) => { const d = new Date(Date.now() - n * 86400000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const ok = (m) => ElMessage.success(m || '已保存');
+// 长列表分批显示：列表末尾放一个 v-more 元素，快滑到时再多显示一批（一次画几百行，手机上滑动会卡）
+const vMore = {
+  mounted(el, b) { el._more = b; el._io = new IntersectionObserver(es => { if (es[0].isIntersecting) el._more.value(); }, { rootMargin: '800px 0px' }); el._io.observe(el); },
+  updated(el, b) { el._more = b; },
+  unmounted(el) { el._io && el._io.disconnect(); },
+};
+const PAGE = 60;
+// 顶栏搜索选中一条后要打开的东西：{ kind: 'req' | 'product' | 'order', id, no, n }，n 每次加一，同一条再点也能触发
+const jump = reactive({ kind: '', id: null, no: '', n: 0 });
 
 // 图片框：从电脑里把图片拖进来、点一下选文件、或复制图片后在框上按 Ctrl+V，都能上传
 const ImageDrop = {
@@ -40,6 +49,17 @@ const ImageDrop = {
   },
 };
 
+// 统一的空状态：图标 + 一句话 + 可选的小字和按钮（全站只用这一种）
+const EmptyState = {
+  props: { text: { type: String, default: '暂无数据' }, sub: String, compact: Boolean },
+  template: `
+  <div class="empty-state" :class="{compact}">
+    <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 28l5-14a3 3 0 0 1 2.8-2h16.4a3 3 0 0 1 2.8 2l5 14"/><path d="M8 28v8a3 3 0 0 0 3 3h26a3 3 0 0 0 3-3v-8H30a6 6 0 0 1-12 0H8z"/></svg>
+    <div class="es-t">{{text}}</div><div v-if="sub" class="es-s">{{sub}}</div>
+    <div v-if="$slots.default" class="es-a"><slot /></div>
+  </div>`,
+};
+
 // ---------------- 商品 ----------------
 const Products = {
   props: ['meta'],
@@ -47,20 +67,23 @@ const Products = {
   template: `
   <div class="panel">
     <div class="toolbar">
-      <el-input v-model="kw" placeholder="名称 / 助记码 / 货号 / 条码" clearable style="width:220px" @keyup.enter="load" />
-      <el-select v-model="cat" placeholder="全部分类" clearable style="width:160px" @change="load">
+      <el-input v-model="kw" placeholder="名称 / 助记码 / 货号 / 条码" clearable style="width:200px" @keyup.enter="load" />
+      <el-select v-model="cat" placeholder="全部分类" clearable style="width:140px" @change="load">
         <el-option v-for="c in meta.categories" :key="c.id" :label="catLabel(c)" :value="c.id" />
       </el-select>
       <el-checkbox v-model="showOff" @change="load">显示已下架</el-checkbox>
-      <el-checkbox v-model="showDeduct">显示扣库存</el-checkbox>
-      <el-button @click="load">查询</el-button>
+      <el-checkbox v-model="showDeduct" style="margin-right:16px">显示扣库存</el-checkbox>
+      <el-button type="primary" @click="load">查询</el-button>
+      <el-button @click="kw = ''; cat = null; showOff = false; load()">重置</el-button>
       <el-button @click="exp">导出</el-button>
       <span class="grow"></span>
       <el-button type="primary" @click="edit()">＋ 新增商品</el-button>
     </div>
+    <el-skeleton v-if="loading" class="skel" :rows="8" animated />
+    <template v-else>
     <div class="muted" style="margin:-2px 0 12px">共 <b style="color:var(--text)">{{rows.length}}</b> 个商品 · 在售 {{rows.filter(r => r.active).length}} · 仅门店 {{rows.filter(r => r.active && !r.online_visible).length}}</div>
     <div class="plist">
-      <div v-for="row in rows" :key="row.id" class="plist-row" :class="{off: !row.active}" @click="edit(row)">
+      <div v-for="row in rows.slice(0, pLimit)" :key="row.id" class="plist-row" :class="{off: !row.active}" @click="edit(row)">
         <div class="thumb plist-img"><img v-if="rowImage(row)" :src="thumb(rowImage(row), 160)" loading="lazy" alt=""><svg v-else class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></div>
         <div class="plist-main">
           <div class="plist-top"><span class="c-main">{{row.name}}</span>
@@ -75,19 +98,21 @@ const Products = {
         </div>
         <span class="plist-chev">›</span>
       </div>
-      <div v-if="!rows.length" class="muted" style="padding:32px 0;text-align:center">暂无商品</div>
+      <div v-if="rows.length > pLimit" v-more="() => pLimit += PAGE" class="muted" style="padding:16px 0;text-align:center">加载中…</div>
+      <empty-state v-if="!rows.length" :text="kw || cat ? '没有符合条件的商品' : '还没有商品'" :sub="kw || cat ? '换个关键词或分类再试' : '点右上角“新增商品”添加第一个'" />
     </div>
+    </template>
 
-    <el-dialog v-model="dlg" :title="form.id ? '编辑商品' : '新增商品'" width="900px" top="4vh">
+    <el-drawer v-model="dlg" :title="form.id ? '编辑商品' : '新增商品'" direction="rtl" size="82%" class="prod-drawer">
       <el-form :model="form" label-width="110px">
-        <el-row :gutter="12">
-          <el-col :span="12"><el-form-item label="商品名称" required><el-input v-model="form.name" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item label="货号"><el-input v-model="form.code" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item label="助记码" label-width="70px"><el-input v-model="form.mnemonic" placeholder="留空自动生成" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="分类">
+        <el-row :gutter="16">
+          <el-col :span="12"><el-form-item label="商品名称" required><el-input v-model="form.name" placeholder="必填" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="货号"><el-input v-model="form.code" placeholder="选填" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="助记码"><el-input v-model="form.mnemonic" placeholder="留空自动生成" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="单位"><el-input v-model="form.unit" /></el-form-item></el-col>
+          <el-col :span="24"><el-form-item label="分类">
             <el-select v-model="form.category_ids" multiple clearable filterable placeholder="可选多个分类" style="width:100%">
               <el-option v-for="c in meta.categories" :key="c.id" :label="catLabel(c)" :value="c.id" /></el-select></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="单位"><el-input v-model="form.unit" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="小程序可见"><el-switch v-model="form.online_visible" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="上架"><el-switch v-model="form.active" /></el-form-item></el-col>
         </el-row>
@@ -97,18 +122,26 @@ const Products = {
         <el-form-item label="描述"><el-input v-model="form.description" type="textarea" :rows="2" /></el-form-item>
 
         <div class="form-section">规格</div>
-        <el-table :data="form.skus" border size="small">
+        <div v-if="form.skus && form.skus.length > 1" class="sku-batch">
+          <span class="muted">批量设置</span>
+          <el-input v-model="bulk.price" size="small" placeholder="售价（元）" style="width:120px" />
+          <el-button size="small" :disabled="!bulk.price" @click="bulkSet('price')">售价应用到全部</el-button>
+          <el-select v-model="bulk.stock" size="small" clearable filterable placeholder="库存品" style="width:220px">
+            <el-option v-for="i in meta.stockItems" :key="i.id" :label="i.name + '（' + i.unit + '）'" :value="i.id" /></el-select>
+          <el-button size="small" :disabled="!bulk.stock" @click="bulkSet('stock')">库存品应用到全部</el-button>
+        </div>
+        <el-table :data="form.skus" border size="small" class="sku-table">
           <el-table-column label="图片" width="76"><template #default="{row}"><image-drop v-model="row.image" :size="52" style="margin:0 auto" /></template></el-table-column>
-          <el-table-column label="规格名称" min-width="110"><template #default="{row}"><el-input v-model="row.name" size="small" /></template></el-table-column>
-          <el-table-column label="条码" min-width="120"><template #default="{row}"><el-input v-model="row.barcode" size="small" /></template></el-table-column>
-          <el-table-column label="售价（元）" width="96"><template #default="{row}"><el-input v-model="row.price_y" size="small" /></template></el-table-column>
-          <el-table-column label="成本（元）" width="96"><template #default="{row}"><el-input v-model="row.cost_y" size="small" placeholder="按库存品" /></template></el-table-column>
-          <el-table-column label="库存品" min-width="150"><template #default="{row}">
-            <el-select v-model="row.stock_item_id" size="small" clearable filterable placeholder="不扣库存">
+          <el-table-column label="规格名称" min-width="150"><template #default="{row}"><el-input v-model="row.name" size="small" placeholder="如 S 码、10 片装" /></template></el-table-column>
+          <el-table-column label="条码" min-width="120"><template #default="{row}"><el-input v-model="row.barcode" size="small" placeholder="选填" /></template></el-table-column>
+          <el-table-column label="售价（元）" width="92"><template #default="{row}"><el-input v-model="row.price_y" size="small" placeholder="必填" /></template></el-table-column>
+          <el-table-column label="成本（元）" width="92"><template #default="{row}"><el-input v-model="row.cost_y" size="small" placeholder="按库存品" /></template></el-table-column>
+          <el-table-column label="库存品" min-width="200"><template #default="{row}">
+            <el-select v-model="row.stock_item_id" size="small" clearable filterable placeholder="不扣库存" style="width:100%">
               <el-option v-for="i in meta.stockItems" :key="i.id" :label="i.name + '（' + i.unit + '）'" :value="i.id" /></el-select></template></el-table-column>
-          <el-table-column label="扣减量" width="76"><template #default="{row}"><el-input v-model="row.deduct_qty" size="small" /></template></el-table-column>
-          <el-table-column label="启用" width="60"><template #default="{row}"><el-checkbox v-model="row.active" /></template></el-table-column>
-          <el-table-column width="60"><template #default="{$index}"><el-button link type="danger" @click="form.skus.splice($index,1)">删除</el-button></template></el-table-column>
+          <el-table-column label="扣减量" width="72"><template #default="{row}"><el-input v-model="row.deduct_qty" size="small" /></template></el-table-column>
+          <el-table-column label="启用" width="64" align="center"><template #default="{row}"><el-switch v-model="row.active" size="small" /></template></el-table-column>
+          <el-table-column label="操作" width="60" align="center"><template #default="{$index}"><el-button link type="danger" @click="form.skus.splice($index,1)">删除</el-button></template></el-table-column>
         </el-table>
         <el-button style="margin-top:8px" @click="addSku">添加规格</el-button>
 
@@ -140,16 +173,20 @@ const Products = {
         </el-form-item>
       </el-form>
       <template #footer><el-button @click="dlg=false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存</el-button></template>
-    </el-dialog>
+    </el-drawer>
   </div>`,
   setup(props) {
-    const rows = ref([]), kw = ref(''), cat = ref(null), showOff = ref(false), dlg = ref(false), saving = ref(false);
+    const rows = ref([]), kw = ref(''), cat = ref(null), showOff = ref(false), dlg = ref(false), saving = ref(false), loading = ref(true);
+    // 多规格批量设置售价 / 库存品（只改表单，保存时照常校验）
+    const bulk = reactive({ price: '', stock: null });
+    const bulkSet = (k) => { (form.skus || []).forEach(x => { if (k === 'price') x.price_y = bulk.price; else x.stock_item_id = bulk.stock; }); };
     // 扣库存一栏默认收起（每个规格一行太占地方），勾选后在本机记住；规格标签悬停也能看到扣哪个库存品
     const showDeduct = ref((() => { try { return localStorage.getItem('admin.showDeduct') === '1'; } catch (e) { return false; } })());
     watch(showDeduct, v => { try { localStorage.setItem('admin.showDeduct', v ? '1' : '0'); } catch (e) {} });
     const form = reactive({});
     const catLabel = (c) => { const p = props.meta.categories.find(x => x.id === c.parent_id); return p ? p.name + ' / ' + c.name : c.name; };
-    const load = async () => { try { rows.value = await api.get('/api/products', { keyword: kw.value, category_id: cat.value, include_inactive: showOff.value }); } catch (e) { err(e); } };
+    const pLimit = ref(PAGE);
+    const load = async () => { pLimit.value = PAGE; try { rows.value = await api.get('/api/products', { keyword: kw.value, category_id: cat.value, include_inactive: showOff.value }); } catch (e) { err(e); } finally { loading.value = false; } };
     const blankSku = () => ({ name: '默认', barcode: '', price_y: '', cost_y: '', stock_item_id: null, deduct_qty: 1, image: '', active: true });
     const edit = (row) => {
       Object.keys(form).forEach(k => delete form[k]);
@@ -159,6 +196,7 @@ const Products = {
       form.skus = row ? form.skus.map(s => ({ ...s, price_y: yuan(s.price), cost_y: s.cost == null ? '' : yuan(s.cost) })) : [blankSku()];
       form._name0 = row ? row.name : ''; form._mn0 = row ? row.mnemonic : '';
       if (row) { form.min_qty = row.min_qty || ''; form.max_qty = row.max_qty || ''; form.area_ids = row.area_ids || []; form.category_ids = row.category_ids || []; }
+      bulk.price = ''; bulk.stock = null;
       dlg.value = true;
     };
     const addSku = () => form.skus.push({ ...blankSku(), name: '' });
@@ -192,12 +230,18 @@ const Products = {
       try { form.id ? await api.put('/api/products/' + form.id, body) : await api.post('/api/products', body); ok(); dlg.value = false; load(); }
       catch (e) { err(e); } finally { saving.value = false; }
     };
-    onMounted(load);
+    // 顶栏搜索选了商品：打开它的编辑窗
+    const openJump = async () => { if (jump.kind !== 'product' || !jump.id) return; const id = jump.id; jump.id = null;
+      let row = rows.value.find(r => r.id === id);
+      if (!row) { try { row = (await api.get('/api/products', { include_inactive: true })).find(r => r.id === id); } catch (e) {} }
+      if (row) edit(row); };
+    watch(() => jump.n, openJump);
+    onMounted(async () => { await load(); openJump(); });
     const qtyText = (r) => [r.min_qty > 1 ? r.min_qty + ' 件起' : '', r.max_qty ? '限 ' + r.max_qty + ' 件' : ''].filter(Boolean).join('，') || '不限数量';
     const exp = async () => { try { await api.download('/api/products', { keyword: kw.value, category_id: cat.value, include_inactive: showOff.value }); } catch (e) { err(e); } };
     // 列表缩略图：商品图片，没有就用第一个有图的规格图片
     const rowImage = (r) => r.image || ((r.skus || []).find(x => x.active && x.image) || {}).image || '';
-    return { exp, rows, kw, cat, showOff, showDeduct, dlg, form, saving, load, edit, addSku, save, catLabel, qtyText, yuan, rowImage };
+    return { exp, rows, kw, cat, showOff, showDeduct, dlg, form, saving, loading, bulk, bulkSet, load, edit, addSku, save, catLabel, qtyText, yuan, rowImage, pLimit, PAGE };
   },
 };
 
@@ -209,10 +253,11 @@ function simpleCrud({ title, desc, url, fields, columns, after, order }) {
     <div class="panel">
       <div class="toolbar">
         <el-input v-model="kw" placeholder="搜索名称" clearable style="width:220px" />
-        <span class="muted">共 {{rows.length}} 个<span v-if="rows.some(r => r.active === false)"> · 停用 {{rows.filter(r => r.active === false).length}}</span></span>
+        <span v-if="!loading" class="muted">共 {{rows.length}} 个<span v-if="rows.some(r => r.active === false)"> · 停用 {{rows.filter(r => r.active === false).length}}</span></span>
         <span class="grow"></span><el-button type="primary" @click="edit()">新增${title}</el-button></div>
       ${desc ? `<div class="hint" style="margin:-6px 0 12px">${desc}</div>` : ''}
-      <el-table :data="shown" @row-click="edit" row-class-name="clickable">
+      <el-skeleton v-if="loading" class="skel" :rows="6" animated />
+      <el-table v-else :data="shown" @row-click="edit" row-class-name="clickable">
         <el-table-column v-for="(c, i) in columns" :key="c.prop" :label="c.label" :min-width="c.width || 120" :align="c.align">
           <template #default="{row}">
             <template v-if="i === 0"><div class="c-main" :style="c.indent && c.indent(row) ? 'padding-left:18px' : ''"><span v-if="c.indent && c.indent(row)" class="muted">└ </span>{{ c.fmt ? c.fmt(row, meta) : row[c.prop] }}</div>
@@ -221,7 +266,7 @@ function simpleCrud({ title, desc, url, fields, columns, after, order }) {
             <span v-else :class="{muted: !(c.fmt ? c.fmt(row, meta) : row[c.prop])}">{{ (c.fmt ? c.fmt(row, meta) : row[c.prop]) || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">编辑 ›</span></template></el-table-column>
+        <el-table-column label="操作" width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">编辑 ›</span></template></el-table-column>
       </el-table>
       <el-dialog v-model="dlg" :title="(form.id ? '编辑' : '新增') + '${title}'" width="480px">
         <el-form :model="form" label-width="90px">
@@ -239,12 +284,12 @@ function simpleCrud({ title, desc, url, fields, columns, after, order }) {
       </el-dialog>
     </div>`,
     setup(props) {
-      const rows = ref([]), dlg = ref(false), form = reactive({}), saving = ref(false), kw = ref('');
+      const rows = ref([]), dlg = ref(false), form = reactive({}), saving = ref(false), kw = ref(''), loading = ref(true);
       const shown = computed(() => {
         const list = kw.value ? rows.value.filter(r => String(r.name || '').includes(kw.value)) : rows.value;
         return order ? order(list) : list;
       });
-      const load = async () => { try { rows.value = await api.get(url); if (after) after(props.meta, rows.value); } catch (e) { err(e); } };
+      const load = async () => { try { rows.value = await api.get(url); if (after) after(props.meta, rows.value); } catch (e) { err(e); } finally { loading.value = false; } };
       const edit = (row) => {
         Object.keys(form).forEach(k => delete form[k]);
         fields.forEach(f => { form[f.prop] = row ? row[f.prop] : (f.default !== undefined ? f.default : (f.type === 'bool' ? true : '')); if (f.type === 'money' && row) form[f.prop] = row[f.prop] == null ? '' : yuan(row[f.prop]); if (f.type === 'qty' && form[f.prop] == null) form[f.prop] = ''; });
@@ -266,7 +311,7 @@ function simpleCrud({ title, desc, url, fields, columns, after, order }) {
         try { form.id ? await api.put(url + '/' + form.id, body) : await api.post(url, body); ok(); dlg.value = false; load(); } catch (e) { err(e); } finally { saving.value = false; }
       };
       onMounted(load);
-      return { rows, shown, kw, dlg, form, edit, save, fields, columns };
+      return { rows, shown, kw, dlg, form, edit, save, fields, columns, loading };
     },
   };
 }
@@ -316,7 +361,7 @@ const Stores = {
         <span class="chip">{{row.staff_can_view_stock ? '可查看' : '不可查看'}}</span><span class="chip">{{row.staff_can_edit_stock ? '可盘点' : '不可修改'}}</span></template></el-table-column>
       <el-table-column label="出票" min-width="120"><template #default="{row}"><span class="c-main" style="font-weight:400">{{row.print_mode === 'agent' ? '打印小助手' : '本机浏览器'}}</span></template></el-table-column>
       <el-table-column label="状态" width="80"><template #default="{row}"><el-tag :type="row.active ? 'success' : 'info'" size="small">{{row.active ? '营业' : '停用'}}</el-tag></template></el-table-column>
-      <el-table-column width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">编辑 ›</span></template></el-table-column>
+      <el-table-column label="操作" width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">编辑 ›</span></template></el-table-column>
     </el-table>
   </div>
   <div class="panel">
@@ -472,7 +517,7 @@ const DlgPage = {
   template: `
   <div v-if="inline" class="panel">
     <slot />
-    <div v-if="$slots.footer" class="page-foot"><slot name="footer" /></div>
+    <div v-if="$slots.footer" class="page-foot sticky-foot"><slot name="footer" /></div>
   </div>
   <el-dialog v-else :model-value="modelValue" @update:model-value="v => $emit('update:modelValue', v)" :title="title" :width="width" :top="top">
     <slot /><template v-if="$slots.footer" #footer><slot name="footer" /></template>
@@ -481,20 +526,25 @@ const DlgPage = {
 // 库存相关的几个菜单页共用一个组件，view 决定显示哪一块
 const Inventory = {
   props: { meta: Object, go: Function, view: { type: String, default: 'inventory' } },
-  components: { DlgPage },
+  components: { DlgPage, ReqBoard },
   template: `
   <div>
   <div v-if="view === 'inventory'" class="panel inv-head">
-    <div class="segs">
-      <div v-for="l in locations" :key="l.id" class="seg" :class="{on: loc === l.id}" @click="loc = l.id; load()">
-        {{l.name}}<span class="n">{{l.kind_text}}</span></div>
-      <span class="seg" style="color:var(--primary)" @click="newWarehouse">＋ 新增仓库</span>
+    <div class="seg-wrap">
+      <el-skeleton v-if="!locLoaded" animated style="width:320px"><template #template><el-skeleton-item variant="button" style="width:320px;height:32px" /></template></el-skeleton>
+      <div v-else-if="locations.length" class="segs">
+        <div v-for="l in locations" :key="l.id" class="seg" :class="{on: loc === l.id}" @click="loc = l.id; load()">
+          {{l.name}}<span class="n">{{l.kind_text}}</span></div>
+      </div>
+      <el-button v-if="locLoaded" link type="primary" @click="newWarehouse">＋ 新增仓库</el-button>
     </div>
     <div class="inv-btns">
-      <el-button type="primary" @click="go('stockIn')">入库</el-button><el-button @click="go('stockIn', 'out')">出库</el-button>
+      <el-button type="primary" @click="go('stockIn', 'in')">入库</el-button><el-button @click="go('stockIn', 'out')">出库</el-button>
       <el-button @click="go('stockCount')">盘点</el-button><el-button @click="go('requests')">调拨到门店<span v-if="reqPending" class="badge-n">{{reqPending}}</span></el-button></div>
   </div>
   <template v-if="view === 'inventory'">
+    <div v-if="!loaded" class="panel"><el-skeleton class="skel" :rows="8" animated /></div>
+    <template v-else>
     <div class="stats">
       <div class="stat"><div class="k">库存品</div><div class="v">{{rows.length}}</div></div>
       <div class="stat"><div class="k">可售库存为 0 或负数</div><div class="v" :style="lowCount ? 'color:var(--danger)' : ''">{{lowCount}}</div></div>
@@ -507,16 +557,18 @@ const Inventory = {
       <span class="grow"></span>
       <span class="link-more" @click="go('docs', 'ledger')">库存台账 ›</span>
     </div>
-    <el-table :data="shownRows" :row-class-name="({row}) => row.current <= 0 || row.low ? 'row-low' : ''">
-      <el-table-column label="库存品" min-width="150"><template #default="{row}"><div class="c-main">{{row.name}}<el-tag v-if="row.low" type="danger" size="small" style="margin-left:6px">低于预警 {{row.alert_qty}}</el-tag><el-tag v-if="nearExp(row.earliest_expiry)" type="warning" size="small" style="margin-left:6px">{{ expText(row.earliest_expiry) }}</el-tag></div><div class="c-sub">{{row.unit}}<span v-if="row.earliest_expiry"> · 最早到期 {{row.earliest_expiry}}</span></div></template></el-table-column>
-      <el-table-column label="预警量" min-width="90" align="right"><template #default="{row}">{{ row.alert_qty == null ? '–' : fmtN(row.alert_qty) }}</template></el-table-column>
+    <el-table :data="shownRows.slice(0, lim)" class="inv-table">
+      <el-table-column label="库存品" min-width="150"><template #default="{row}"><div class="c-main">{{row.name}}<el-tag v-if="row.low" type="warning" size="small" style="margin-left:6px">低于预警</el-tag><el-tag v-if="nearExp(row.earliest_expiry)" type="warning" size="small" style="margin-left:6px">{{ expText(row.earliest_expiry) }}</el-tag></div><div v-if="row.earliest_expiry" class="c-sub">最早到期 {{row.earliest_expiry}}</div></template></el-table-column>
+      <el-table-column label="预警量" min-width="90" align="right"><template #default="{row}"><span v-if="row.alert_qty == null" class="muted">–</span><template v-else>{{fmtN(row.alert_qty)}} <span class="unit">{{row.unit}}</span></template></template></el-table-column>
       <el-table-column label="当前库存" min-width="110" align="right"><template #default="{row}">
-        <b class="money" :style="row.current <= 0 ? 'color:var(--danger)' : ''">{{fmtN(row.current)}}</b></template></el-table-column>
+        <b class="money" :class="{'qty-bad': row.current <= 0, 'qty-warn': row.current > 0 && row.low}">{{fmtN(row.current)}}</b> <span class="unit">{{row.unit}}</span></template></el-table-column>
       <el-table-column label="其中已过期" min-width="110" align="right"><template #default="{row}">
         <span v-if="+row.expired_qty" style="color:var(--danger);cursor:pointer" @click="openBatches()">{{fmtN(row.expired_qty)}} ›</span><span v-else class="muted">–</span>
       </template></el-table-column>
     </el-table>
+    <div v-if="shownRows.length > lim" v-more="() => lim += PAGE" class="muted" style="padding:16px 0;text-align:center">加载中…</div>
     </div>
+    </template>
   </template>
   <div v-if="view === 'docs'" class="segs" style="margin-bottom:12px">
     <div class="seg" :class="{on: docTab === 'ledger'}" @click="openLedger">库存台账</div>
@@ -525,29 +577,49 @@ const Inventory = {
   <template v-if="view === 'docs' && docTab === 'ledger'">
     <div class="panel">
     <div class="toolbar">
-      <el-select v-model="loc" style="width:150px" @change="load"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select>
+      <el-select v-model="loc" placeholder="选择仓库 / 门店" style="width:160px" @change="load"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select>
       <el-input v-model="kw" placeholder="搜索名称或编码" clearable style="width:200px" />
       <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" style="width:250px" @change="load" />
       <el-button type="primary" @click="load">查询</el-button>
       <el-button @click="expLedger">导出</el-button>
     </div>
-    <el-table :data="shownRows" show-summary :summary-method="summary" :row-class-name="({row}) => row.current <= 0 || row.low ? 'row-low' : ''">
-      <el-table-column label="库存品" min-width="150" fixed><template #default="{row}"><div class="c-main">{{row.name}}<el-tag v-if="row.low" type="danger" size="small" style="margin-left:6px">低于预警 {{row.alert_qty}}</el-tag><el-tag v-if="nearExp(row.earliest_expiry)" type="warning" size="small" style="margin-left:6px">{{ expText(row.earliest_expiry) }}</el-tag></div><div class="c-sub">{{row.unit}}<span v-if="row.earliest_expiry"> · 最早到期 {{row.earliest_expiry}}</span></div></template></el-table-column>
-      <el-table-column v-for="c in cols" :key="c[0]" :label="c[1]" min-width="78" align="right">
-        <template #default="{row}"><span v-if="!row[c[0]]" class="zero">–</span>
-          <el-button v-else link :class="{strong: c[0] === 'closing'}" @click="showMoves(row)">{{fmtN(row[c[0]])}}</el-button></template></el-table-column>
-      <el-table-column label="当前库存" min-width="96" align="right" fixed="right"><template #default="{row}">
-        <b class="money" :style="row.current <= 0 ? 'color:var(--danger)' : ''">{{fmtN(row.current)}}</b></template></el-table-column>
+    <el-table :data="ledgerShown.slice(0, lim)" v-loading="!loaded" show-summary :summary-method="summary" class="ledger-table">
+      <el-table-column label="库存品" min-width="220"><template #default="{row}"><div class="c-main">{{row.name}}</div><div class="c-sub">{{row.unit}}<span v-if="row.earliest_expiry"> · 最早到期 {{row.earliest_expiry}}</span></div></template></el-table-column>
+      <el-table-column v-for="c in lcols" :key="c[0]" :label="c[1]" min-width="80" align="center">
+        <template #default="{row}"><span v-if="!lval(row, c[0])" class="zero">–</span>
+          <el-button v-else link :class="{strong: c[0] === 'closing'}" :style="c[0] === 'closing' && lval(row, c[0]) < 0 ? 'color:var(--danger)' : ''" @click="showMoves(row)">{{ c[2] && lval(row, c[0]) > 0 ? '+' : '' }}{{fmtN(lval(row, c[0]))}}</el-button></template></el-table-column>
+      <template #empty><div class="empty-state compact"><div class="es-t">这段时间没有库存变动</div></div></template>
     </el-table>
-    <div class="muted" style="margin-top:10px;font-size:12px">期初 = 开始日之前的累计；结余 = 期初 + 入库 − 出库 + 调入 − 调出 − 销售 + 退货回补 ± 盘点。</div>
+    <div v-if="ledgerShown.length > lim" v-more="() => lim += PAGE" class="muted" style="padding:16px 0;text-align:center">加载中…</div>
+    <div class="muted" style="margin-top:10px;font-size:12px">只列这段时间有变动的库存品。调拨 = 调入 − 调出，销售 = 销售 − 退货回补，换货 = 换入 − 换出；结余 = 期初 + 入库 − 出库 + 调拨 − 销售 + 换货 ± 盘点。</div>
     </div>
   </template>
 
-    <dlg-page v-model="dDlg" :inline="docInline" :title="docInline ? '' : docTitle" :width="doc.kind==='in' ? '1180px' : '720px'" top="4vh">
-      <div v-if="view === 'stockIn'" class="segs" style="margin-bottom:16px"><div class="seg" :class="{on: doc.kind === 'in'}" @click="openDoc('in')">入库</div><div class="seg" :class="{on: doc.kind === 'out'}" @click="openDoc('out')">出库</div></div>
+    <div v-if="view === 'stockIn' && !editing" class="panel">
+      <div class="toolbar">
+        <el-button type="primary" @click="startEdit('in')">新建入库</el-button><el-button @click="startEdit('out')">新建出库</el-button>
+        <div class="segs mini" style="margin-left:8px"><div v-for="(t, k) in {'': '全部', in: '入库', out: '出库'}" :key="k" class="seg" :class="{on: recentKind === k}" @click="recentKind = k">{{t}}</div></div>
+        <span class="grow"></span>
+        <span class="link-more" @click="go('docs', 'docs')">全部单据 ›</span>
+      </div>
+      <el-table v-loading="recentLoading" :data="recentShown" class="io-recent">
+        <el-table-column label="单号" min-width="180"><template #default="{row}"><div class="c-main">{{row.no}}</div><div class="c-sub">{{row.created_at}}</div></template></el-table-column>
+        <el-table-column label="类型" min-width="120" align="center"><template #default="{row}">{{row.kind_text}}<span v-if="row.reason" class="muted"> · {{row.reason}}</span></template></el-table-column>
+        <el-table-column label="地点" min-width="130" align="center"><template #default="{row}">{{ row.from_location || row.to_location }}</template></el-table-column>
+        <el-table-column label="供应商" min-width="130" align="center"><template #default="{row}">{{ row.supplier_name || '–' }}</template></el-table-column>
+        <el-table-column label="品项" width="80" align="center"><template #default="{row}">{{ row.lines.length }}</template></el-table-column>
+        <el-table-column label="数量" width="90" align="center"><template #default="{row}">{{ row.total_qty }}</template></el-table-column>
+        <el-table-column label="金额" width="110" align="center"><template #default="{row}">{{ row.total_amount == null ? '–' : yuan(row.total_amount) }}</template></el-table-column>
+        <el-table-column label="制单" width="100" align="center"><template #default="{row}">{{ row.created_by_name }}</template></el-table-column>
+        <el-table-column label="状态" width="90" align="center"><template #default="{row}"><el-tag v-if="row.voided" type="info" size="small">已作废</el-tag><span v-else class="muted">正常</span></template></el-table-column>
+        <template #empty><div class="empty-state compact"><div class="es-t">近 30 天没有{{ {'': '出入库', in: '入库', out: '出库'}[recentKind] }}单</div></div></template>
+      </el-table>
+    </div>
+    <dlg-page v-if="view !== 'stockIn' || editing" v-model="dDlg" :inline="docInline" :title="docInline ? '' : docTitle" :width="doc.kind==='in' ? '1180px' : '720px'" top="4vh">
+      <div v-if="picker" class="io-head"><el-button link @click="leaveEdit">‹ 返回</el-button><span class="io-title">新建{{docTitle}}单</span></div>
       <el-form label-width="auto" inline>
-        <el-form-item v-if="doc.kind==='out' || doc.kind==='transfer'" label="调出"><el-select v-model="doc.from" style="width:170px"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
-        <el-form-item v-if="doc.kind!=='out'" :label="doc.kind==='transfer' ? '调入' : (doc.kind==='adjust' ? '盘点地点' : '入库到')"><el-select v-model="doc.to" style="width:170px"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
+        <el-form-item v-if="doc.kind==='out' || doc.kind==='transfer'" label="调出" required><el-select v-model="doc.from" placeholder="请选择出库地点" style="width:170px"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
+        <el-form-item v-if="doc.kind!=='out'" :label="doc.kind==='transfer' ? '调入' : (doc.kind==='adjust' ? '盘点地点' : '入库到')" required><el-select v-model="doc.to" :placeholder="doc.kind==='adjust' ? '请选择盘点地点' : '请选择入库地点'" style="width:170px"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
         <el-form-item v-if="doc.kind==='out'" label="出库原因"><el-select v-model="doc.reason" clearable placeholder="选填" style="width:170px"><el-option v-for="r in outReasons" :key="r" :label="r" :value="r" /></el-select></el-form-item>
         <el-form-item v-if="doc.kind==='in' || (doc.kind==='out' && doc.reason==='退供应商')" label="供应商"><el-select v-model="doc.supplier_id" clearable filterable style="width:170px"><el-option v-for="s in meta.suppliers" :key="s.id" :label="s.name" :value="s.id" /></el-select></el-form-item>
         <el-form-item v-if="doc.kind==='in' && doc.supplier_id" label="批次结算">
@@ -555,46 +627,41 @@ const Inventory = {
             <el-option value="owned" label="自购"/><el-option value="consignment" label="代销"/>
           </el-select>
         </el-form-item>
-        <el-form-item label="备注"><el-input v-model="doc.remark" style="width:170px" /></el-form-item>
+        <el-form-item label="备注"><el-input v-model="doc.remark" placeholder="选填" style="width:170px" /></el-form-item>
       </el-form>
-      <div class="toolbar" style="margin-bottom:6px">
+      <div v-if="picker" class="toolbar" style="margin-bottom:6px">
+        <el-autocomplete ref="dqInput" v-model="dq" :fetch-suggestions="suggest" highlight-first-item :trigger-on-focus="false" value-key="name" placeholder="扫码，或输入名称、编码添加" clearable style="width:360px" @select="addLine" @keyup.enter="pickEnter">
+          <template #default="{item}"><div class="io-opt"><span>{{item.name}}</span><span class="muted">{{item.unit}}<template v-if="stockAt(doc.kind === 'in' ? doc.to : doc.from, item.id) !== ''"> · 现有 {{ stockAt(doc.kind === 'in' ? doc.to : doc.from, item.id) }}</template></span></div></template>
+        </el-autocomplete>
+        <span class="grow"></span>
+        <span class="muted">已添加 {{ doc.lines.length }} 项</span>
+      </div>
+      <div v-else class="toolbar" style="margin-bottom:6px">
         <el-input ref="dqInput" v-model="dq" placeholder="搜索名称或编码，空格分隔多个词" clearable style="width:280px" @keyup.enter="dqEnter" />
         <el-checkbox v-model="dFilled">只看已填（{{ filledCount }}）</el-checkbox>
         <span class="grow"></span>
         <span class="muted">共 {{ docMatched.length }} 项</span>
       </div>
-      <el-table ref="dTable" v-loading="dLoading" :data="docShown" border size="small" max-height="420" row-key="key">
-        <el-table-column prop="name" label="库存品" />
-        <el-table-column prop="unit" label="单位" width="60" />
-        <el-table-column label="来源现有" width="90"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
-        <el-table-column :label="doc.kind==='adjust' ? '实盘数' : '数量'" width="110"><template #default="{row}"><el-input v-model="row.qty" size="small" :placeholder="doc.kind==='adjust' ? '不盘' : '不处理'" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" width="63"><template #default="{row}"><el-button link type="primary" @click="openPack(row)">换算</el-button></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="批号" width="110"><template #default="{row}"><el-input v-model="row.batch_no" size="small" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="生产日期" width="140"><template #default="{row}"><el-date-picker v-model="row.production_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:124px" placeholder="选填" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="有效期至" width="140"><template #default="{row}"><el-date-picker v-model="row.expiry_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:124px" placeholder="选填" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" width="64"><template #default="{row, $index}"><el-button link size="small" @click="splitLine(row)">+批次</el-button></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="进价（元）" width="110"><template #default="{row}"><el-input v-model="row.price" size="small" /></template></el-table-column>
-        <el-table-column v-if="doc.kind==='in'" label="金额" width="90" align="right"><template #default="{row}">{{ lineAmt(row) == null ? '' : yuan(lineAmt(row)) }}</template></el-table-column>
-        <el-table-column v-if="doc.kind==='adjust'" label="盈亏" width="80" align="right"><template #default="{row}"><span v-if="diffOf(row) != null" :style="{color: diffOf(row) < 0 ? 'var(--danger)' : (diffOf(row) > 0 ? 'var(--success, #16a34a)' : '')}">{{ diffOf(row) > 0 ? '+' : '' }}{{ diffOf(row) }}</span></template></el-table-column>
+      <el-table ref="dTable" v-loading="dLoading" :data="picker ? doc.lines : docShown" border size="small" :max-height="docInline ? undefined : 420" row-key="key" :row-class-name="({row}) => 'ln-' + row.key" :class="['doc-lines', {'io-lines': picker}]">
+        <el-table-column prop="name" label="库存品" min-width="150" />
+        <el-table-column prop="unit" label="单位" min-width="70" align="center" />
+        <el-table-column :label="doc.kind==='out' ? '来源现有' : (doc.kind==='transfer' ? '调出现有' : '当前库存')" min-width="90" align="center"><template #default="{row}">{{ stockAt(doc.kind==='in' || doc.kind==='adjust' ? doc.to : doc.from, row.id) }}</template></el-table-column>
+        <el-table-column :label="doc.kind==='adjust' ? '实盘数' : '数量'" min-width="100" align="center"><template #default="{row}"><el-input v-model="row.qty" size="small" class="qty-in" :placeholder="doc.kind==='adjust' ? '不盘' : (picker ? '' : '不处理')" /></template></el-table-column>
+        <el-table-column v-if="picker && doc.kind==='out'" label="出库后" min-width="90" align="center"><template #default="{row}"><span v-if="afterOut(row) != null" :style="afterOut(row) < 0 ? 'color:var(--danger)' : ''">{{ afterOut(row) }}</span></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="批号" min-width="110" align="center"><template #default="{row}"><el-input v-model="row.batch_no" size="small" placeholder="选填" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="生产日期" min-width="130" align="center"><template #default="{row}"><el-date-picker v-model="row.production_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:100%" placeholder="选填" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="有效期至" min-width="130" align="center"><template #default="{row}"><el-date-picker v-model="row.expiry_date" type="date" value-format="YYYY-MM-DD" size="small" style="width:100%" placeholder="选填" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="进价（元）" min-width="100" align="center"><template #default="{row}"><el-input v-model="row.price" size="small" /></template></el-table-column>
+        <el-table-column v-if="doc.kind==='in'" label="金额" min-width="96" align="center"><template #default="{row}">{{ lineAmt(row) == null ? '' : yuan(lineAmt(row)) }}</template></el-table-column>
+        <el-table-column v-if="doc.kind==='adjust'" label="盈亏" min-width="80" align="center"><template #default="{row}"><span v-if="diffOf(row) != null" :style="{color: diffOf(row) < 0 ? 'var(--danger)' : (diffOf(row) > 0 ? 'var(--success, #16a34a)' : '')}">{{ diffOf(row) > 0 ? '+' : '' }}{{ diffOf(row) }}</span></template></el-table-column>
+        <el-table-column v-if="picker" label="操作" :min-width="doc.kind==='in' ? 110 : 80" align="center" fixed="right"><template #default="{row}"><el-button v-if="doc.kind==='in'" link type="primary" size="small" title="同一库存品再加一个批次" @click="splitLine(row)">加批次</el-button><el-button link type="danger" size="small" @click="dropLine(row)">删除</el-button></template></el-table-column>
+        <template v-if="picker" #empty><div class="empty-state compact"><div class="es-t">扫码，或在上方搜索添加{{docTitle}}的商品</div></div></template>
       </el-table>
-      <el-pagination v-if="docMatched.length > dSize" v-model:current-page="dPage" :page-size="dSize" :total="docMatched.length" layout="prev, pager, next" background small style="margin-top:8px;justify-content:center" />
+      <div v-if="!picker && docMatched.length > dSize" style="display:flex;justify-content:flex-end;margin-top:12px;position:relative;z-index:1"><el-pagination v-model:current-page="dPage" :page-size="dSize" :total="docMatched.length" layout="total, prev, pager, next" background small /></div>
       <div v-if="doc.kind==='in' && docAmt" style="text-align:right;margin-top:8px">进货金额合计 <b class="money">¥{{yuan(docAmt)}}</b></div>
-      <template #footer><el-button @click="docInline ? openDoc(doc.kind) : (dDlg = false)">{{ docInline ? '清空' : '取消' }}</el-button><el-button type="primary" :loading="saving" @click="submitDoc">提交</el-button></template>
+      <template #footer><el-button @click="picker ? leaveEdit() : (docInline ? openDoc(doc.kind) : (dDlg = false))">{{ picker ? '取消' : (docInline ? '清空' : '取消') }}</el-button><el-tooltip :disabled="!submitBlock" :content="submitBlock" placement="top"><span style="margin-left:8px"><el-button type="primary" :loading="saving" :disabled="!!submitBlock" @click="submitDoc">提交</el-button></span></el-tooltip></template>
     </dlg-page>
-    <dlg-page v-model="rqDlg" :inline="view === 'requests'" title="门店要货申请" width="960px" top="5vh">
-      <div class="toolbar">
-        <el-radio-group v-model="rq.status" @change="loadReqs"><el-radio-button value="pending">待处理</el-radio-button><el-radio-button value="done">已调拨</el-radio-button><el-radio-button value="rejected">已驳回</el-radio-button><el-radio-button value="">全部</el-radio-button></el-radio-group>
-        <span class="grow"></span><el-button v-if="view === 'requests'" type="primary" @click="openDoc('transfer')">新建调拨单</el-button></div>
-      <el-table :data="reqs" :max-height="view === 'requests' ? undefined : 540">
-        <el-table-column label="要货单" min-width="180"><template #default="{row}"><div class="c-main">{{row.store_name}}</div><div class="c-sub">{{row.no}} · {{row.created_at}} · {{row.created_by_name}}</div></template></el-table-column>
-        <el-table-column label="要什么" min-width="260"><template #default="{row}">{{ row.lines.filter(l => +l.qty > 0).map(l => l.name + '×' + l.qty).join('、') }}<div v-if="row.remark" class="muted">备注：{{row.remark}}</div></template></el-table-column>
-        <el-table-column label="状态" width="200"><template #default="{row}">
-          <el-tag :type="{pending: 'warning', done: 'success', rejected: 'danger', cancelled: 'info'}[row.status]" size="small">{{row.status_text}}</el-tag>
-          <div v-if="row.transfer_doc_no" class="muted">{{row.transfer_doc_no}}</div><div v-if="row.handle_note" class="muted">{{row.handle_note}}</div></template></el-table-column>
-        <el-table-column width="130" align="right"><template #default="{row}"><template v-if="row.status === 'pending'">
-          <el-button link type="primary" @click="openFulfill(row)">处理</el-button><el-button link type="danger" @click="rejectReq(row)">驳回</el-button></template></template></el-table-column>
-      </el-table>
-    </dlg-page>
+    <div v-if="view === 'requests'" class="panel"><req-board :reqs="reqs" :stores="meta.stores" :focus="jump" :fulfill="openFulfill" :reject="rejectReq" @reload="loadReqs" @transfer="openDoc('transfer')" /></div>
     <el-dialog v-model="ffDlg" :title="'处理要货单：' + (ff.req ? ff.req.store_name : '')" width="680px" top="6vh">
       <el-form inline><el-form-item label="从"><el-select v-model="ff.from" style="width:160px" @change="fetchBal(ff.from)"><el-option v-for="l in locations.filter(l => l.kind === 'warehouse')" :key="l.id" :label="l.name" :value="l.id" /></el-select></el-form-item>
         <el-form-item label="备注"><el-input v-model="ff.note" placeholder="选填，门店能看到" style="width:260px" /></el-form-item></el-form>
@@ -605,16 +672,6 @@ const Inventory = {
         <el-table-column label="实发" width="120"><template #default="{row}"><el-input v-model="row.qty" size="small" /></template></el-table-column>
       </el-table>
       <template #footer><el-button @click="ffDlg=false">取消</el-button><el-button type="primary" :loading="saving" @click="submitFulfill">确认调拨</el-button></template>
-    </el-dialog>
-    <el-dialog v-model="pack.open" title="包装数量换算" width="450px" append-to-body>
-      <template v-if="pack.row">
-        <p>{{pack.row.name}} · 基本单位 {{pack.row.unit}}，无此包装层级填 1。进价仍按基本单位填写。</p>
-        <el-form label-width="130px">
-          <el-form-item v-for="(label,i) in pack.labels" :key="label" :label="label"><el-input v-model="pack.values[i]" :placeholder="label" inputmode="decimal"/></el-form-item>
-        </el-form>
-        <b>换算结果 {{packed ?? '请检查输入'}} {{pack.row.unit}}</b>
-      </template>
-      <template #footer><el-button @click="pack.open=false">取消</el-button><el-button type="primary" :disabled="!packed" @click="pack.row.qty=String(packed);pack.open=false">填入数量</el-button></template>
     </el-dialog>
     <el-dialog v-model="trace.open" :title="'批号追溯 · '+trace.no" width="85%" append-to-body>
       <el-button @click="downloadTrace">导出流水</el-button>
@@ -635,8 +692,8 @@ const Inventory = {
         <el-checkbox v-model="bq.onlyNear">只看 {{expiryDays}} 天内到期</el-checkbox>
       </div>
       <el-table :data="bq.onlyNear ? batches.filter(b => nearExp(b.expiry_date)) : batches" :max-height="view === 'batches' ? undefined : 520">
-        <el-table-column prop="location_name" label="仓库 / 门店" width="140" />
-        <el-table-column prop="name" label="库存品" min-width="150" />
+        <el-table-column prop="location_name" label="仓库 / 门店" width="130" fixed="left" />
+        <el-table-column prop="name" label="库存品" min-width="170" fixed="left" />
         <el-table-column label="实际供应商 / 结算" min-width="160"><template #default="{row}">
           {{meta.suppliers.find(s=>s.id===row.supplier_id)?.name || '未指定'}} · {{({owned:'自购',consignment:'代销'})[row.supply_mode] || '月结设置'}}
         </template></el-table-column>
@@ -645,7 +702,7 @@ const Inventory = {
         <el-table-column label="有效期至" width="170"><template #default="{row}">{{row.expiry_date || '—'}}
           <el-tag v-if="nearExp(row.expiry_date)" :type="row.expired ? 'danger' : 'warning'" size="small" style="margin-left:4px">{{ expText(row.expiry_date) }}</el-tag></template></el-table-column>
         <el-table-column label="剩余" width="90" align="right"><template #default="{row}"><b>{{row.qty}}</b> {{row.unit}}</template></el-table-column>
-        <el-table-column label="过期处理" width="190"><template #default="{row}"><template v-if="row.expired">
+        <el-table-column label="过期处理" min-width="190" fixed="right"><template #default="{row}"><template v-if="row.expired">
           <el-button link type="danger" @click="writeOff(row)">从库存扣除</el-button>
           <el-button link type="primary" @click="openRedate(row)">换新日期</el-button></template></template></el-table-column>
       </el-table>
@@ -664,7 +721,7 @@ const Inventory = {
         <el-select v-model="lq.location_id" placeholder="全部地点" clearable style="width:140px" @change="loadDocs"><el-option v-for="l in locations" :key="l.id" :label="l.name" :value="l.id" /></el-select>
         <el-date-picker v-model="lq.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" style="width:240px" @change="loadDocs" />
         <el-input v-model="lq.keyword" placeholder="单号 / 备注" clearable style="width:150px" @keyup.enter="loadDocs" @clear="loadDocs" />
-        <el-button @click="loadDocs">查询</el-button><el-button @click="expDocs">导出</el-button>
+        <el-button type="primary" @click="loadDocs">查询</el-button><el-button @click="lq.kind = ''; lq.location_id = null; lq.range = [daysAgo(30), today()]; lq.keyword = ''; loadDocs()">重置</el-button><el-button @click="expDocs">导出</el-button>
       </div>
       <el-table :data="docs" :max-height="view === 'docs' ? undefined : 560" :row-class-name="({row}) => row.voided ? 'row-void' : ''">
         <el-table-column type="expand"><template #default="{row}">
@@ -706,7 +763,10 @@ const Inventory = {
   setup(props) {
     const locations = ref([]), loc = ref(null), range = ref([today(), today()]), kw = ref(''), rows = ref([]);
     const cols = [['opening', '期初'], ['in', '入库'], ['out', '出库'], ['transfer_in', '调入'], ['transfer_out', '调出'], ['sale', '销售'], ['sale_return', '退货回补'], ['exchange_out', '换货出库'], ['exchange_in', '换货入库'], ['adjust', '盘点'], ['closing', '结余']];
-    const dDlg = ref(false), saving = ref(false), doc = reactive({ kind: 'in', from: null, to: null, remark: '', reason: '', supplier_id: null, lines: [], rid: '' });
+    // 一进页面就按当前菜单定好单据类型：从“入库 / 出库”切到“盘点”时不会先闪一下入库表单
+    const kind0 = props.view === 'stockCount' ? 'adjust' : (() => { try { return props.view === 'stockIn' && sessionStorage.getItem('stockKind') === 'out' ? 'out' : 'in'; } catch (e) { return 'in'; } })();
+    const dDlg = ref(false), saving = ref(false), doc = reactive({ kind: kind0, from: null, to: null, remark: '', reason: '', supplier_id: null, lines: [], rid: '' });
+    const loaded = ref(false), locLoaded = ref(false);
     const outReasons = ['领用', '报损', '退供应商', '其他'], kindText = { in: '入库', out: '出库', transfer: '调拨', adjust: '盘点' };
     const lineAmt = (r) => { const q = parseFloat(r.qty), p = money(r.price); return q > 0 && p !== null ? Math.round(q * p) : null; };
     const docAmt = computed(() => doc.kind === 'in' ? doc.lines.reduce((a, r) => a + (lineAmt(r) || 0), 0) : 0);
@@ -716,14 +776,6 @@ const Inventory = {
     const daysTo = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
     const nearExp = (d) => !!d && daysTo(d) <= expiryDays.value;
     const expText = (d) => { const n = daysTo(d); return n < 0 ? '已过期 ' + (-n) + ' 天' : (n === 0 ? '今天到期' : n + ' 天后到期'); };
-    const pack = reactive({open:false,row:null,values:[],labels:['箱数','每箱盒数','每盒包数','每包基本单位数','散装基本单位数']});
-    const openPack = row => Object.assign(pack, {row,open:true,values:['1','1','1','1','0']});
-    const packed = computed(() => {
-      if (pack.values.length !== 5 || !pack.values.every((v,i)=> (i===4 ? /^\d+(\.\d{1,3})?$/ : /^\d+$/).test(v))) return null;
-      const [a,b,c,d,e]=pack.values.map(Number);
-      const n=a*b*c*d*1000+Math.round(e*1000);
-      return b && c && d && Number.isSafeInteger(n) ? n/1000 : null;
-    });
     const trace = reactive({open:false,busy:false,input:'',no:'',balances:[],moves:[]});
     const lookupBatch = async () => {
       if (!trace.input || trace.busy) return;
@@ -753,7 +805,7 @@ const Inventory = {
     };
     const splitLine = (r) => { const i = doc.lines.indexOf(r); doc.lines.splice(i + 1, 0, { ...r, key: r.key + '-' + (++lineSeq), qty: '', batch_no: '', production_date: null, expiry_date: null, split: true }); };
     // 单据弹窗只渲染一页（每行有输入框和日期框，800 多行一次全渲染会卡几十秒）；搜索、只看已填在全部行上筛选
-    const dq = ref(''), dFilled = ref(false), dPage = ref(1), dSize = 50, dLoading = ref(false), dTable = ref(null), dqInput = ref(null);
+    const dq = ref(''), dFilled = ref(false), dPage = ref(1), dSize = 50, dLoading = ref(props.view === 'stockIn' || props.view === 'stockCount'), dTable = ref(null), dqInput = ref(null);
     let lineSeq = 0;
     const filledOf = (l) => !blank(l.qty) || !blank(l.batch_no) || !!l.production_date || !!l.expiry_date;
     const filledCount = computed(() => doc.lines.filter(filledOf).length);
@@ -766,9 +818,10 @@ const Inventory = {
     watch(dPage, () => { const el = dTable.value && dTable.value.$el.querySelector('.el-scrollbar__wrap'); if (el) el.scrollTop = 0; });
     // 搜索框回车（包括扫码枪）：只剩一项时直接跳到它的数量框
     const dqEnter = () => { if (docMatched.value.length !== 1) return; Vue.nextTick(() => { const i = dTable.value && dTable.value.$el.querySelector('.el-table__body tr input'); if (i) i.focus(); }); };
-    const reqPending = ref(0), rqDlg = ref(false), reqs = ref([]), rq = reactive({ status: 'pending' }), ffDlg = ref(false), ff = reactive({ req: null, from: null, note: '', lines: [], rid: '' });
+    const reqPending = ref(0), rqDlg = ref(false), reqs = ref([]), rq = reactive({ status: '' }), ffDlg = ref(false), ff = reactive({ req: null, from: null, note: '', lines: [], rid: '' });
     const countReqs = async () => { try { reqPending.value = (await api.get('/api/requisitions', { status: 'pending', size: 1 })).total; } catch (e) {} };
-    const loadReqs = async () => { try { reqs.value = (await api.get('/api/requisitions', { status: rq.status, size: 200 })).items; } catch (e) { err(e); } countReqs(); };
+    const loadReqs = async () => { try { reqs.value = (await api.get('/api/requisitions', { status: rq.status, size: 200 })).items; } catch (e) { err(e); } countReqs();
+      window.dispatchEvent(new Event('admin:counts')); };  // 顶栏消息和侧栏角标跟着刷新
     const openReqs = () => { rqDlg.value = true; loadReqs(); };
     const openFulfill = (row) => {
       const wh = locations.value.find(l => l.kind === 'warehouse');
@@ -816,18 +869,26 @@ const Inventory = {
     const voiding = ref(false);
     const balances = reactive({});
     const mDlg = ref(false), moves = ref([]), mTitle = ref('');
-    const loadLocs = async () => { locations.value = await api.get('/api/locations'); if (!loc.value && locations.value.length) loc.value = locations.value[0].id; };
+    const loadLocs = async () => { try { locations.value = await api.get('/api/locations'); } finally { locLoaded.value = true; } if (!loc.value && locations.value.length) loc.value = locations.value[0].id; };
     const load = async () => {
-      if (!loc.value) return;
+      if (!loc.value) { loaded.value = true; return; }
       try { rows.value = (await api.get('/api/stock-ledger', { location_id: loc.value, begin: (range.value || [])[0], end: (range.value || [])[1] }))
-        .map(r => ({ ...r, search: (r.name + ' ' + (r.code || '')).toLowerCase() })); } catch (e) { err(e); }
+        .map(r => ({ ...r, search: (r.name + ' ' + (r.code || '')).toLowerCase() })); } catch (e) { err(e); } finally { loaded.value = true; }
     };
+    // 提交按钮：没选地点、一项数量都没填时不能点（盘点允许填 0）
+    const submitBlock = computed(() => {
+      const needFrom = doc.kind === 'out' || doc.kind === 'transfer', needTo = doc.kind !== 'out';
+      if ((needFrom && !doc.from) || (needTo && !doc.to)) return '请先选择地点';
+      const has = doc.lines.some(l => !blank(l.qty) && (doc.kind === 'adjust' || parseFloat(l.qty) > 0));
+      return has ? '' : (doc.kind === 'adjust' ? '请至少填一项实盘数' : '请至少填一项大于 0 的数量');
+    });
     const fmtN = (v) => +(+v || 0).toFixed(3);
     const sumOf = (k) => shownRows.value.reduce((a, r) => a + (+r[k] || 0), 0);
     const lowCount = computed(() => rows.value.filter(r => r.current <= 0).length);
-    const onlyLow = ref(false);
+    const onlyLow = ref(false), lim = ref(PAGE);
     const alertCount = computed(() => rows.value.filter(r => r.low).length);
     // 搜索在本地即时筛选，不用再点查询
+    watch([kw, onlyLow, rows], () => { lim.value = PAGE; });
     const shownRows = computed(() => {
       const words = kw.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       return rows.value.filter(r => (!onlyLow.value || r.low) && words.every(w => r.search.includes(w)));
@@ -835,9 +896,20 @@ const Inventory = {
     // 合计行：各列数量相加（不同单位相加只用于核对，和表格里点出来的流水对得上即可）
     const summary = ({ columns }) => columns.map((c, i) => {
       if (i === 0) return '合计';
-      const key = i <= cols.length ? cols[i - 1][0] : 'current';
-      return fmtN(sumOf(key)) || '–';
+      const key = lcols[i - 1][0];
+      return fmtN(ledgerShown.value.reduce((a, r) => a + lval(r, key), 0)) || '–';
     });
+    // 库存台账：相关列合并成净额，只列期间有变动的库存品
+    const lcols = [['opening', '期初'], ['in', '入库'], ['out', '出库'], ['transfer', '调拨', 1], ['sale', '销售'], ['exchange', '换货', 1], ['adjust', '盘点', 1], ['closing', '结余']];
+    const lval = (r, k) => {
+      const n = (x) => +r[x] || 0;
+      if (k === 'transfer') return +(n('transfer_in') - n('transfer_out')).toFixed(3);
+      if (k === 'sale') return +(n('sale') - n('sale_return')).toFixed(3);
+      if (k === 'exchange') return +(n('exchange_in') - n('exchange_out')).toFixed(3);
+      return n(k);
+    };
+    const moved = (r) => cols.some(c => c[0] !== 'opening' && c[0] !== 'closing' && +r[c[0]]);
+    const ledgerShown = computed(() => shownRows.value.filter(moved));
     const docTitle = computed(() => ({ in: '入库', out: '出库', transfer: '调拨（仓库 → 门店）', adjust: '盘点' }[doc.kind]));
     const stockAt = (lid, sid) => { const m = balances[lid]; if (!m) return ''; return m.get(sid) ?? 0; };
     const fetchBal = async (lid) => { if (lid && !balances[lid]) balances[lid] = Vue.markRaw(new Map((await api.get('/api/stock', { location_id: lid })).map(x => [x.stock_item_id, x.qty]))); };
@@ -855,9 +927,11 @@ const Inventory = {
       Vue.nextTick(() => dqInput.value && dqInput.value.focus());
       let all = props.meta.stockItems;
       try { all = await api.get('/api/stock-items'); } catch (e) {}
-      doc.lines = [...all.filter(i => i.active), ...all.filter(i => !i.active)]
+      const items = [...all.filter(i => i.active), ...all.filter(i => !i.active)]
         .map(i => ({ key: String(i.id), id: i.id, name: i.name + (i.active ? '' : '（已停用）'), unit: i.unit, search: (i.name + ' ' + (i.code || '')).toLowerCase(),
-          qty: '', price: i.cost == null ? '' : yuan(i.cost), batch_no: '', production_date: null, expiry_date: null }));
+          code: (i.code || '').toLowerCase(), qty: '', price: i.cost == null ? '' : yuan(i.cost), batch_no: '', production_date: null, expiry_date: null }));
+      // 入库 / 出库页：先空着，扫码或搜索把商品加进来；盘点、调拨仍列出全部库存品
+      if (picker.value) { catalog = items; doc.lines = []; } else doc.lines = items;
       dLoading.value = false;
     };
     const submitDoc = async () => {
@@ -881,7 +955,8 @@ const Inventory = {
           to_location_id: doc.kind === 'out' ? null : doc.to, supplier_id: doc.kind === 'in' || doc.reason === '退供应商' ? doc.supplier_id : null,
           reason: doc.kind === 'out' ? (doc.reason || '') : '', remark: doc.remark, request_id: doc.rid, lines });
         ok('已提交');
-        if (docInline.value) openDoc(doc.kind); else { dDlg.value = false; load(); }
+        if (picker.value) { editing.value = false; loadRecent(); }
+        else if (docInline.value) openDoc(doc.kind); else { dDlg.value = false; load(); }
       } catch (e) { err(e); } finally { saving.value = false; }
     };
     const showMoves = async (row) => {
@@ -889,23 +964,63 @@ const Inventory = {
       try { moves.value = await api.get('/api/stock-moves', { location_id: loc.value, stock_item_id: row.stock_item_id, begin: range.value[0], end: range.value[1] }); mDlg.value = true; } catch (e) { err(e); }
     };
     const newWarehouse = async () => {
-      let name; try { ({ value: name } = await ElMessageBox.prompt('仓库名称', '新增仓库')); } catch (e) { return; }
+      let name; try { ({ value: name } = await ElMessageBox.prompt('<span class="req-star">*</span>仓库名称', '新增仓库',
+        { dangerouslyUseHTMLString: true, inputPlaceholder: '如：二号仓库', inputValidator: v => !blank(v) || '请填写仓库名称' })); } catch (e) { return; }
       try { await api.post('/api/warehouses', { name }); ok(); loadLocs(); } catch (e) { err(e); }
     };
     const docInline = computed(() => props.view === 'stockIn' || props.view === 'stockCount');
+    // 入库 / 出库：页面先列最近的单据，点“新建入库 / 新建出库”进单独的开单页面
+    const picker = computed(() => props.view === 'stockIn');
+    const editing = ref(false);
+    let catalog = [];
+    const recent = ref([]), recentKind = ref(''), recentLoading = ref(false);
+    const recentShown = computed(() => recent.value.filter(d => recentKind.value ? d.kind === recentKind.value : (d.kind === 'in' || d.kind === 'out')));
+    const loadRecent = async () => { recentLoading.value = true; try { recent.value = await api.get('/api/stock-docs', { begin: daysAgo(30), end: today() }); } catch (e) { err(e); } finally { recentLoading.value = false; } };
+    const startEdit = (kind) => { editing.value = true; openDoc(kind); };
+    const leaveEdit = async () => {
+      if (doc.lines.length) { try { await ElMessageBox.confirm('已添加的 ' + doc.lines.length + ' 项不会保存，确定返回吗？', '返回', { type: 'warning', confirmButtonText: '返回', cancelButtonText: '继续填写' }); } catch (e) { return; } }
+      editing.value = false; doc.lines = []; loadRecent();
+    };
+    const matchItems = (q) => { const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean); return words.length ? catalog.filter(i => words.every(w => i.search.includes(w))) : []; };
+    const suggest = (q, cb) => cb(matchItems(q || '').slice(0, 30));
+    const focusQty = (key) => Vue.nextTick(() => { const i = dTable.value && dTable.value.$el.querySelector('.ln-' + CSS.escape(key) + ' .qty-in input'); if (i) { i.focus(); i.select(); } });
+    const addLine = (item) => {
+      dq.value = '';
+      const had = doc.lines.find(l => l.id === item.id);
+      if (had) { focusQty(had.key); return; }
+      const line = { ...item, key: item.key + '-' + (++lineSeq) };
+      doc.lines.push(line); focusQty(line.key);
+    };
+    // 回车（含扫码枪）：编码完全一致或只匹配一项时直接加入；都没有再按商品条码查绑定的库存品
+    const pickEnter = async () => {
+      const q = (dq.value || '').trim(); if (!q) return;
+      const exact = catalog.filter(i => i.code && i.code === q.toLowerCase()), hits = matchItems(q);
+      if (exact.length === 1) return addLine(exact[0]);
+      if (hits.length === 1) return addLine(hits[0]);
+      if (hits.length) return;
+      try {
+        const r = await api.get('/api/products/by-barcode/' + encodeURIComponent(q));
+        const ids = [...new Set(r.matches.map(m => (m.product.skus.find(x => x.id === m.sku_id) || {}).stock_item_id).filter(Boolean))];
+        const found = catalog.filter(i => ids.includes(i.id));
+        if (found.length === 1) return addLine(found[0]);
+        ElMessage.warning(found.length ? '这个条码对应多个库存品，请输入名称选择' : '条码 ' + q + ' 没有绑定库存品');
+      } catch (e) { ElMessage.warning('没有找到 ' + q); }
+    };
+    const dropLine = (r) => { doc.lines.splice(doc.lines.indexOf(r), 1); };
+    const afterOut = (r) => { const s = stockAt(doc.from, r.id), q = parseFloat(r.qty); return s === '' || !(q > 0) ? null : +(s - q).toFixed(3); };
     onMounted(async () => {
       try { await loadLocs(); } catch (e) { err(e); }
       countReqs();
       if (props.view === 'inventory') load();
-      else if (props.view === 'stockIn') { let k = 'in'; try { if (sessionStorage.getItem('stockKind') === 'out') k = 'out'; } catch (e) {} openDoc(k); }
+      else if (props.view === 'stockIn') { let k = ''; try { k = sessionStorage.getItem('stockKind'); } catch (e) {} if (k === 'in' || k === 'out') startEdit(k); else { dLoading.value = false; loadRecent(); } }
       else if (props.view === 'stockCount') openDoc('adjust');
       else if (props.view === 'requests') openReqs();
       else if (props.view === 'batches') openBatches();
       else if (props.view === 'docs') { let k = ''; try { k = sessionStorage.getItem('stockKind'); } catch (e) {} if (k === 'docs') { docTab.value = 'docs'; openDocs(); } else openLedger(); }
       try { sessionStorage.removeItem('stockKind'); } catch (e) {}
     });
-    return { writeOff, redate, openRedate, saveRedate, pack, packed, openPack, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
-      docTab, openLedger, docInline, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
+    return { jump, writeOff, redate, openRedate, saveRedate, trace, lookupBatch, downloadTrace, reqPending, rqDlg, reqs, rq, ffDlg, ff, loadReqs, openReqs, openFulfill, submitFulfill, rejectReq, fetchBal, expiryDays, bDlg, batches, bq, nearExp, expText, loadBatches, openBatches, splitLine, outReasons, kindText, lineAmt, docAmt, diffOf, lDlg, docs, lq, loadDocs, openDocs, expDocs, expLedger, voidDoc, yuan,
+      docTab, openLedger, docInline, lcols, lval, ledgerShown, picker, editing, recentKind, recentLoading, recentShown, startEdit, leaveEdit, suggest, addLine, pickEnter, dropLine, afterOut, loaded, locLoaded, submitBlock, lim, PAGE, locations, loc, range, kw, rows, cols, load, summary, fmtN, sumOf, lowCount, onlyLow, alertCount, shownRows, dDlg, saving, doc, docTitle, openDoc, submitDoc, stockAt, dq, dFilled, dPage, dSize, dLoading, dTable, dqInput, filledCount, docMatched, docShown, dqEnter, mDlg, moves, mTitle, showMoves, newWarehouse };
   },
 };
 
@@ -924,6 +1039,7 @@ const OrderDetail = {
       <el-descriptions-item label="商品金额">¥{{yuan(order.original_amount)}}</el-descriptions-item>
       <el-descriptions-item label="优惠">¥{{yuan(order.discount_amount)}}<span v-if="order.discount_rate">（{{order.discount_rate/10}} 折）</span></el-descriptions-item>
       <el-descriptions-item label="应收 / 已退">¥{{yuan(order.payable_amount)}} / ¥{{yuan(order.refunded_amount)}}</el-descriptions-item>
+      <el-descriptions-item label="经办人" :span="3"><span v-if="order.handler_name">{{order.handler_name}}<span class="muted" style="margin-left:8px">{{order.handler_at}} 选定</span></span><span v-else-if="order.handler_pending" style="color:var(--danger)">未选</span><span v-else>—</span></el-descriptions-item>
       <el-descriptions-item v-if="order.remark" label="备注" :span="3">{{order.remark}}</el-descriptions-item>
     </el-descriptions>
     <el-table :data="order.items" border size="small" style="margin-top:10px">
@@ -961,39 +1077,42 @@ const Orders = {
       <el-select v-model="q.store_id" placeholder="全部门店" clearable style="width:150px" @change="load(1)"><el-option v-for="s in meta.stores" :key="s.id" :label="s.name" :value="s.id" /></el-select>
       <el-select v-model="q.source" placeholder="全部来源" clearable style="width:120px" @change="load(1)"><el-option label="门店收银" value="pos" /><el-option label="扫码点单" value="online" /></el-select>
       <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width:250px" @change="load(1)" />
-      <el-input v-model="q.keyword" placeholder="单号 / 床号 / 电话" clearable style="width:180px" @keyup.enter="load(1)" @clear="load(1)" />
-      <el-button @click="load(1)">查询</el-button>
+      <el-input v-model="q.keyword" placeholder="单号 / 床号 / 电话 / 经办人" clearable style="width:220px" @keyup.enter="load(1)" @clear="load(1)" />
+      <el-button type="primary" @click="load(1)">查询</el-button>
+      <el-button @click="reset">重置</el-button>
       <span class="grow"></span>
-      <span class="muted">共 {{total}} 单，应收合计 <b class="money" style="color:var(--text)">¥{{yuan(sumPayable)}}</b></span>
+      <span class="muted sum-line">共 <b style="color:var(--text)">{{total}}</b> 单<span class="sep"></span>应收合计 <b class="money" style="color:var(--text)">¥{{yuan(sumPayable)}}</b></span>
     </div>
     <el-table :data="rows" @row-click="open" row-class-name="clickable">
-      <el-table-column label="订单" min-width="210"><template #default="{row}">
+      <el-table-column label="订单" min-width="190"><template #default="{row}">
         <div class="c-main mono">{{row.no}}</div><div class="c-sub">{{row.created_at.slice(5, 16)}} · {{row.store_name}}</div></template></el-table-column>
-      <el-table-column label="来源" min-width="150"><template #default="{row}">
+      <el-table-column label="来源" min-width="120"><template #default="{row}">
         <el-tag :type="row.source === 'online' ? 'primary' : 'info'" size="small">{{row.source === 'online' ? '扫码点单' : '门店收银'}}</el-tag>
         <div class="c-sub" v-if="row.area_name">{{row.area_name}} {{row.location_note}}</div></template></el-table-column>
-      <el-table-column label="商品" min-width="240"><template #default="{row}">
+      <el-table-column label="商品" min-width="200"><template #default="{row}">
         <div class="c-main ellipsis" :title="goods(row)">{{goods(row)}}</div><div class="c-sub">共 {{row.item_count}} 件</div></template></el-table-column>
-      <el-table-column label="应收" width="130" align="right"><template #default="{row}">
+      <el-table-column label="应收" width="130" align="right" class-name="col-money"><template #default="{row}">
         <div class="c-main money">¥{{yuan(row.payable_amount)}}</div>
         <div class="c-sub" v-if="row.refunded_amount" style="color:var(--danger)">退 ¥{{yuan(row.refunded_amount)}}</div>
         <div class="c-sub" v-else-if="row.discount_amount">优惠 ¥{{yuan(row.discount_amount)}}</div></template></el-table-column>
-      <el-table-column label="状态" width="170"><template #default="{row}">
+      <el-table-column label="状态" width="150"><template #default="{row}">
         <el-tag :type="statusType(row)" size="small">{{row.status_text}}</el-tag>
         <el-tag v-if="row.status !== 'cancelled'" :type="payType(row)" size="small" effect="plain" style="margin-left:4px">{{row.pay_status_text}}</el-tag></template></el-table-column>
-      <el-table-column width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">详情 ›</span></template></el-table-column>
+      <el-table-column label="经办人" width="90"><template #default="{row}">
+        <span v-if="row.handler_name">{{row.handler_name}}</span><span v-else-if="row.handler_pending" style="color:var(--warn)">未选</span><span v-else class="muted">—</span></template></el-table-column>
+      <el-table-column label="操作" width="70" align="right"><template #default><span class="muted" style="white-space:nowrap">详情 ›</span></template></el-table-column>
     </el-table>
-    <el-pagination style="margin-top:14px;justify-content:flex-end" layout="prev, pager, next" :total="total" :page-size="50" :current-page="page" @current-change="load" hide-on-single-page />
+    <div v-if="total" class="pager"><el-pagination layout="total, prev, pager, next" :total="total" :page-size="50" :current-page="page" @current-change="load" hide-on-single-page /></div>
     <el-drawer v-model="drawer" title="订单详情" size="720px"><order-detail :order="cur" /></el-drawer>
   </div>`,
   setup() {
     const q = reactive({ store_id: null, source: null, keyword: '' }), range = ref([]), rows = ref([]), total = ref(0), page = ref(1);
     const drawer = ref(false), cur = ref(null), tab = ref('all'), counts = ref({}), sumPayable = ref(0);
-    const tabs = [['all', '全部', ''], ['pending', '待接单', 'red'], ['unpaid', '待收款', 'amber'], ['completed', '已完成', ''], ['refund', '有退款', ''], ['cancelled', '已取消', '']];
-    const filters = { all: {}, pending: { status: 'pending' }, unpaid: { status: 'accepted', pay_status: 'unpaid' }, completed: { status: 'completed' },
+    const tabs = [['all', '全部', ''], ['pending', '待接单', 'amber'], ['unpaid', '待收款', 'amber'], ['completed', '已完成', ''], ['no_handler', '未选经办人', 'amber'], ['refund', '有退款', ''], ['cancelled', '已取消', '']];
+    const filters = { all: {}, pending: { status: 'pending' }, unpaid: { status: 'accepted', pay_status: 'unpaid' }, completed: { status: 'completed' }, no_handler: { handler: 'none' },
       refund: { pay_status: 'partial_refunded,refunded' }, cancelled: { status: 'cancelled' } };
     const goods = (row) => row.items.map(i => i.product_name + (i.sku_name !== '默认' ? '（' + i.sku_name + '）' : '') + ' ×' + i.qty).join('，');
-    const statusType = (r) => ({ pending: 'danger', accepted: 'warning', completed: 'success', cancelled: 'info' }[r.status]);
+    const statusType = (r) => ({ pending: 'warning', accepted: 'primary', completed: 'success', cancelled: 'info' }[r.status]);
     const payType = (r) => ({ unpaid: 'warning', paid: 'success', partial_refunded: 'danger', refunded: 'danger' }[r.pay_status]);
     const load = async (p) => {
       page.value = p || 1;
@@ -1003,18 +1122,24 @@ const Orders = {
       } catch (e) { err(e); }
     };
     const open = async (row) => { try { cur.value = await api.get('/api/orders/' + row.id); drawer.value = true; } catch (e) { err(e); } };
-    onMounted(() => load(1));
-    return { q, range, rows, total, page, load, open, drawer, cur, tab, tabs, counts, sumPayable, goods, statusType, payType, yuan };
+    const reset = () => { q.store_id = null; q.source = null; q.keyword = ''; range.value = []; load(1); };
+    // 顶栏搜索选了订单：按单号查出来并打开详情
+    const openJump = async () => { if (jump.kind !== 'order' || !jump.no) return; const no = jump.no; jump.no = '';
+      tab.value = 'all'; range.value = []; q.store_id = null; q.source = null; q.keyword = no; await load(1);
+      const row = rows.value.find(r => r.no === no) || rows.value[0]; if (row) open(row); };
+    watch(() => jump.n, openJump);
+    onMounted(() => (jump.kind === 'order' && jump.no ? openJump() : load(1)));
+    return { q, range, rows, total, page, load, open, reset, drawer, cur, tab, tabs, counts, sumPayable, goods, statusType, payType, yuan };
   },
 };
 
 // ---------------- 图表（纯 HTML/SVG，不引第三方库） ----------------
 const PAY_COLORS = { wechat: '#07C160', alipay: '#1677FF', cash: '#E8A33D', other: '#AEAEB2' };  // 微信、支付宝用各自品牌色
-const CHART_COLORS = ['#0A7F79', '#34C759', '#FF8D28', '#00C0E8', '#8E8E93', '#6155F5'];
+const CHART_COLORS = ['#0285FF', '#34C759', '#FF8D28', '#00C0E8', '#8E8E93', '#6155F5'];
 const niceMax = (v) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; };
 // 柱状图：items = [{ label, value, tip }]；悬停显示数值，最高的一根和悬停的一根用主色
 const BarChart = {
-  props: { items: Array, fmt: { type: Function, default: (v) => v }, height: { type: Number, default: 200 }, labels: Boolean },
+  props: { items: Array, fmt: { type: Function, default: (v) => v }, height: { type: Number, default: 200 }, labels: Boolean, unit: { type: String, default: '' } },
   template: `
   <div class="bar-chart" :style="{height: height + 'px'}">
     <div class="axis"><div v-for="t in ticks" :key="t" class="tick"><span>{{short(t)}}</span></div></div>
@@ -1023,13 +1148,13 @@ const BarChart = {
         <div class="bar" :class="{on: i === hover || (hover < 0 && i === top)}" :style="{height: pct(it) + '%'}"></div>
         <div v-if="labels && it.value > 0 && i !== hover" class="bar-val" :style="{bottom: 'calc(' + pct(it) + '% + 4px)'}">{{short(it.value)}}</div>
         <div v-if="i === hover" class="bar-tip" :class="{left: i > items.length * .7}" :style="{bottom: 'calc(' + pct(it) + '% + 6px)'}"><b>{{fmt(it.value)}}</b><span>{{it.tip || it.label}}</span></div>
-        <div class="bar-x" v-if="showLabel(i)">{{it.label}}</div>
+        <div class="bar-x" v-if="showLabel(i)">{{it.label}}{{unit}}</div>
       </div>
     </div>
   </div>`,
   setup(props) {
     const hover = ref(-1);
-    const max = computed(() => niceMax(Math.max(0, ...props.items.map(i => i.value))));
+    const max = computed(() => { const m = Math.max(0, ...props.items.map(i => i.value)); return m > 0 ? niceMax(m) : 2; });
     const ticks = computed(() => [max.value, max.value / 2, 0]);
     const top = computed(() => { let k = -1, v = 0; props.items.forEach((it, i) => { if (it.value > v) { v = it.value; k = i; } }); return k; });
     const step = computed(() => Math.ceil(props.items.length / 10));
@@ -1068,27 +1193,30 @@ const DonutChart = {
 };
 // 折线面积图：items = [{ label, value, tip }]；悬停显示数值
 const LineChart = {
-  props: { items: Array, fmt: { type: Function, default: (v) => v }, height: { type: Number, default: 230 } },
+  props: { items: Array, fmt: { type: Function, default: (v) => v }, height: { type: Number, default: 230 }, prefix: { type: String, default: '' }, suffix: { type: String, default: '' } },
   template: `
   <div class="line-chart" @mouseleave="hover = -1">
     <svg :viewBox="'0 0 640 ' + height" role="img" aria-label="走势图" @mousemove="move">
-      <defs><linearGradient id="lc-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0A7F79" stop-opacity=".16" /><stop offset="1" stop-color="#0A7F79" stop-opacity="0" /></linearGradient></defs>
+      <defs><linearGradient id="lc-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0285FF" stop-opacity=".16" /><stop offset="1" stop-color="#0285FF" stop-opacity="0" /></linearGradient></defs>
       <g stroke="#EFEFF4"><line v-for="t in ticks" :key="t.y" x1="44" :y1="t.y" x2="630" :y2="t.y" /></g>
       <g font-size="11" fill="#737378" text-anchor="end"><text v-for="t in ticks" :key="'t' + t.y" x="36" :y="t.y + 4">{{t.label}}</text></g>
       <path v-if="pts.length > 1" :d="area" fill="url(#lc-area)" />
-      <path v-if="pts.length > 1" :d="line" fill="none" stroke="#0A7F79" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+      <path v-if="pts.length > 1" :d="line" fill="none" stroke="#0285FF" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
       <line v-if="hover >= 0" :x1="pts[hover].x" :x2="pts[hover].x" y1="20" :y2="base" stroke="#C7C7CC" stroke-dasharray="3 3" />
-      <circle v-for="(p, i) in pts" :key="i" v-show="pts.length <= 31 || i === hover" :cx="p.x" :cy="p.y" :r="i === hover ? 4.5 : 3" fill="#fff" stroke="#0A7F79" stroke-width="2" />
-      <g font-size="10.5" fill="#737378" text-anchor="middle"><text v-for="(p, i) in pts" :key="'x' + i" v-show="showLabel(i)" :x="p.x" :y="base + 22">{{p.label}}</text></g>
+      <circle v-for="(p, i) in pts" :key="i" v-show="pts.length <= 31 || i === hover" :cx="p.x" :cy="p.y" :r="i === hover ? 4.5 : 3" fill="#fff" stroke="#0285FF" stroke-width="2" />
+      <g font-size="12" fill="#737378" text-anchor="middle"><text v-for="(p, i) in pts" :key="'x' + i" v-show="showLabel(i)" :x="p.x" :y="base + 22">{{p.label}}</text></g>
     </svg>
+    <div v-if="empty && hover < 0" class="lc-empty">这段时间还没有数据</div>
     <div v-if="hover >= 0" class="lc-tip" :style="{left: pts[hover].x / 6.4 + '%', top: pts[hover].y / height * 100 + '%'}"><b>{{fmt(items[hover].value)}}</b><span>{{items[hover].tip || items[hover].label}}</span></div>
   </div>`,
   setup(props) {
     const hover = ref(-1);
     const base = computed(() => props.height - 40);
-    const max = computed(() => niceMax(Math.max(0, ...props.items.map(i => i.value))));
+    // 全是 0 时用 0–4 的整数刻度，不出现 0.25、0.5 这样的小数
+    const max = computed(() => { const m = Math.max(0, ...props.items.map(i => i.value)); return m > 0 ? niceMax(m) : 4; });
     const short = (v) => v >= 10000 ? +(v / 10000).toFixed(1) + '万' : (v >= 1000 ? +(v / 1000).toFixed(1) + 'k' : +(+v).toFixed(2));
-    const ticks = computed(() => [0, 1, 2, 3, 4].map(k => ({ y: base.value - (base.value - 30) * k / 4, label: short(max.value * k / 4) })));
+    const ticks = computed(() => [0, 1, 2, 3, 4].map(k => ({ y: base.value - (base.value - 30) * k / 4, label: props.prefix + short(max.value * k / 4) + props.suffix })));
+    const empty = computed(() => !props.items.some(i => i.value > 0));
     const pts = computed(() => { const n = props.items.length, w = 570;
       return props.items.map((it, i) => ({ x: n > 1 ? 56 + i * w / (n - 1) : 340, y: base.value - (base.value - 30) * Math.max(0, it.value) / max.value, label: it.label })); });
     const line = computed(() => pts.value.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join(' '));
@@ -1097,7 +1225,7 @@ const LineChart = {
     const showLabel = (i) => props.items.length <= 14 || i % step.value === 0 || i === props.items.length - 1;
     const move = (e) => { const r = e.currentTarget.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width * 640;
       let k = -1, d = 1e9; pts.value.forEach((p, i) => { const dd = Math.abs(p.x - x); if (dd < d) { d = dd; k = i; } }); hover.value = k; };
-    return { hover, base, ticks, pts, line, area, showLabel, move };
+    return { hover, base, ticks, pts, line, area, showLabel, move, empty };
   },
 };
 // 热力图：heat[星期一..星期日][0..23]，只画有数据的营业时段（至少 8–20 点）
@@ -1110,7 +1238,7 @@ const HeatMap = {
         <div class="hl">{{days[d]}}</div>
         <div v-for="h in hours" :key="h" class="hc" :style="{background: color(row[h])}" :title="days[d] + ' ' + h + ':00–' + (h + 1) + ':00　' + row[h] + ' 单'"></div>
       </template>
-      <div></div><div v-for="h in hours" :key="'x' + h" class="hx">{{ h % 2 === 0 ? h : '' }}</div>
+      <div class="hx" style="text-align:right">时</div><div v-for="h in hours" :key="'x' + h" class="hx">{{ h % 2 === 0 ? h : '' }}</div>
     </div>
     <div class="heat-lg"><span>少</span><i v-for="k in 5" :key="k" :style="{background: color(max * (k - .5) / 5)}"></i><span>多</span></div>
   </div>`,
@@ -1119,7 +1247,7 @@ const HeatMap = {
     const hours = computed(() => { let a = 8, b = 20; (props.heat || []).forEach(r => r.forEach((v, h) => { if (v) { a = Math.min(a, h); b = Math.max(b, h); } }));
       return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
     const max = computed(() => Math.max(1, ...(props.heat || []).flat()));
-    const color = (v) => !v ? '#F2F2F7' : `rgba(10, 127, 121, ${(.10 + .84 * Math.min(1, v / max.value)).toFixed(2)})`;
+    const color = (v) => !v ? '#F2F2F7' : `rgba(2, 133, 255, ${(.10 + .84 * Math.min(1, v / max.value)).toFixed(2)})`;
     return { days, hours, max, color };
   },
 };
@@ -1134,7 +1262,7 @@ const RankList = {
         <div class="rk-bar"><i :style="{width: (max ? Math.max(2, r.value / max * 100) : 0) + '%'}"></i></div>
         <div v-if="r.sub" class="c-sub">{{r.sub}}</div></div>
     </div>
-    <div v-if="!rows.length" class="muted" style="padding:24px 0;text-align:center">{{empty}}</div>
+    <empty-state v-if="!rows.length" :text="empty" compact />
   </div>`,
   setup(props) { return { max: computed(() => Math.max(0, ...props.rows.map(r => r.value))) }; },
 };
@@ -1155,18 +1283,18 @@ const Revenue = {
   template: `
   <div>
     <div class="panel toolbar" style="margin-bottom:16px">
-      <el-radio-group v-model="group" @change="load"><el-radio-button value="day">日报</el-radio-button><el-radio-button value="week">周报</el-radio-button><el-radio-button value="month">月报</el-radio-button></el-radio-group>
+      <div class="segs mini"><div v-for="g in [['day', '日报'], ['week', '周报'], ['month', '月报']]" :key="g[0]" class="seg" :class="{on: group === g[0]}" @click="group = g[0]; load()">{{g[1]}}</div></div>
       <el-select v-model="store" placeholder="全部门店" clearable style="width:150px" @change="load"><el-option v-for="s in meta.stores" :key="s.id" :label="s.name" :value="s.id" /></el-select>
-      <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" style="width:260px" @change="load" />
+      <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width:240px" @change="load" />
+      <div class="segs mini"><div v-for="x in quick" :key="x[0]" class="seg" :class="{on: quickOn === x[0]}" @click="setQuick(x[0])">{{x[1]}}</div></div>
       <el-button type="primary" @click="load">查询</el-button>
-      <span class="grow"></span>
-      <el-button @click="exp">导出 Excel</el-button>
+      <el-button @click="group = 'day'; store = null; range = [daysAgo(6), today()]; load()">重置</el-button>
     </div>
     <div class="stats" v-if="data.total">
-      <div class="stat"><div class="k">实收</div><div class="v">¥{{yuan(data.total.net)}}</div><div class="s">收款 ¥{{yuan(data.total.received)}} · 退款 ¥{{yuan(data.total.refunded)}}</div></div>
-      <div class="stat"><div class="k">单数</div><div class="v">{{data.total.orders}}</div><div class="s">门店收银 {{data.total.pos_orders}} · 扫码点单 {{data.total.online_orders}}</div></div>
+      <div class="stat"><div class="k">{{rangeText}} · 总实收</div><div class="v">¥{{yuan(data.total.net)}}</div><div class="s">收款 ¥{{yuan(data.total.received)}} · 退款 ¥{{yuan(data.total.refunded)}}</div></div>
+      <div class="stat"><div class="k">总单数</div><div class="v">{{data.total.orders}} <small>单</small></div><div class="s">门店收银 {{data.total.pos_orders}} · 扫码点单 {{data.total.online_orders}}</div></div>
       <div class="stat"><div class="k">优惠</div><div class="v">¥{{yuan(data.total.discount)}}</div><div class="s">商品原价 ¥{{yuan(data.total.original)}}</div></div>
-      <div class="stat"><div class="k">毛利</div><div class="v" style="color:var(--success)">¥{{yuan(data.total.profit)}}</div><div class="s">成本 ¥{{yuan(data.total.cost)}}<template v-if="data.total.net > 0"> · 毛利率 {{(data.total.profit / data.total.net * 100).toFixed(1)}}%</template></div></div>
+      <div class="stat"><div class="k">总毛利</div><div class="v" style="color:var(--success)">¥{{yuan(data.total.profit)}}</div><div class="s">成本 ¥{{yuan(data.total.cost)}}<template v-if="data.total.net > 0"> · 毛利率 {{(data.total.profit / data.total.net * 100).toFixed(1)}}%</template></div></div>
     </div>
     <div class="dash-row" v-if="data.total">
       <div class="panel">
@@ -1186,7 +1314,7 @@ const Revenue = {
       <div class="panel">
         <div class="panel-head"><div class="panel-title">下单时段</div></div>
         <div style="height:16px"></div>
-        <bar-chart class="cyan" :items="hourItems" :fmt="v => v + ' 单'" :height="170" />
+        <bar-chart class="cyan" :items="hourItems" :fmt="v => v + ' 单'" :height="170" unit="时" />
       </div>
       <div class="panel">
         <div class="panel-head"><div class="panel-title">扫码点单区域排行</div></div>
@@ -1196,11 +1324,11 @@ const Revenue = {
           <el-table-column label="单数" width="90" align="right"><template #default="{row}">{{row.orders}} 单</template></el-table-column>
           <el-table-column label="金额" width="120" align="right"><template #default="{row}">¥{{yuan(row.amount)}}</template></el-table-column>
         </el-table>
-        <el-empty v-else :image-size="50" description="这段时间没有扫码点单" />
+        <empty-state v-else text="这段时间没有扫码点单" compact />
       </div>
     </div>
     <div class="panel">
-    <div class="panel-title" style="margin-bottom:12px">明细</div>
+    <div class="panel-head" style="margin-bottom:12px"><div class="panel-title">明细</div><el-button @click="exp">导出 Excel</el-button></div>
     <el-table :data="rowsWithTotal" :row-class-name="({row}) => row.period === '合计' ? 'row-total' : ''">
       <el-table-column label="期间" min-width="150" fixed><template #default="{row}"><div class="c-main">{{row.period}}</div><div class="c-sub" v-if="row.store_name">{{row.store_name}}</div></template></el-table-column>
       <el-table-column prop="orders" label="单数" min-width="70" align="right" />
@@ -1228,10 +1356,17 @@ const Revenue = {
       return hs.slice(a, b + 1).map((v, i) => ({ label: String(a + i), tip: (a + i) + ':00–' + (a + i + 1) + ':00', value: v })); });
     const series = computed(() => data.value.total ? revenueSeries(data.value.rows, data.value.begin, data.value.end, data.value.group).map(x => ({ ...x, value: x.value / 100 })) : []);
     const exp = async () => { try { await api.download('/api/reports/revenue', params()); } catch (e) { err(e); } };
+    // 快捷时间：本周 / 本月 / 近 30 天
+    const quick = [['week', '本周'], ['month', '本月'], ['d30', '近30天']];
+    const quickRange = (k) => { const t = today(); if (k === 'month') return [t.slice(0, 8) + '01', t];
+      if (k === 'd30') return [daysAgo(29), t]; const wd = (new Date().getDay() + 6) % 7; return [daysAgo(wd), t]; };
+    const quickOn = computed(() => { const r = range.value || []; return (quick.find(x => { const q = quickRange(x[0]); return q[0] === r[0] && q[1] === r[1]; }) || [])[0]; });
+    const setQuick = (k) => { range.value = quickRange(k); load(); };
+    const rangeText = computed(() => { const r = range.value || []; return r[0] ? (r[0] === r[1] ? r[0].slice(5) : r[0].slice(5) + ' ~ ' + r[1].slice(5)) : '全部'; });
     const rowsWithTotal = computed(() => data.value.total ? [...data.value.rows, { ...data.value.total, period: '合计', store_name: '' }] : []);
     onMounted(load);
     const methodList = [['cash', '现金'], ['wechat', '微信'], ['alipay', '支付宝'], ['other', '其他']];
-    return { PAY_COLORS, methodRows, hourItems, group, store, range, data, ins, series, load, exp, rowsWithTotal, methodList, yuan };
+    return { PAY_COLORS, methodRows, hourItems, group, store, range, data, ins, series, load, exp, rowsWithTotal, methodList, yuan, quick, quickOn, setQuick, rangeText, daysAgo, today };
   },
 };
 
@@ -1240,25 +1375,29 @@ const ProductSales = {
   props: ['meta'],
   template: `
   <div class="panel">
+    <div class="seg-row">
     <div class="segs">
       <div class="seg" :class="{on: view === 'product'}" @click="view = 'product'; load()">按商品</div>
       <div class="seg" :class="{on: view === 'category'}" @click="view = 'category'; load()">按分类</div>
     </div>
+      <div class="tb-right">
+        <template v-if="view === 'product'">
+          <el-button @click="exp('/api/reports/product-sales')">导出汇总</el-button>
+          <el-button @click="exp('/api/reports/product-sales/detail')">导出全部明细</el-button>
+        </template>
+        <el-button v-else @click="exp('/api/reports/category-sales')">导出分类汇总</el-button>
+      </div>
+    </div>
     <div class="toolbar">
       <el-select v-model="store" placeholder="全部门店" clearable style="width:140px" @change="load"><el-option v-for="s in meta.stores" :key="s.id" :label="s.name" :value="s.id" /></el-select>
-      <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" style="width:250px" @change="load" />
+      <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width:240px" @change="load" />
       <template v-if="view === 'product'">
         <el-select v-model="catId" placeholder="全部分类" clearable filterable style="width:170px" @change="load">
           <el-option v-for="c in catOptions" :key="c.id" :label="c.label" :value="c.id" /></el-select>
         <el-input v-model="kw" placeholder="商品名称" clearable style="width:150px" @keyup.enter="load" @clear="load" />
       </template>
       <el-button type="primary" @click="load">查询</el-button>
-      <span class="grow"></span>
-      <template v-if="view === 'product'">
-        <el-button @click="exp('/api/reports/product-sales')">导出汇总</el-button>
-        <el-button @click="exp('/api/reports/product-sales/detail')">导出全部明细</el-button>
-      </template>
-      <el-button v-else @click="exp('/api/reports/category-sales')">导出分类汇总</el-button>
+      <el-button @click="store = null; range = [daysAgo(6), today()]; catId = null; kw = ''; load()">重置</el-button>
     </div>
 
     <template v-if="view === 'category'">
@@ -1269,7 +1408,7 @@ const ProductSales = {
         <el-table-column label="净件数" min-width="120" align="right"><template #default="{row}"><b>{{row.net_qty}}</b><div class="c-sub">卖 {{row.sold_qty}}<span v-if="row.refund_qty" style="color:var(--danger)"> · 退 {{row.refund_qty}}</span></div></template></el-table-column>
         <el-table-column label="净收" min-width="120" align="right"><template #default="{row}"><b class="money">{{yuan(row.net)}}</b><div class="c-sub" v-if="row.refund" style="color:var(--danger)">退 {{yuan(row.refund)}}</div></template></el-table-column>
         <el-table-column prop="order_count" label="单数" min-width="70" align="right" />
-        <el-table-column width="90" align="right"><template #default><span class="muted" style="white-space:nowrap">看商品 ›</span></template></el-table-column>
+        <el-table-column label="操作" width="90" align="right"><template #default><span class="muted" style="white-space:nowrap">看商品 ›</span></template></el-table-column>
       </el-table>
     </template>
 
@@ -1326,23 +1465,24 @@ const ProductSales = {
     const exp = async (url) => { try { await api.download(url, params()); } catch (e) { err(e); } };
     const expDetail = async () => { try { await api.download('/api/reports/product-sales/detail', { ...params(), keyword: '', sku_id: cur.value.sku_id }); } catch (e) { err(e); } };
     onMounted(load);
-    return { store, range, kw, rows, cur, detail, dTotal, dPage, dSums, view, catId, catRows, catOptions, openCat, load, pick, exp, expDetail, yuan };
+    return { store, range, kw, rows, cur, detail, dTotal, dPage, dSums, view, catId, catRows, catOptions, openCat, load, pick, exp, expDetail, yuan, daysAgo, today };
   },
 };
 
 // ---------------- 小票设置 ----------------
 const ReceiptSettings = {
+  components: { ImageDrop },
   template: `
-  <div class="panel" style="display:flex;gap:24px;flex-wrap:wrap">
+  <div v-if="!loaded" class="panel"><el-skeleton class="skel" :rows="10" animated /></div>
+  <div v-else class="panel" style="display:flex;gap:24px;flex-wrap:wrap">
     <el-form :model="f" label-width="120px" style="flex:1;min-width:360px">
       <el-form-item label="纸宽"><el-radio-group v-model="f.paper_width"><el-radio :value="58">58mm</el-radio><el-radio :value="80">80mm</el-radio></el-radio-group></el-form-item>
       <el-form-item label="标题"><el-input v-model="f.title" /></el-form-item>
       <el-form-item label="抬头文字"><el-input v-model="f.header" type="textarea" :rows="2" placeholder="可换行；可用 {门店}{单号}{时间}" /></el-form-item>
       <el-form-item label="底部文字"><el-input v-model="f.footer" type="textarea" :rows="2" placeholder="可用 {单号}{时间}{应收}{找零}" /></el-form-item>
       <el-form-item label="底部图片">
-        <el-image v-if="f.footer_image" :src="f.footer_image" style="width:90px;height:90px;margin-right:10px" fit="contain" />
-        <input type="file" accept="image/*" @change="upload" />
-        <el-button v-if="f.footer_image" link @click="f.footer_image=''">移除</el-button>
+        <div class="upload-row"><image-drop v-model="f.footer_image" :size="96" hint="上传底部图片" />
+          <div class="hint">支持 jpg、png、gif、webp；建议黑白二维码或 Logo，宽度不小于 300 像素。<br>可拖入、点击选择或 Ctrl+V 粘贴，悬停图片右上角 × 删除。</div></div>
       </el-form-item>
       <el-form-item label="打印字段">
         <el-checkbox v-for="(t,k) in toggles" :key="k" v-model="f[k]">{{t}}</el-checkbox>
@@ -1374,7 +1514,7 @@ const ReceiptSettings = {
     <div><div class="muted" style="margin-bottom:6px">预览</div><div class="receipt-preview"><iframe :srcdoc="html"></iframe></div></div>
   </div>`,
   setup() {
-    const f = reactive({ medical_fields: [] }), html = ref(''), last = ref(null);
+    const f = reactive({ medical_fields: [] }), html = ref(''), last = ref(null), loaded = ref(false);
     const parts = [
       { k: 'title', label: '标题', bold: true, align: 'title' },
       { k: 'store', label: '门店名', bold: true, alignNote: '同标题' },
@@ -1391,11 +1531,10 @@ const ReceiptSettings = {
     let timer = null;
     const preview = async () => { try { last.value = await api.post('/api/settings/receipt/preview', { ...f }); html.value = receiptHtml(last.value); } catch (e) { err(e); } };
     watch(f, () => { clearTimeout(timer); timer = setTimeout(preview, 300); }, { deep: true });
-    const upload = async (ev) => { const file = ev.target.files[0]; if (!file) return; try { f.footer_image = (await api.upload(file)).url; } catch (e) { err(e); } ev.target.value = ''; };
     const save = async () => { try { await api.put('/api/settings/receipt', { ...f }); ok(); } catch (e) { err(e); } };
     const testPrint = () => last.value && Shouyin.printReceipt(last.value);
-    onMounted(async () => { try { Object.assign(f, await api.get('/api/settings/receipt')); } catch (e) { err(e); } });
-    return { f, html, toggles, parts, upload, save, testPrint };
+    onMounted(async () => { try { Object.assign(f, await api.get('/api/settings/receipt')); } catch (e) { err(e); } finally { loaded.value = true; } });
+    return { f, html, toggles, parts, save, testPrint, loaded };
   },
 };
 
@@ -1406,20 +1545,23 @@ const Accounts = {
   <div>
   <div class="panel">
     <div class="toolbar"><b>角色与权限</b><span class="grow"></span><el-button type="primary" @click="editRole()">新增角色</el-button></div>
-    <el-table :data="roles" @row-click="editRole" row-class-name="clickable">
+    <el-skeleton v-if="!loaded" class="skel" :rows="4" animated />
+    <el-table v-else :data="roles" @row-click="editRole" row-class-name="clickable">
       <el-table-column label="角色" min-width="150"><template #default="{row}">
         <div class="c-main">{{row.name}}</div><div class="c-sub">{{row.is_admin ? '后台角色 · 可看所有门店和营收' : '门店角色'}}</div></template></el-table-column>
       <el-table-column label="权限" min-width="360"><template #default="{row}">
-        <span v-for="p in row.permissions" :key="p" class="chip">{{permLabel(p)}}</span></template></el-table-column>
+        <span v-for="p in row.permissions.slice(0, 5)" :key="p" class="chip">{{permLabel(p)}}</span>
+        <el-tooltip v-if="row.permissions.length > 5" placement="top" :content="row.permissions.slice(5).map(permLabel).join('、')"><span class="chip more">+{{row.permissions.length - 5}} 项</span></el-tooltip></template></el-table-column>
       <el-table-column label="优惠上限" min-width="150"><template #default="{row}">
         <div class="c-main" style="font-weight:400">{{row.min_discount_rate > 1 ? '最低 ' + row.min_discount_rate/10 + ' 折' : '折扣不限'}}</div>
         <div class="c-sub">{{row.max_adjust_amount == null ? '调低金额不限' : '单笔最多调低 ¥' + yuan(row.max_adjust_amount)}}</div></template></el-table-column>
-      <el-table-column width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">编辑 ›</span></template></el-table-column>
+      <el-table-column label="操作" width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">编辑 ›</span></template></el-table-column>
     </el-table>
   </div>
   <div class="panel">
     <div class="toolbar"><b>账号</b><span class="grow"></span><el-button type="primary" @click="editUser()">新增账号</el-button></div>
-    <el-table :data="users" @row-click="editUser" row-class-name="clickable">
+    <el-skeleton v-if="!loaded" class="skel" :rows="5" animated />
+    <el-table v-else :data="users" @row-click="editUser" row-class-name="clickable">
       <el-table-column label="账号" min-width="170"><template #default="{row}">
         <div style="display:flex;align-items:center;gap:10px"><span class="avatar">{{(row.display_name || row.username).slice(0,1)}}</span>
           <div><div class="c-main">{{row.display_name || row.username}}</div><div class="c-sub mono" style="font-size:12px">{{row.username}}</div></div></div></template></el-table-column>
@@ -1432,7 +1574,7 @@ const Accounts = {
         <template v-else><div class="c-main" style="font-weight:400">{{row.min_discount_rate ? '最低 ' + row.min_discount_rate/10 + ' 折' : '折扣跟随角色'}}</div>
           <div class="c-sub">{{row.max_adjust_amount == null ? '调低跟随角色' : '最多调低 ¥' + yuan(row.max_adjust_amount)}}</div></template></template></el-table-column>
       <el-table-column label="状态" width="80"><template #default="{row}"><el-tag :type="row.active ? 'success' : 'info'" size="small">{{row.active ? '正常' : '停用'}}</el-tag></template></el-table-column>
-      <el-table-column width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">编辑 ›</span></template></el-table-column>
+      <el-table-column label="操作" width="80" align="right"><template #default><span class="muted" style="white-space:nowrap">编辑 ›</span></template></el-table-column>
     </el-table>
   </div>
   <el-dialog v-model="rDlg" :title="rForm.id ? '编辑角色' : '新增角色'" width="620px">
@@ -1461,10 +1603,10 @@ const Accounts = {
   </el-dialog>
   </div>`,
   setup() {
-    const roles = ref([]), users = ref([]), perms = ref([]), rDlg = ref(false), uDlg = ref(false), rForm = reactive({}), uForm = reactive({});
+    const roles = ref([]), users = ref([]), perms = ref([]), rDlg = ref(false), uDlg = ref(false), rForm = reactive({}), uForm = reactive({}), loaded = ref(false);
     const adminOnly = ['catalog', 'inventory', 'stores', 'users', 'receipt_config', 'reports'];
     const permLabel = (k) => (perms.value.find(p => p.key === k) || { label: k }).label.split('：')[0].split('（')[0];
-    const load = async () => { try { [roles.value, users.value, perms.value] = await Promise.all([api.get('/api/roles'), api.get('/api/users'), api.get('/api/permissions')]); } catch (e) { err(e); } };
+    const load = async () => { try { [roles.value, users.value, perms.value] = await Promise.all([api.get('/api/roles'), api.get('/api/users'), api.get('/api/permissions')]); } catch (e) { err(e); } finally { loaded.value = true; } };
     const editRole = (r) => {
       Object.keys(rForm).forEach(k => delete rForm[k]);
       Object.assign(rForm, r ? { ...r, permissions: [...r.permissions] } : { name: '', is_admin: false, permissions: [], min_discount_rate: 1, max_adjust_amount: null });
@@ -1502,36 +1644,43 @@ const Accounts = {
       try { uForm.id ? await api.put('/api/users/' + uForm.id, body) : await api.post('/api/users', body); ok(); uDlg.value = false; load(); } catch (e) { err(e); }
     };
     onMounted(load);
-    return { roles, users, perms, rDlg, uDlg, rForm, uForm, adminOnly, permLabel, editRole, saveRole, editUser, saveUser, yuan };
+    return { roles, users, perms, rDlg, uDlg, rForm, uForm, adminOnly, permLabel, editRole, saveRole, editUser, saveUser, yuan, loaded };
   },
 };
 
 // ---------------- 业务规则 ----------------
 const Rules = {
+  components: { ImageDrop },
   template: `
   <div class="panel">
-    <el-form :model="f" label-width="200px" style="max-width:640px">
+    <el-skeleton v-if="!loaded" class="skel" :rows="12" animated style="max-width:640px" />
+    <el-form v-else :model="f" label-width="200px" style="max-width:640px">
+      <div class="form-group-t">订单与库存</div>
       <el-form-item label="扫码点单自动接单"><el-switch v-model="f.online_auto_accept" /></el-form-item>
       <el-form-item label="小程序订单扣库存时机"><el-radio-group v-model="f.online_deduct_on"><el-radio value="create">下单时</el-radio><el-radio value="accept">接单时</el-radio></el-radio-group></el-form-item>
       <el-form-item label="门店收银库存不够也能卖"><el-switch v-model="f.pos_allow_negative" /></el-form-item>
       <el-form-item label="小程序库存不够也能下单"><el-switch v-model="f.online_allow_negative" /></el-form-item>
+      <div class="form-group-t">扫码点单</div>
       <el-form-item label="区域叫法"><el-input v-model="f.area_label" placeholder="如：病区、楼层" /></el-form-item>
       <el-form-item label="位置叫法"><el-input v-model="f.location_label" placeholder="如：床号、桌号" /></el-form-item>
       <el-form-item label="小程序下单必须填位置"><el-switch v-model="f.online_location_required" /></el-form-item>
+      <div class="form-group-t">退款与临期</div>
       <el-form-item label="退款期限">收款后 <el-input-number v-model="f.refund_days" :min="0" :max="3650" style="margin:0 8px" /> 天内可退<span class="muted" style="margin-left:8px">0 为不限，管理员不受限</span></el-form-item>
       <el-form-item label="临期提醒"><el-input-number v-model="f.expiry_alert_days" :min="0" :max="3650" /><span style="margin-left:8px">天内到期</span></el-form-item>
+      <div class="form-group-t">企业资质与备案</div>
       <el-form-item label="经营企业"><el-input v-model="f.company_name"/></el-form-item>
       <el-form-item label="网络销售备案编号"><el-input v-model="f.online_sales_filing_no"/></el-form-item>
       <el-form-item label="信息服务备案编号"><el-input v-model="f.info_service_filing_no"/></el-form-item>
       <el-form-item label="医疗器械经营备案编号"><el-input v-model="f.license_no" placeholder="第二类医疗器械经营备案编号" /></el-form-item>
       <el-form-item label="备案凭证图片">
-        <el-image v-if="f.license_image" :src="f.license_image" style="width:90px;height:90px;margin-right:10px" fit="contain" />
-        <input type="file" accept="image/*" @change="upLicense" />
-        <el-button v-if="f.license_image" link @click="f.license_image=''">移除</el-button>
+        <div class="upload-row"><image-drop v-model="f.license_image" :size="110" hint="上传备案凭证" />
+          <div class="hint">支持 jpg、png、gif、webp；请上传清晰的凭证照片或扫描件。<br>可拖入、点击选择或 Ctrl+V 粘贴，悬停图片右上角 × 删除。</div></div>
       </el-form-item>
       <el-form-item label="售后与投诉电话"><el-input v-model="f.service_phone" placeholder="留空时用门店电话" /></el-form-item>
+      <div class="form-group-t">访问网址</div>
       <el-form-item label="顾客访问网址"><el-input v-model="f.public_url" placeholder="如 https://shop.example.com，上线后填正式域名" />
         <div class="hint" style="margin-top:2px">区域二维码用这个网址生成。留空时用当前打开后台的地址，那样生成的码顾客在外面扫不开。</div></el-form-item>
+      <div class="form-group-t">智能助手</div>
       <el-form-item label="智能助手"><el-switch v-model="f.assistant_enabled" /></el-form-item>
       <el-form-item label="每人每天提问">最多 <el-input-number v-model="f.assistant_daily_limit" :min="0" :max="10000" style="margin:0 8px" /> 次</el-form-item>
       <el-form-item label="每月费用上限"><el-input-number v-model="f.assistant_monthly_budget" :min="0" :max="100000" style="margin-right:8px" /> 元<span class="muted" style="margin-left:8px">到上限自动暂停，0 为不限</span></el-form-item>
@@ -1539,11 +1688,10 @@ const Rules = {
     </el-form>
   </div>`,
   setup() {
-    const f = reactive({});
-    onMounted(async () => { try { Object.assign(f, await api.get('/api/settings/rules')); } catch (e) { err(e); } });
+    const f = reactive({}), loaded = ref(false);
+    onMounted(async () => { try { Object.assign(f, await api.get('/api/settings/rules')); } catch (e) { err(e); } finally { loaded.value = true; } });
     const save = async () => { try { await api.put('/api/settings/rules', { ...f }); ok(); } catch (e) { err(e); } };
-    const upLicense = async (ev) => { const file = ev.target.files[0]; if (!file) return; try { f.license_image = (await api.upload(file)).url; } catch (e) { err(e); } ev.target.value = ''; };
-    return { f, save, upLicense };
+    return { f, save, loaded };
   },
 };
 
@@ -1553,12 +1701,16 @@ const AssistantLogs = {
   template: `
   <div class="panel">
     <div class="toolbar">
-      <el-date-picker v-model="q.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" style="width:250px" @change="load(1)" />
-      <el-button @click="load(1)">查询</el-button>
+      <el-date-picker v-model="q.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width:250px" @change="load(1)" />
+      <el-select v-model="q.user" placeholder="全部提问人" clearable filterable style="width:140px"><el-option v-for="u in askers" :key="u" :label="u" :value="u" /></el-select>
+      <el-input v-model="q.kw" placeholder="问题关键词" clearable style="width:180px" />
+      <el-button type="primary" @click="load(1)">查询</el-button>
+      <el-button @click="q.range = monthRange(); q.user = ''; q.kw = ''; load(1)">重置</el-button>
       <span class="grow"></span>
       <span class="muted">本月费用 ¥{{d.month_cost.toFixed(2)}} · 共 {{d.total}} 条 · 记录保留 90 天</span>
     </div>
-    <el-table :data="d.items" size="small">
+    <div v-if="q.user || q.kw" class="hint" style="margin:-6px 0 10px">提问人、关键词只在当前页 {{d.items.length}} 条里筛选，找到 {{shown.length}} 条</div>
+    <el-table :data="shown" size="small" v-loading="busy">
       <el-table-column type="expand"><template #default="{row}"><div class="ai-log-answer"><div v-html="md(row.answer)"></div>
         <div v-for="a in row.actions" :key="a.id" class="ai-act" :class="a.status"><div class="ai-act-title">{{a.title}}</div>
           <ul><li v-for="(d, i) in a.detail" :key="i">{{d}}</li></ul>
@@ -1570,18 +1722,23 @@ const AssistantLogs = {
         <div v-for="a in row.actions" :key="a.id" class="c-sub">{{a.status_text}}：{{a.title}}</div></template></el-table-column>
       <el-table-column label="费用（元）" width="100" align="right"><template #default="{row}">{{row.cost.toFixed(4)}}</template></el-table-column>
     </el-table>
-    <el-pagination v-if="d.total > 50" style="margin-top:12px" layout="prev, pager, next" :page-size="50" :total="d.total" :current-page="page" @current-change="load" />
+    <div v-if="d.total > 50" class="pager"><el-pagination layout="total, prev, pager, next" :page-size="50" :total="d.total" :current-page="page" @current-change="load" /></div>
   </div>`,
   setup() {
-    const q = reactive({ range: null }), d = reactive({ items: [], total: 0, month_cost: 0 }), page = ref(1);
+    // 默认看本月，和右上角“本月费用”同一口径
+    const monthRange = () => [today().slice(0, 8) + '01', today()];
+    const q = reactive({ range: monthRange(), user: '', kw: '' }), d = reactive({ items: [], total: 0, month_cost: 0 }), page = ref(1), busy = ref(false);
+    const askers = computed(() => [...new Set(d.items.map(r => r.user_name).filter(Boolean))]);
+    const shown = computed(() => d.items.filter(r => (!q.user || r.user_name === q.user) && (!q.kw.trim() || String(r.question || '').includes(q.kw.trim()))));
     const TOOL = { revenue_summary: '营收', product_sales: '商品销量', stock_query: '库存', expiring_batches: '批次效期', low_stock: '低库存', find_orders: '订单', requisitions: '要货单', my_shift: '本班', propose_stock_doc: '出入库单', propose_create_product: '新增商品', propose_set_price: '改价', propose_create_stock_item: '新建库存品' };
     const load = async (p) => {
       page.value = p || 1;
-      try { Object.assign(d, await api.get('/api/assistant/logs', { begin: (q.range || [])[0], end: (q.range || [])[1], page: page.value })); } catch (e) { err(e); }
+      busy.value = true;
+      try { Object.assign(d, await api.get('/api/assistant/logs', { begin: (q.range || [])[0], end: (q.range || [])[1], page: page.value })); } catch (e) { err(e); } finally { busy.value = false; }
     };
     onMounted(() => load(1));
     const md = (t) => window.ShouyinAssistant ? ShouyinAssistant.markdown(t) : Shouyin.esc(t);
-    return { q, d, page, load, TOOL, md };
+    return { q, d, page, load, TOOL, md, busy, askers, shown, monthRange };
   },
 };
 
@@ -1592,8 +1749,8 @@ const Shifts = {
   <div class="panel">
     <div class="toolbar">
       <el-select v-model="q.store_id" placeholder="全部门店" clearable style="width:160px" @change="load"><el-option v-for="s in stores" :key="s.id" :label="s.name" :value="s.id" /></el-select>
-      <el-date-picker v-model="q.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" style="width:250px" @change="load" />
-      <el-button @click="load">查询</el-button><el-button @click="exp">导出</el-button>
+      <el-date-picker v-model="q.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width:250px" @change="load" />
+      <el-button type="primary" @click="load">查询</el-button><el-button @click="q.store_id = null; q.range = [daysAgo(6), today()]; load()">重置</el-button><el-button @click="exp">导出</el-button>
       <span class="grow"></span>
     </div>
     <div class="stats" style="margin-bottom:14px">
@@ -1629,7 +1786,7 @@ const Shifts = {
     const diffRows = computed(() => rows.value.filter(r => r.status === 'closed' && r.cash_diff));
     const diffSum = computed(() => diffRows.value.reduce((a, r) => a + r.cash_diff, 0));
     onMounted(async () => { try { stores.value = await api.get('/api/stores'); } catch (e) {} load(); });
-    return { q, rows, stores, diffRows, diffSum, load, exp, yuan };
+    return { q, rows, stores, diffRows, diffSum, load, exp, yuan, daysAgo, today };
   },
 };
 
@@ -1650,7 +1807,8 @@ const Audit = {
       <el-date-picker v-model="q.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" style="width:250px" @change="search" />
       <el-select v-model="q.action" placeholder="全部操作" clearable style="width:140px" @change="search"><el-option v-for="a in actions" :key="a" :label="a" :value="a" /></el-select>
       <el-input v-model="q.keyword" placeholder="商品、单号、账号、操作人" clearable style="width:220px" @keyup.enter="search" @clear="search" />
-      <el-button @click="search">查询</el-button>
+      <el-button type="primary" @click="search">查询</el-button>
+      <el-button @click="q.range = [daysAgo(29), today()]; q.action = ''; q.keyword = ''; search()">重置</el-button>
       <span class="grow"></span>
     </div>
     <el-table :data="rows" size="small" v-loading="loading">
@@ -1665,7 +1823,7 @@ const Audit = {
       <el-table-column prop="target" label="对象" min-width="140" />
       <el-table-column label="内容" min-width="300"><template #default="{row}">{{row.summary || (Object.keys(row.changes).length + ' 项改动，展开查看')}}</template></el-table-column>
     </el-table>
-    <div style="display:flex;justify-content:flex-end;margin-top:12px"><el-pagination layout="total, prev, pager, next" :total="total" :page-size="50" v-model:current-page="page" @current-change="load" /></div>
+    <div v-if="total" class="pager"><el-pagination layout="total, prev, pager, next" :total="total" :page-size="50" v-model:current-page="page" @current-change="load" /></div>
   </div>`,
   setup() {
     const q = reactive({ range: [daysAgo(29), today()], action: '', keyword: '' }), rows = ref([]), total = ref(0), page = ref(1), actions = ref([]), loading = ref(false);
@@ -1690,7 +1848,7 @@ const Audit = {
     });
     const tagType = (a) => ({ '改价': 'warning', '退款': 'danger', '单据作废': 'danger', '角色权限': 'warning', '账号': 'info' }[a] || '');
     onMounted(load);
-    return { q, rows, total, page, actions, loading, load, search, fmt, tagType };
+    return { q, rows, total, page, actions, loading, load, search, fmt, tagType, daysAgo, today };
   },
 };
 
@@ -1704,7 +1862,7 @@ const Dashboard = {
         <div class="s">昨日 ¥{{yuan(y.net)}}<template v-if="cmp(t.net, y.net)"> · <span :class="cmp(t.net, y.net).cls + '-t'">{{cmp(t.net, y.net).text}}</span></template></div></div>
       <div class="stat t-cyan"><div class="k">今日单数</div><div class="v">{{t.orders || 0}} <small>单</small></div>
         <div class="s">门店收银 {{t.pos_orders || 0}} · 扫码点单 {{t.online_orders || 0}}</div></div>
-      <div class="stat t-red clickable" @click="go('orders')"><div class="k">待接单</div><div class="v" :style="pending ? 'color:var(--danger)' : ''">{{pending}}</div>
+      <div class="stat t-red clickable" @click="go('orders')"><div class="k">待接单</div><div class="v" :style="pending ? 'color:var(--warn)' : ''">{{pending}} <small>单</small></div>
         <div class="s">各门店扫码点单 · 点击查看 ›</div></div>
       <div class="stat t-purple"><div class="k">本月实收</div><div class="v">¥{{yuan(m.net)}}</div>
         <div class="s">毛利 ¥{{yuan(m.profit)}}<template v-if="m.net > 0"> · 毛利率 {{(m.profit / m.net * 100).toFixed(1)}}%</template></div></div>
@@ -1716,7 +1874,7 @@ const Dashboard = {
             <div class="segs mini"><div v-for="x in [['net', '实收'], ['orders', '单数'], ['avg', '客单价'], ['margin', '毛利率']]" :key="x[0]" class="seg" :class="{on: metric === x[0]}" @click="metric = x[0]">{{x[1]}}</div></div>
             <div class="segs mini"><div v-for="n in [14, 30, 90]" :key="n" class="seg" :class="{on: days === n}" @click="days = n; loadTrend()">近 {{n}} 天</div></div>
           </div></div>
-        <line-chart :items="trendItems" :fmt="trendFmt" :height="240" />
+        <line-chart :items="trendItems" :fmt="trendFmt" :height="240" :prefix="metric === 'net' || metric === 'avg' ? '¥' : ''" :suffix="metric === 'margin' ? '%' : ''" />
       </div>
       <div class="panel">
         <div class="panel-head"><div class="panel-title">收款方式</div><span class="muted" style="font-size:12px">近 {{days}} 天净收</span></div>
@@ -1746,12 +1904,12 @@ const Dashboard = {
           <el-table-column label="优惠" width="110" align="right"><template #default="{row}">¥{{yuan(row.discount)}}</template></el-table-column>
           <el-table-column label="退款" width="110" align="right"><template #default="{row}">¥{{yuan(row.refunded)}}</template></el-table-column>
         </el-table>
-        <el-empty v-if="!byStore.length" :image-size="60" description="今天还没有收款" />
+        <empty-state v-if="!byStore.length" text="今天还没有收款" compact />
       </div>
       <div class="panel">
         <div class="panel-title" style="margin-bottom:12px">常用</div>
         <div class="quick">
-          <div class="q" @click="go('products')"><b>新增商品</b><span>规格、库存品、扣减量</span></div>
+          <div class="q" @click="go('products')"><b>新增商品</b><span>规格、库存品和扣减</span></div>
           <div class="q" @click="go('requests')"><b>调拨到门店<span v-if="reqPending" class="badge-n">{{reqPending}}</span></b><span>{{ reqPending ? reqPending + ' 张要货申请待处理' : '处理门店要货' }}</span></div>
           <div class="q" @click="go('revenue')"><b>营收报表</b><span>日报 / 周报 / 月报</span></div>
           <div class="q" @click="go('stores')"><b>区域二维码</b><span>打印贴到区域</span></div>
@@ -1762,24 +1920,24 @@ const Dashboard = {
       <div v-if="alerts !== null" class="panel">
         <div class="panel-head"><div><div class="panel-title">库存预警 <span v-if="alerts.length" style="color:var(--danger)">{{alerts.length}}</span></div></div><span class="link-more" @click="go('inventory')">库存总览 ›</span></div>
         <el-table v-if="alerts.length" :data="alerts.slice(0, 8)">
-          <el-table-column prop="location_name" label="仓库 / 门店" min-width="110" />
-          <el-table-column prop="name" label="库存品" min-width="150" />
-          <el-table-column label="现有" width="90" align="right"><template #default="{row}"><el-tag :type="row.qty <= 0 ? 'danger' : 'warning'">{{row.qty}}</el-tag></template></el-table-column>
-          <el-table-column prop="alert_qty" label="预警量" width="80" align="right" />
+          <el-table-column prop="location_name" label="仓库 / 门店" min-width="100" />
+          <el-table-column prop="name" label="库存品" min-width="120" />
+          <el-table-column label="现有" width="80" align="right"><template #default="{row}"><el-tag :type="row.qty <= 0 ? 'danger' : 'warning'">{{row.qty}}</el-tag></template></el-table-column>
+          <el-table-column prop="alert_qty" label="预警量" width="72" align="right" />
         </el-table>
         <div v-if="alerts.length > 8" class="muted" style="margin-top:8px;font-size:12px">还有 {{alerts.length - 8}} 条，到“库存总览”里查看</div>
-        <el-empty v-if="!alerts.length" :image-size="50" description="没有低于预警量的库存品" />
+        <empty-state v-if="!alerts.length" text="没有低于预警量的库存品" compact />
       </div>
       <div v-if="expiring !== null" class="panel">
         <div class="panel-head"><div><div class="panel-title">临期提醒 <span v-if="expiring.length" style="color:var(--danger)">{{expiring.length}}</span></div></div><span class="link-more" @click="go('batches')">批次 / 有效期 ›</span></div>
         <el-table v-if="expiring.length" :data="expiring.slice(0, 8)">
-          <el-table-column prop="name" label="库存品" min-width="150" />
-          <el-table-column prop="batch_no" label="批号" width="100" />
-          <el-table-column label="有效期至" min-width="150"><template #default="{row}"><el-tag :type="row.expired ? 'danger' : 'warning'">{{row.expiry_date}}{{ row.expired ? ' 已过期' : '' }}</el-tag></template></el-table-column>
-          <el-table-column label="剩余" width="80" align="right"><template #default="{row}">{{row.qty}}</template></el-table-column>
+          <el-table-column prop="name" label="库存品" min-width="110" />
+          <el-table-column prop="batch_no" label="批号" width="88" />
+          <el-table-column label="有效期至" min-width="130"><template #default="{row}"><el-tag :type="row.expired ? 'danger' : 'warning'">{{row.expiry_date}}{{ row.expired ? ' 已过期' : '' }}</el-tag></template></el-table-column>
+          <el-table-column label="剩余" width="64" align="right"><template #default="{row}">{{row.qty}}</template></el-table-column>
         </el-table>
         <div v-if="expiring.length > 8" class="muted" style="margin-top:8px;font-size:12px">还有 {{expiring.length - 8}} 条，到“批次 / 有效期”里查看</div>
-        <el-empty v-if="!expiring.length" :image-size="50" description="没有临期的批次" />
+        <empty-state v-if="!expiring.length" text="没有临期的批次" compact />
       </div>
     </div>
   </div>`,
@@ -1832,16 +1990,16 @@ const MENU = [
   ['dashboard', '经营概览', 'reports', Dashboard, '经营', 'home', '今天和本月的营收、待处理订单'],
   ['orders', '订单', 'reports', Orders, '经营', 'receipt', '所有门店的收银单和小程序订单'],
   ['revenue', '营收报表', 'reports', Revenue, '经营', 'chart', '按门店、日 / 周 / 月统计，可导出'],
-  ['exceptions', '异常中心', 'reports', ExceptionPage, '经营', 'check', '疑似重复收款、退款失败、库存差异'],
-  ['dailyFinance', '收款对账', 'reports', FinancePage(false), '经营', 'check', '渠道账单、异常核查、交班差异'],
-  ['monthlyFinance', '供应商月结', 'reports', FinancePage(true), '经营', 'chart', '净销量、退换、实际扣减量和结算单价'],
-  ['shifts', '交班记录', 'reports', Shifts, '经营', 'clock', '每个收银员每一班的收款、备用金、现金差额'],
-  ['productSales', '商品销售核对', 'reports', ProductSales, '经营', 'check', '按商品或按分类查卖了多少，展开看逐单明细'],
+  ['productSales', '商品销售核对', 'reports', ProductSales, '经营', 'bars', '按商品或按分类查卖了多少，展开看逐单明细'],
+  ['dailyFinance', '收款对账', 'reports', FinancePage(false), '对账', 'cash', '渠道账单、异常核查、交班差异'],
+  ['exceptions', '异常中心', 'reports', ExceptionPage, '对账', 'alert', '疑似重复收款、退款失败、库存差异'],
+  ['shifts', '交班记录', 'reports', Shifts, '对账', 'clock', '每个收银员每一班的收款、备用金、现金差额'],
+  ['monthlyFinance', '供应商月结', 'reports', FinancePage(true), '对账', 'calendar', '净销量、退换、实际扣减量和结算单价'],
   ['inventory', '库存总览', 'inventory', Inventory, '库存', 'warehouse', '仓库和各门店的实时库存与预警'],
   ['stockIn', '入库 / 出库', 'inventory', Inventory, '库存', 'box', '采购到货登记入库；出库用于报损、领用等'],
   ['stockCount', '盘点', 'inventory', Inventory, '库存', 'scan', '按实点数量调整库存，差额记入台账'],
-  ['requests', '要货与调拨', 'inventory', Inventory, '库存', 'refresh', '处理门店要货申请，仓库调拨到门店'],
-  ['batches', '批次 / 有效期', 'inventory', Inventory, '库存', 'clock', '按批次查看生产日期、有效期和剩余数量'],
+  ['requests', '要货与调拨', 'inventory', Inventory, '库存', 'transfer', '处理门店要货申请，仓库调拨到门店'],
+  ['batches', '批次 / 有效期', 'inventory', Inventory, '库存', 'hourglass', '按批次查看生产日期、有效期和剩余数量'],
   ['docs', '单据与台账', 'inventory', Inventory, '库存', 'inbox', '库存台账（期间进出）、入库、出库、盘点、调拨单据和库存流水'],
   ['products', '商品档案', 'catalog', Products, '商品资料', 'package', '名称、规格、售价、图片、医疗器械资料'],
   ['categories', '商品分类', 'catalog', Categories, '商品资料', 'tag', '大类、小类'],
@@ -1851,8 +2009,8 @@ const MENU = [
   ['receipt', '小票设置', 'receipt_config', ReceiptSettings, '门店', 'printer', '小票文字、字段、排版、底部图片'],
   ['rules', '业务规则', 'stores', Rules, '门店', 'sliders', '扣库存时机、库存不够能否卖'],
   ['accounts', '账号与权限', 'users', Accounts, '系统', 'users', '角色权限、优惠上限、门店分配'],
-  ['audit', '操作日志', 'users', Audit, '系统', 'list', '谁在什么时候改了价格、权限、库存，作废了什么单、退了什么款'],
-  ['assistantLogs', '智能助手记录', 'users', AssistantLogs, '系统', 'list', '谁问了什么、用了哪些查询、代办了哪些操作、花了多少钱'],
+  ['audit', '操作日志', 'users', Audit, '系统', 'history', '谁在什么时候改了价格、权限、库存，作废了什么单、退了什么款'],
+  ['assistantLogs', '智能助手记录', 'users', AssistantLogs, '系统', 'chat', '谁问了什么、用了哪些查询、代办了哪些操作、花了多少钱'],
 ];
 
 const App = {
@@ -1866,42 +2024,66 @@ const App = {
       <div class="foot">后台管理 · 仅限授权人员</div>
     </div>
     <div class="login-side"><div class="login-card">
-      <h1>登录后台</h1>
-      <el-input v-model="lf.username" placeholder="账号" size="large" />
-      <el-input v-model="lf.password" type="password" placeholder="密码" size="large" show-password @keyup.enter="login" />
-      <el-button type="primary" size="large" style="width:100%;margin-top:6px" :loading="busy" @click="login">登录</el-button>
-      <div class="switch">门店员工请使用 <a href="/web/store/">门店工作台</a></div>
-    </div><div class="beian"><a href="https://beian.miit.gov.cn/" rel="noreferrer" target="_blank">苏ICP备2026094475号</a><a href="https://beian.mps.gov.cn/#/query/webSearch?code=32010402002778" rel="noreferrer" target="_blank"><img src="../common/beian.png" alt="">苏公网安备32010402002778号</a></div></div>
+      <div class="login-brand"><span class="mark">收</span><div><h1>医辅中心收银系统</h1><p>后台管理 · 仅限授权人员</p></div></div>
+      <label class="login-label" for="lg-user">账号</label>
+      <el-input id="lg-user" v-model="lf.username" placeholder="请输入账号" size="large" autocomplete="username">
+        <template #prefix><svg class="lg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></template></el-input>
+      <label class="login-label" for="lg-pw">密码</label>
+      <el-input id="lg-pw" v-model="lf.password" type="password" placeholder="请输入密码" size="large" show-password autocomplete="current-password" @keyup.enter="login">
+        <template #prefix><svg class="lg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></template></el-input>
+      <el-button type="primary" size="large" style="width:100%;margin-top:10px" :loading="busy" @click="login">登录</el-button>
+      <div class="switch">门店员工请使用 <a href="/web/store/" class="link-arrow">门店工作台 →</a></div>
+    </div></div><div class="beian"><a href="https://beian.miit.gov.cn/" rel="noreferrer" target="_blank">苏ICP备2026094475号</a><a href="https://beian.mps.gov.cn/#/query/webSearch?code=32010402002778" rel="noreferrer" target="_blank"><img src="../common/beian.png" alt="">苏公网安备32010402002778号</a></div>
   </div>
   <div v-else-if="!menu.length" class="login-wrap"><div class="login-side" style="width:100%"><div class="login-card" style="text-align:center">
     <h1>这是门店账号</h1><p>{{user.display_name || user.username}} 没有后台权限，请到门店工作台收银和处理订单。</p>
     <el-button type="primary" size="large" @click="toStore">进入门店工作台</el-button>
     <div class="switch"><el-button link @click="logout">换个账号登录</el-button></div></div></div></div>
-  <div v-else class="layout" :class="{'nav-open': navOpen}">
+  <div v-else class="layout" :class="{'nav-open': navOpen, 'nav-mini': mini}">
     <div class="nav-mask" @click="navOpen = false"></div>
     <div class="aside">
-      <div class="brand"><div>{{shop.name || '收银系统'}}</div></div>
-      <label class="nav-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input ref="navQ" v-model="navKw" placeholder="搜索菜单" @keyup.enter="navGo"></label>
-      <div class="nav">
-        <template v-for="g in navGroups" :key="g">
-          <div class="group">{{g}}</div>
-          <div v-for="m in navMenu.filter(x => x[4] === g)" :key="m[0]" class="item" :class="{on: tab === m[0]}" @click="tab = m[0]; navOpen = false"><span class="ico" v-html="icon(m[5])"></span>{{m[1]}}</div>
+      <div class="brand"><span class="mark">收</span><div class="brand-t">{{shop.name || '收银系统'}}</div></div>
+      <div class="nav" ref="navEl">
+        <span class="nav-ind" :class="{ready: indReady}" :style="ind"></span>
+        <template v-for="g in groups" :key="g">
+          <div class="group"><span>{{g}}</span></div>
+          <button v-for="m in menu.filter(x => x[4] === g)" :key="m[0]" type="button" class="item" :class="{on: tab === m[0]}" :aria-current="tab === m[0] ? 'page' : null" :data-k="m[0]" :title="mini ? m[1] : null" @click="pick(m[0])">
+            <span class="ico" v-html="icon(m[5])"></span><span class="t">{{m[1]}}</span><span v-if="badges[m[0]]" class="badge-n">{{badges[m[0]]}}</span></button>
         </template>
         <div v-if="shop.address" class="shop">{{shop.address}}<template v-if="shop.phone"><br>电话 {{shop.phone}}</template></div>
       </div>
+      <button type="button" class="nav-fold" :title="mini ? '展开侧栏' : '收起侧栏'" @click="mini = !mini"><span class="ico" v-html="icon('sidebar')"></span><span class="t">收起侧栏</span></button>
     </div>
     <div class="main">
       <div class="topbar">
         <button type="button" class="nav-btn" aria-label="菜单" @click="navOpen = true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-        <div v-if="tab === 'dashboard'" class="title hello">经营概览<small>{{dateText}}</small></div>
-        <div v-else class="title">{{cur[1]}}</div>
+        <nav class="crumb" aria-label="当前位置">
+          <a @click="pick(home)">首页</a><i>/</i>
+          <template v-if="tab !== home"><span class="c-g">{{cur[4]}}</span><i class="c-g">/</i></template><b>{{cur[1]}}</b><small v-if="tab === 'dashboard'" class="c-date">{{dateText}}</small>
+        </nav>
         <div class="who">
-          <a class="pill ghost" href="/web/m/?ui=m" title="手机版"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg></span><span class="txt">手机版</span></a>
-          <a class="pill" href="/web/store/" title="门店工作台"><span class="ico" v-html="icon('cart')"></span><span class="txt">门店工作台</span></a>
-          <el-dropdown @command="c => c === 'pw' ? changePw() : logout()">
+          <div class="gs" :class="{open: sOpen}" @keydown.down.prevent="sMove(1)" @keydown.up.prevent="sMove(-1)" @keydown.enter.prevent="sGo()" @keydown.esc="sClose">
+            <button type="button" class="gs-btn" aria-label="搜索" @click="sOpenNow"><span v-html="icon('search')"></span></button>
+            <label class="gs-box"><span class="gs-ico" v-html="icon('search')"></span>
+              <input ref="sInput" v-model="sKw" placeholder="搜索页面、要货单、商品、订单号" @focus="sFocus" @blur="sBlur"><kbd v-if="!sKw">Ctrl K</kbd></label>
+            <div v-if="sOpen && sKw.trim()" class="gs-pop" @mousedown.prevent>
+              <template v-for="g in sGroups" :key="g.name"><div class="gs-h">{{g.name}}</div>
+                <div v-for="x in g.items" :key="x.key" class="gs-i" :class="{on: sIdx === x.i}" @mouseenter="sIdx = x.i" @click="sGo(x)">
+                  <span class="ico" v-html="icon(x.icon)"></span><span class="gs-t">{{x.title}}</span><span class="gs-s">{{x.sub}}</span></div></template>
+              <div v-if="!sFlat.length" class="gs-empty">{{ sBusy ? '正在查找…' : '没有找到' }}</div>
+            </div>
+          </div>
+          <el-popover placement="bottom-end" :width="300" trigger="click" popper-class="bell-pop" @show="loadBell">
+            <template #reference><button type="button" class="tb-btn" aria-label="消息"><span v-html="icon('bell')"></span><span v-if="bellN" class="bell-n">{{bellN > 99 ? '99+' : bellN}}</span></button></template>
+            <div class="bell-h">待办提醒</div>
+            <div v-for="x in bell" :key="x.k" class="bell-i" :class="{zero: !x.n}" @click="pick(x.tab)"><span class="ico" v-html="icon(x.icon)"></span><span class="t">{{x.title}}</span><b>{{x.n}}</b></div>
+            <div v-if="!bell.length" class="bell-empty">没有需要处理的事</div>
+          </el-popover>
+          <el-dropdown trigger="click" @command="onMe">
             <span class="me"><span class="avatar">{{(user.display_name || user.username).slice(0,1)}}</span><span class="txt">{{user.display_name || user.username}}</span></span>
-            <template #dropdown><el-dropdown-menu><el-dropdown-item disabled>{{user.role_name}}</el-dropdown-item><el-dropdown-item command="pw">修改密码</el-dropdown-item><el-dropdown-item command="out" divided>退出登录</el-dropdown-item></el-dropdown-menu></template>
+            <template #dropdown><el-dropdown-menu><el-dropdown-item disabled>{{user.role_name}}</el-dropdown-item>
+              <el-dropdown-item command="store" divided>门店工作台</el-dropdown-item><el-dropdown-item command="m">手机版</el-dropdown-item>
+              <el-dropdown-item command="pw" divided>修改密码</el-dropdown-item><el-dropdown-item command="out">退出登录</el-dropdown-item></el-dropdown-menu></template>
           </el-dropdown></div>
       </div>
       <div class="content" ref="contentEl" @scroll.passive="onScroll">
@@ -1925,14 +2107,87 @@ const App = {
     const viewProps = computed(() => cur.value[3] === Inventory ? { go, view: tab.value } : (tab.value === 'dashboard' ? { go } : {}));
     // 侧栏品牌块和底部信息：只有一家门店时显示它的名称、地址
     const shop = computed(() => meta.stores.length === 1 ? meta.stores[0] : {});
-    // 侧栏搜索：按名称和说明筛菜单，回车进第一个；Ctrl+K 聚焦
-    const navKw = ref(''), navQ = ref(null);
-    const navMenu = computed(() => { const k = navKw.value.trim(); return k ? menu.value.filter(m => (m[1] + m[6]).includes(k)) : menu.value; });
-    const navGroups = computed(() => [...new Set(navMenu.value.map(m => m[4]))]);
-    const navGo = () => { if (navMenu.value.length) { tab.value = navMenu.value[0][0]; navKw.value = ''; navQ.value && navQ.value.blur(); } };
-    window.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && navQ.value) { e.preventDefault(); navQ.value.focus(); } });
+    const home = computed(() => (menu.value[0] || [])[0]);
+    const pick = (k) => { tab.value = k; navOpen.value = false; };
+    watch(tab, () => { navOpen.value = false; });  // 从搜索、消息、浏览器返回等方式换页时也收起手机抽屉菜单
+    // ---- 侧栏：收起后只留图标（本机记住）；选中项的底色滑到新位置 ----
+    const mini = ref((() => { try { return localStorage.getItem('admin.navMini') === '1'; } catch (e) { return false; } })());
+    const navEl = ref(null), ind = ref({ opacity: 0 }), indReady = ref(false);
+    const placeInd = () => Vue.nextTick(() => {
+      const el = navEl.value && navEl.value.querySelector('.item.on');
+      ind.value = el ? { transform: `translateY(${el.offsetTop}px)`, height: el.offsetHeight + 'px', opacity: 1 } : { opacity: 0 };
+      if (el && !indReady.value) requestAnimationFrame(() => requestAnimationFrame(() => { indReady.value = true; }));  // 第一次定位不做动画
+    });
+    watch(mini, v => { try { localStorage.setItem('admin.navMini', v ? '1' : '0'); } catch (e) {} setTimeout(placeInd, 220); });
+    watch([tab, menu], placeInd);
+    window.addEventListener('resize', placeInd);
+    // ---- 待办数：侧栏角标和顶栏消息 ----
+    const counts = reactive({ orders: 0, reqs: 0, low: 0, expiring: 0 });
+    const badges = computed(() => ({ orders: counts.orders, requests: counts.reqs }));
+    const can = (p) => !!user.value && user.value.permissions.includes(p);
+    const bell = computed(() => [
+      can('reports') && { k: 'o', title: '扫码点单待接单', n: counts.orders, tab: 'orders', icon: 'receipt' },
+      can('inventory') && { k: 'r', title: '要货申请待处理', n: counts.reqs, tab: 'requests', icon: 'transfer' },
+      can('inventory') && { k: 'l', title: '库存低于预警', n: counts.low, tab: 'inventory', icon: 'warehouse' },
+      can('inventory') && { k: 'e', title: '30 天内到期批次', n: counts.expiring, tab: 'batches', icon: 'hourglass' },
+    ].filter(Boolean));
+    const bellN = computed(() => bell.value.reduce((a, x) => a + x.n, 0));
+    const loadBell = async () => {
+      if (!user.value) return;
+      const q = (f) => f.catch(() => null);
+      const [o, r, l, e] = await Promise.all([can('reports') ? q(api.get('/api/orders', { status: 'pending', size: 1 })) : null,
+        can('inventory') ? q(api.get('/api/requisitions', { status: 'pending', size: 1 })) : null,
+        can('inventory') ? q(api.get('/api/stock-alerts')) : null, can('inventory') ? q(api.get('/api/expiry-alerts', { days: 30 })) : null]);
+      counts.orders = o ? o.total : 0; counts.reqs = r ? r.total : 0; counts.low = l ? l.length : 0; counts.expiring = e ? e.length : 0;
+    };
+    setInterval(() => { if (document.visibilityState === 'visible') loadBell(); }, 60000);
+    window.addEventListener('admin:counts', () => loadBell());
+    // ---- 顶栏搜索：页面、要货单、商品、订单号；Ctrl+K 聚焦，上下键选，回车打开 ----
+    const sKw = ref(''), sOpen = ref(false), sIdx = ref(0), sInput = ref(null), sBusy = ref(false);
+    const sProducts = ref([]), sOrders = ref([]);
+    let reqCache = null, sTimer = null, sSeq = 0;
+    const sOpenNow = () => { sOpen.value = true; Vue.nextTick(() => sInput.value && sInput.value.focus()); };
+    const sFocus = () => { sOpen.value = true;
+      if (can('inventory') && !reqCache) reqCache = api.get('/api/requisitions', { size: 200 }).then(r => r.items).catch(() => []); };
+    const sBlur = () => setTimeout(() => { sOpen.value = false; }, 120);
+    const sClose = () => { sKw.value = ''; sInput.value && sInput.value.blur(); };
+    const reqHits = ref([]);
+    watch(sKw, (v) => {
+      const k = v.trim(); sIdx.value = 0; clearTimeout(sTimer);
+      sProducts.value = []; sOrders.value = []; reqHits.value = [];
+      if (!k) return;
+      const seq = ++sSeq; sBusy.value = true;
+      sTimer = setTimeout(async () => {
+        const low = k.toLowerCase();
+        const [rs, ps, os] = await Promise.all([reqCache || [],
+          can('catalog') ? api.get('/api/products', { keyword: k, include_inactive: true }).catch(() => []) : [],
+          can('reports') && k.length >= 4 ? api.get('/api/orders', { keyword: k, size: 5 }).then(r => r.items).catch(() => []) : []]);
+        if (seq !== sSeq) return;
+        reqHits.value = rs.filter(r => [r.no, r.store_name, r.created_by_name, r.remark, ...r.lines.map(l => l.name)].join(' ').toLowerCase().includes(low)).slice(0, 5);
+        sProducts.value = ps.slice(0, 5); sOrders.value = os; sBusy.value = false;
+      }, 200);
+    });
+    const sGroups = computed(() => {
+      const k = sKw.value.trim(); if (!k) return [];
+      let i = 0;
+      const g = (name, items) => ({ name, items: items.map(x => ({ ...x, i: i++ })) });
+      return [
+        g('页面', menu.value.filter(m => (m[1] + m[4] + m[6]).includes(k)).slice(0, 5).map(m => ({ key: 'p' + m[0], title: m[1], sub: m[4], icon: m[5], go: () => pick(m[0]) }))),
+        g('要货单', reqHits.value.map(r => ({ key: 'r' + r.id, title: r.store_name + ' · ' + r.lines.map(l => l.name).join('、'), sub: r.status_text, icon: 'transfer',
+          go: () => { Object.assign(jump, { kind: 'req', id: r.id, n: jump.n + 1 }); pick('requests'); } }))),
+        g('商品', sProducts.value.map(p => ({ key: 'g' + p.id, title: p.name, sub: p.active ? (p.category_name || '') : '已下架', icon: 'package',
+          go: () => { Object.assign(jump, { kind: 'product', id: p.id, n: jump.n + 1 }); pick('products'); } }))),
+        g('订单', sOrders.value.map(o => ({ key: 'o' + o.id, title: o.no, sub: o.store_name + ' · ¥' + yuan(o.payable_amount), icon: 'receipt',
+          go: () => { Object.assign(jump, { kind: 'order', no: o.no, n: jump.n + 1 }); pick('orders'); } }))),
+      ].filter(x => x.items.length);
+    });
+    const sFlat = computed(() => sGroups.value.flatMap(x => x.items));
+    const sMove = (d) => { const n = sFlat.value.length; if (n) sIdx.value = (sIdx.value + d + n) % n; };
+    const sGo = (x) => { x = x || sFlat.value[sIdx.value]; if (!x) return; x.go(); sKw.value = ''; sOpen.value = false; sInput.value && sInput.value.blur(); };
+    window.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && sInput.value) { e.preventDefault(); sOpenNow(); } });
+    const onMe = (c) => { if (c === 'pw') changePw(); else if (c === 'out') logout(); else if (c === 'store') toStore(); else location.href = '/web/m/?ui=m'; };
     const hour = new Date().getHours(), greet = hour < 11 ? '早上好' : (hour < 13 ? '中午好' : (hour < 18 ? '下午好' : '晚上好'));
-    const dateText = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+    const dateText = (() => { const d = new Date(); return (d.getMonth() + 1) + '月' + d.getDate() + '日 星期' + '日一二三四五六'[d.getDay()]; })();
     const toStore = () => { location.href = '/web/store/'; };
     // 滚过一屏出现“回到顶部”，平滑回顶，到顶后自动隐藏
     const contentEl = ref(null), showTop = ref(false);
@@ -1946,6 +2201,7 @@ const App = {
         safe(api.get('/api/areas'))]);
       if (menu.value.length && !menu.value.find(m => m[0] === tab.value)) tab.value = menu.value[0][0];
       ready.value = true;
+      placeInd(); loadBell();
       if (menu.value.length && window.ShouyinAssistant) ShouyinAssistant.mount({ storeId: () => (meta.stores.length === 1 ? meta.stores[0].id : null) });
     };
     const login = async () => {
@@ -1964,10 +2220,11 @@ const App = {
     };
     window.onUnauthorized = () => { user.value = null; ready.value = false; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await loadMeta(); } catch (e) {} } });
-    return { user, lf, busy, tab, navOpen, menu, groups, cur, shop, navKw, navQ, navMenu, navGroups, navGo, greet, dateText, meta, ready, login, logout, changePw, toStore, contentEl, showTop, onScroll, toTop, viewProps, icon: Shouyin.icon };
+    return { user, lf, busy, tab, navOpen, menu, groups, cur, shop, home, pick, mini, navEl, ind, indReady, badges, bell, bellN, loadBell,
+      sKw, sOpen, sIdx, sInput, sBusy, sOpenNow, sFocus, sBlur, sClose, sGroups, sFlat, sMove, sGo, onMe, greet, dateText, meta, ready, login, logout, changePw, toStore, contentEl, showTop, onScroll, toTop, viewProps, icon: Shouyin.icon };
   },
 };
 
 const app = createApp(App); app.config.globalProperties.thumb = Shouyin.thumb;
-app.component('bar-chart', BarChart); app.component('line-chart', LineChart); app.component('donut-chart', DonutChart); app.component('heat-map', HeatMap); app.component('rank-list', RankList);
+app.directive('more', vMore); app.component('empty-state', EmptyState); app.component('bar-chart', BarChart); app.component('line-chart', LineChart); app.component('donut-chart', DonutChart); app.component('heat-map', HeatMap); app.component('rank-list', RankList);
 app.use(ElementPlus, { locale: ElementPlusLocaleZhCn }).mount('#app');

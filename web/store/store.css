@@ -10,7 +10,7 @@
   /* 对齐 Lenso UI 浅色语义色板（light-standard-base） */
   --bg: var(--lenso-background-grouped-primary, #F2F2F7);
   --panel: var(--lenso-background-grouped-secondary, #FFFFFF);
-  --topbar: #E3F1EF;  /* 收银顶栏：浅青 */
+  --topbar: #E8F3FF;  /* 收银顶栏：浅青 */
   --text: var(--lenso-label-primary, #000000);
   --text-2: var(--lenso-label-secondary, rgba(60, 60, 67, 0.62));
   --muted: rgba(60, 60, 67, 0.48);
@@ -21,10 +21,10 @@
   --border: var(--lenso-separator, rgba(0, 0, 0, 0.10));
   --border-soft: var(--lenso-separator-soft, rgba(0, 0, 0, 0.06));
 
-  --primary: var(--lenso-tint, #0A7F79);
-  --primary-text: var(--lenso-tint-text, #0A7F79);
-  --primary-soft: var(--lenso-tint-soft, rgba(10, 127, 121, 0.11));
-  --primary-press: var(--lenso-tint-hover, #066560);
+  --primary: var(--lenso-tint, #0285FF);
+  --primary-text: var(--lenso-tint-text, #0285FF);
+  --primary-soft: var(--lenso-tint-soft, rgba(2, 133, 255, 0.11));
+  --primary-press: var(--lenso-tint-hover, #0169CC);
   --danger: var(--lenso-status-error-text, #D22E31);
   --danger-dot: var(--lenso-system-red, #FF383C);
   --danger-soft: var(--lenso-status-error-soft, rgba(255, 56, 60, 0.11));
@@ -34,13 +34,13 @@
   --warn-soft: var(--lenso-status-warning-soft, rgba(255, 141, 40, 0.13));
 
   /* Element Plus 令牌同步 */
-  --el-color-primary: #0A7F79;
-  --el-color-primary-light-3: #54A5A1;
-  --el-color-primary-light-5: #84BFBC;
-  --el-color-primary-light-7: #B5D9D7;
-  --el-color-primary-light-8: #CEE6E4;
-  --el-color-primary-light-9: #E6F4F3;
-  --el-color-primary-dark-2: #066560;
+  --el-color-primary: #0285FF;
+  --el-color-primary-light-3: #4EAAFF;
+  --el-color-primary-light-5: #80C2FF;
+  --el-color-primary-light-7: #B3DAFF;
+  --el-color-primary-light-8: #CCE6FF;
+  --el-color-primary-light-9: #E6F3FF;
+  --el-color-primary-dark-2: #0169CC;
   --el-color-success: #217F39;
   --el-color-danger: #D22E31;
   --el-color-warning: #A75C1A;
@@ -88,7 +88,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
   backdrop-filter: var(--lenso-glass-chrome-blur);
   -webkit-backdrop-filter: var(--lenso-glass-chrome-blur);
   color: var(--text);
-  border-bottom: 1px solid #CFE3E0;
+  border-bottom: 1px solid #CCE4FF;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -123,7 +123,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
   gap: 3px;
   padding: 4px;
   border-radius: var(--lenso-shape-pill, 9999px);
-  background: rgba(10, 127, 121, 0.08);
+  background: rgba(2, 133, 255, 0.08);
   flex-shrink: 0;
   margin-left: 12px;
 }
@@ -182,7 +182,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
 }
 .ws-top .clock .ico { color: var(--text-2); display: flex; align-items: center; }
 .ws-top .clock .ico svg { width: 16px; height: 16px; }
-.ws-top .tb-sep { width: 1px; height: 20px; background: #CFE3E0; margin: 0 2px; flex-shrink: 0; }
+.ws-top .tb-sep { width: 1px; height: 20px; background: #CCE4FF; margin: 0 2px; flex-shrink: 0; }
 .ws-top .tb {
   display: inline-flex;
   align-items: center;
@@ -322,7 +322,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
 }
 .scan .el-input__wrapper.is-focus {
   background: var(--panel);
-  box-shadow: inset 0 0 0 1.5px var(--primary), 0 1px 4px rgba(10, 127, 121, 0.12);
+  box-shadow: inset 0 0 0 1.5px var(--primary), 0 1px 4px rgba(2, 133, 255, 0.12);
 }
 .scan .el-input__inner { font-size: 16px; height: 48px; color: var(--text); }
 .scan .el-input__prefix-inner { margin-right: 6px; }
@@ -363,7 +363,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
 }
 .kb-btn .ico { color: var(--text-2); display: flex; align-items: center; }
 .kb-btn .ico svg { width: 18px; height: 18px; display: block; }
-.kb-btn.on { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; box-shadow: inset 0 0 0 1px rgba(10, 127, 121, 0.25); }
+.kb-btn.on { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; box-shadow: inset 0 0 0 1px rgba(2, 133, 255, 0.25); }
 .kb-btn.on .ico { color: var(--primary-text); }
 
 .cats {
@@ -419,7 +419,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
   contain-intrinsic-size: 164px 160px;
 }
 .card.in {
-  box-shadow: inset 0 0 0 1.5px var(--primary), 0 4px 14px rgba(10, 127, 121, 0.12);
+  box-shadow: inset 0 0 0 1.5px var(--primary), 0 4px 14px rgba(2, 133, 255, 0.12);
 }
 .card .img {
   height: 64px;
@@ -471,7 +471,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   padding: 0 8px;
-  box-shadow: 0 0 0 2px var(--panel), 0 3px 8px rgba(10, 127, 121, 0.28);
+  box-shadow: 0 0 0 2px var(--panel), 0 3px 8px rgba(2, 133, 255, 0.28);
 }
 
 /* 左栏底部触控键盘托盘：按需展开，铺满宽度无冗余空白 */
@@ -703,9 +703,9 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
   gap: 8px;
 }
 .paybtn:active:not(:disabled) { background: var(--primary-press); }
-.paybtn:disabled { background: #B5D9D7; box-shadow: none; cursor: default; }
+.paybtn:disabled { background: #B3DAFF; box-shadow: none; cursor: default; }
 
-.fn { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.fn { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .fb {
   position: relative;
   height: 52px;
@@ -919,8 +919,8 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
 .odetail > * { flex-shrink: 0; }
 .od-head h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .odetail { gap: 14px; }
-.od-meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--border-soft, #eceef1); border-radius: 8px; overflow: hidden; }
-.od-meta > div { background: var(--bg); padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.od-meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--bg); border-radius: 8px; overflow: hidden; }
+.od-meta > div { box-shadow: inset -1px -1px 0 #E5E6EB; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .od-meta > div.wide { grid-column: span 2; }
 .od-meta span { color: var(--text-2); font-size: 12px; }
 .od-meta b { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
@@ -947,6 +947,7 @@ button, .card, .rc, .chip, .pk, .kb-k, .fb, .el-button { touch-action: manipulat
 .oside > * { flex-shrink: 0; }
 .od-btns { display: flex; flex-direction: column; gap: 10px; }
 .od-btns .bigbtn { width: 100%; height: 54px; font-size: 16px; }
+.od-btns .bigbtn:not(.pri):not(.ok):not(.dng) { box-shadow: inset 0 0 0 1px #E5E6EB; }
 .os-sec { font-weight: 600; margin-top: 8px; padding-top: 12px; border-top: 0.5px solid var(--border); }
 .oside .x-rec { gap: 12px; }
 .oside .x-rec b { font-weight: 500; font-size: 14px; overflow-wrap: anywhere; }
@@ -1191,7 +1192,7 @@ body.osk-dock .pos-right { padding-bottom: var(--osk-h, 0px); }
   .ws-top .tb:hover, .ws-top .who:hover { background: var(--lenso-glass-small-bg-hover); }
   .me-menu button:hover { background: var(--fill); }
   .rc:not(.on):hover, .chip:not(.on):hover, .fb:not(.set):not(:disabled):hover, .kb-btn:not(.on):hover { background: var(--fill-press); }
-  .card:not(.in):hover, .pick:hover, .ocard:not(.pending):hover, .xd .x-card:hover { box-shadow: inset 0 0 0 1.5px var(--primary), 0 4px 12px rgba(10, 127, 121, 0.08); }
+  .card:not(.in):hover, .pick:hover, .ocard:not(.pending):hover, .xd .x-card:hover { box-shadow: inset 0 0 0 1.5px var(--primary), 0 4px 12px rgba(2, 133, 255, 0.08); }
   .rmk:hover { border-color: var(--text-2); }
   .kb-k:hover { background: var(--hover); }
   .kb-enter:hover { background: var(--primary-press); color: #fff; }
@@ -1240,3 +1241,67 @@ body.osk-dock .pos-right { padding-bottom: var(--osk-h, 0px); }
 .touch-dialog .el-button { min-height:44px; min-width:44px; margin:3px; padding:0 12px; font-size:16px; }
 .touch-dialog .el-dialog__body { max-height:66dvh; overflow:auto; }
 .touch-dialog .el-switch { min-height:44px; }
+
+/* 经办人 */
+.od-meta .od-hd { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+.od-meta .od-hd > span { flex-basis: 100%; }
+.od-meta .od-hd .el-button { margin-left: auto; }
+.hd-miss { color: var(--danger); font-weight: 600; }
+.ocard .f-r { display: inline-flex; align-items: center; gap: 8px; }
+.ocard .f-r .hd-miss { font-size: 12px; }
+.hd-dlg .el-dialog__body { display: flex; flex-direction: column; gap: 10px; }
+.hd-sec { display: flex; justify-content: space-between; align-items: center; color: var(--text-2); font-size: 13px; margin-top: 4px; }
+.hd-all { border: 0; background: none; color: var(--primary-text); font: inherit; font-size: 14px; padding: 6px 4px; cursor: pointer; }
+.hd-list { display: flex; flex-direction: column; gap: 6px; max-height: 36vh; overflow: auto; }
+.hd-o { display: flex; align-items: center; gap: 12px; text-align: left; border: 1px solid var(--border); background: var(--panel); border-radius: 8px; padding: 10px 12px; font: inherit; color: var(--text); cursor: pointer; }
+.hd-o.on { border-color: var(--primary); background: var(--primary-soft); }
+.hd-ck { flex-shrink: 0; width: 20px; height: 20px; border-radius: 4px; border: 1.5px solid #C9CDD4; background: #fff; }
+.hd-o.on .hd-ck { border-color: var(--primary); background: var(--primary) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E") center/14px no-repeat; }
+.hd-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.hd-main b { font-weight: 600; }
+.hd-main .muted { font-size: 12px; font-variant-numeric: tabular-nums; }
+.hd-goods { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hd-o .money { font-weight: 600; font-variant-numeric: tabular-nums; }
+.hd-one { font-size: 15px; }
+.hd-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.hd-p { height: 56px; border: 0; border-radius: 8px; background: var(--lenso-fill-quaternary, rgba(116, 116, 128, 0.08)); color: var(--text); font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; touch-action: manipulation; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hd-p:active:not(:disabled) { background: var(--primary-soft); color: var(--primary-text); }
+.hd-p:disabled { color: #AEAEB2; cursor: default; }
+.hd-p.me { box-shadow: inset 0 0 0 1.5px var(--primary); }
+.hd-more { align-self: flex-start; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 4px; padding: 6px 0; cursor: pointer; }
+.hd-more .ico svg { width: 14px; height: 14px; display: block; transition: transform .15s; }
+.hd-more .ico.up svg { transform: rotate(180deg); }
+@media (max-width: 1100px) { .od-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ocard .f-r .hd-miss { white-space: nowrap; }
+
+/* ===== 2026-12-20 新风格：蓝色强调、白顶栏、无边框白卡、更圆的控件、价格加粗 ===== */
+:root {
+  --topbar: #FFFFFF;
+  /* 2026-12-21 Aether：不要大圆角，收银台统一小圆角 */
+  --lenso-shape-sheet: 10px;
+  --lenso-shape-group: 8px;
+  --lenso-shape-content: 8px;
+  --lenso-shape-card: 8px;
+  --lenso-shape-field: 6px;
+  --lenso-shape-pill: 6px;
+  --lenso-surface-shadow: none;
+}
+.ws-top { border-bottom: 1px solid #EEF0F3; }
+.ws-top .store { font-size: 18px; font-weight: 700; }
+.ws-top .tabs { background: #F2F3F5; }
+.ws-top .tab { color: var(--text-2); }
+.ws-top .tab.on { font-weight: 700; }
+.ws-top .tb { border-radius: 6px; }
+.pos-left, .pos-right { box-shadow: none; }
+.card { background: #fff; box-shadow: inset 0 0 0 1px #EEF0F3; }
+.card.in { box-shadow: inset 0 0 0 2px var(--primary); }
+.card .img { height: 72px; border-radius: 6px; background: #EEF6FF; color: var(--primary); }
+.card .n { font-weight: 600; }
+.card .p { color: #E5484D; font-size: 17px; font-weight: 700; }
+.chip.on { background: #1D2129; color: #fff; box-shadow: none; }
+.cart-head b { font-size: 18px; font-weight: 700; }
+.paybtn { border-radius: 8px; font-weight: 700; }
+.fb { border-radius: 6px; background: #F2F3F5; }
+.rc.on { background: #1D2129; color: #fff; box-shadow: none; }
+.pick .pimg { background: #EEF6FF; color: var(--primary); }
+.pick .pp { color: #E5484D; font-weight: 700; }

@@ -1,4 +1,4 @@
-// 手机管理系统：看板（含营收明细）、订单（含详情与接单）、货品（库存/临期/商品改价与线上开关）、更多（交班/销售核对/操作日志/账号管理）
+// 手机管理系统：看板（含常用功能、营收明细）、订单（含详情与接单）、货品（库存/临期/商品改价与线上开关）、全部功能（按分类的功能图标、交班/销售核对/操作日志/账号管理）
 const { createApp, ref, reactive, computed, onMounted, watch } = Vue;
 const { api, yuan, today, printOpts, printReceipt } = Shouyin;
 
@@ -24,7 +24,7 @@ const ICONS = {
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k] || ''}</svg>`;
 
 const App = {
-  components: { MobileCount },
+  components: { MobileCount, MProducts: MPages.pages.products, ...MPages.pages },
   template: `
   <div class="m-shell">
     <div v-if="toast" class="m-toast">{{toast}}</div>
@@ -60,7 +60,7 @@ const App = {
       <!-- 顶部栏 -->
       <header v-if="!sub" class="m-top">
         <div class="m-title">
-          {{ {dash:'看板', orders:'订单', goods:'货品', more:'更多'}[tab] }}
+          {{ {dash:'看板', orders:'订单', goods:'货品', more:'全部功能'}[tab] }}
           <small v-if="tab==='dash'">{{dateText}}</small>
         </div>
         <button v-if="tab==='dash' || tab==='orders'" type="button" class="m-store-btn" @click="storeSheet=true">
@@ -95,6 +95,15 @@ const App = {
           </div>
         </section>
 
+        <section v-if="commonApps.length" class="m-apps" aria-label="常用功能">
+          <h3>常用功能<button type="button" class="m-apps-all" @click="goTab('more')">全部功能 ›</button></h3>
+          <div class="m-apps-grid">
+            <button v-for="x in commonApps" :key="x.name" type="button" class="m-app" @click="x.go()">
+              <span class="m-app-ico" :class="x.c" v-html="appIcon(x.icon)"></span><span class="m-app-n">{{x.name}}</span>
+            </button>
+          </div>
+        </section>
+
         <div class="m-tiles">
           <div class="m-tile">
             <span class="lbl">本月实收</span>
@@ -110,7 +119,8 @@ const App = {
 
         <button type="button" class="m-card" style="text-align:left" @click="openRevenue">
           <div class="m-h"><span>近 14 天实收</span><span class="m-link">营收明细 ›</span></div>
-          <div class="m-bars">
+          <div v-if="dash.trend.length && !dash.trend.some(d => d.val > 0)" class="m-bars-empty">近 14 天还没有收款，开单后这里会显示每天的实收</div>
+          <div v-else class="m-bars">
             <i v-for="(d, i) in dash.trend" :key="d.label" :class="{on: i === dash.trend.length - 1}" :style="{height: d.h + '%'}" :title="d.label + ' ¥' + yuan(d.val)"></i>
           </div>
           <div class="m-bars-axis" v-if="dash.trend.length">
@@ -139,7 +149,7 @@ const App = {
         <div class="m-card">
           <div class="m-h">渠道占比</div>
           <div class="m-split-bar">
-            <span :style="{width: posPct + '%', background: '#0A7F79'}"></span>
+            <span :style="{width: posPct + '%', background: '#0285FF'}"></span>
             <span :style="{width: (100 - posPct) + '%', background: '#00C0E8'}"></span>
           </div>
           <div class="m-line"><span>门店收银</span><b>{{rev.total.pos_orders || 0}} 单（{{posPct}}%）</b></div>
@@ -160,7 +170,7 @@ const App = {
         <div class="m-tiles m-tiles3">
           <div class="m-tile"><span class="lbl">待接单</span><span class="val warn">{{ord.counts.pending || 0}}</span></div>
           <div class="m-tile"><span class="lbl">待收款</span><span class="val">{{ord.counts.unpaid || 0}}</span></div>
-          <div class="m-tile"><span class="lbl">当前列表</span><span class="val">{{ord.total}}</span></div>
+          <div class="m-tile"><span class="lbl">当前列表</span><span class="val">{{ord.loading ? '–' : ord.total}}</span></div>
         </div>
         <div class="m-search-row">
           <label class="m-search">
@@ -174,19 +184,26 @@ const App = {
         <div class="m-seg">
           <button v-for="s in [['all','全部'],['pending','待接单'],['unpaid','待收款'],['completed','已完成'],['refund','有退款']]" :key="s[0]" type="button" :class="{on: ord.status===s[0]}" @click="ord.status=s[0]; loadOrders()">{{s[1]}}</button>
         </div>
-        <div v-if="!ord.rows.length" class="m-empty">暂无符合条件的订单</div>
+        <button v-if="ord.counts.no_handler || ord.status === 'handler'" type="button" class="m-hdbar" :class="{on: ord.status === 'handler'}" @click="ord.status = ord.status === 'handler' ? 'all' : 'handler'; loadOrders()">
+          <i class="m-dotn">{{ord.counts.no_handler || 0}}</i><span>笔订单未选经办人</span><b>{{ord.status === 'handler' ? '看全部 ›' : '只看这些 ›'}}</b></button>
+        <div v-if="ord.loading" class="m-skel" aria-label="加载中"><i v-for="k in 4" :key="k"></i></div>
+        <div v-else-if="!ord.rows.length" class="m-empty">暂无符合条件的订单
+          <button v-if="ord.status !== 'all' || ord.kw || ord.source" type="button" class="m-btn m-empty-btn" @click="ord.status = 'all'; ord.kw = ''; ord.source = ''; loadOrders()">查看全部订单</button></div>
+        <template v-else>
         <button v-for="o in ord.rows" :key="o.id" type="button" class="m-row" @click="openOrder(o)">
           <div class="main">
             <span class="m-name">{{orderTitle(o)}}</span>
-            <span class="m-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{o.items.map(i => i.product_name + ' ×' + i.qty).join('、')}}</span>
-            <span class="m-sub num">{{shortTime(o.created_at)}} · {{o.source === 'online' ? '扫码点单' : '门店收银'}}</span>
+            <span class="m-sub m-goods"><span class="g">{{o.items.map(i => i.product_name + ' ×' + i.qty).join('、')}}</span><span class="n">共 {{o.items.reduce((a, i) => a + (+i.qty || 0), 0)}} 件</span></span>
+            <span class="m-sub num">{{shortTime(o.created_at)}}<template v-if="o.source === 'online'"> · 扫码点单</template></span>
           </div>
           <div class="side">
             <span class="amt">¥{{yuan(o.payable_amount)}}</span>
-            <span class="m-tag" :class="ordTagCls(o)">{{o.status_text}}</span>
+            <span v-if="o.handler_pending" class="m-tag m-tr">未选经办人</span>
+            <span v-else class="m-tag" :class="ordTagCls(o)">{{o.status_text}}</span>
           </div>
           <span class="m-chev">›</span>
         </button>
+        </template>
       </main>
 
       <!-- ===== 子页：订单详情 ===== -->
@@ -203,6 +220,8 @@ const App = {
               <a :href="'tel:' + ordDetail.contact_phone">拨号</a>
             </div>
             <div v-if="ordDetail.remark" class="m-line"><span>备注</span><b style="color:var(--danger)">{{ordDetail.remark}}</b></div>
+            <div v-if="ordDetail.handler_name || ordDetail.handler_pending" class="m-line"><span>经办人</span>
+              <b v-if="ordDetail.handler_name">{{ordDetail.handler_name}}</b><b v-else style="color:var(--danger)">未选</b></div>
           </div>
           <div class="m-card">
             <div class="m-h">商品明细</div>
@@ -221,9 +240,10 @@ const App = {
             <div v-for="(l, i) in ordDetail.logs" :key="i" class="m-sub num" style="line-height:1.6">{{shortTime(l.created_at)}} · {{l.action}} {{l.detail}}</div>
           </div>
         </main>
-        <div v-if="ordDetail.status === 'pending' || can('orders')" class="m-btnbar">
+        <div v-if="ordDetail.status === 'pending' || can('orders') || can('pos')" class="m-btnbar">
           <button v-if="can('reprint')" type="button" class="m-btn" @click="printOrd">补打小票</button>
           <button v-if="can('orders') && ordDetail.status === 'pending'" type="button" class="m-btn pri" @click="acceptOrd">接单</button>
+          <button v-if="(can('orders') || can('pos')) && (ordDetail.handler_pending || ordDetail.handler_name)" type="button" class="m-btn" :class="{pri: ordDetail.handler_pending}" @click="openHandlers">{{ordDetail.handler_name ? '更换经办人' : '选择经办人'}}</button>
         </div>
       </template>
 
@@ -246,21 +266,23 @@ const App = {
             <button type="button" class="m-chip" :class="{on: stockFilter==='low'}" @click="stockFilter='low'">低于预警 {{stockLowCount}}</button>
             <button type="button" class="m-chip" :class="{on: stockFilter==='zero'}" @click="stockFilter='zero'">缺货 {{stockZeroCount}}</button>
           </div>
-          <div v-if="!shownStock.length" class="m-empty">暂无匹配的库存品</div>
+          <div v-if="!stockLoaded" class="m-skel" aria-label="加载中"><i v-for="k in 6" :key="k"></i></div>
+          <div v-else-if="!shownStock.length" class="m-empty">{{ stockKw ? '没有匹配的库存品' : (stockFilter === 'all' ? '这个地点还没有库存品' : '没有' + (stockFilter === 'low' ? '低于预警' : '缺货') + '的库存品') }}</div>
           <div v-else class="m-list">
             <div v-for="r in shownStock.slice(0, 80)" :key="r.stock_item_id" class="m-item" style="min-height:58px">
               <div class="m-item-main">
                 <span class="m-name">{{r.name}}</span>
-                <span class="m-sub num"><template v-if="+r.expired_qty"><span style="color:var(--danger)">其中过期 {{r.expired_qty}}</span> · </template>预警量 {{r.alert_qty ?? '—'}} {{r.unit || ''}}</span>
+                <span class="m-sub num"><template v-if="+r.expired_qty"><span style="color:var(--danger)">其中过期 {{r.expired_qty}}</span> · </template>预警量 <template v-if="r.alert_qty != null">{{r.alert_qty}} {{r.unit || ''}}</template><template v-else>未设置</template></span>
               </div>
-              <b class="num" style="font-size:20px;font-weight:600" :style="{color: r.current <= 0 ? 'var(--danger)' : (r.low ? 'var(--warn)' : 'var(--text)')}">{{r.current}}</b>
+              <span class="m-qty"><b class="num" :style="{color: r.current <= 0 ? 'var(--danger)' : (r.low ? 'var(--warn)' : 'var(--text)')}">{{r.current}}</b><small>{{r.unit || ''}}</small></span>
             </div>
           </div>
         </template>
 
         <!-- 临期 -->
         <template v-if="goodsSeg==='expiry'">
-          <div v-if="!expiryRows.length" class="m-empty">当前没有临期或已过期批次</div>
+          <div v-if="!expiryLoaded" class="m-skel" aria-label="加载中"><i v-for="k in 4" :key="k"></i></div>
+          <div v-else-if="!expiryRows.length" class="m-empty">当前没有临期或已过期批次</div>
           <template v-else>
             <template v-if="expiredList.length">
               <div class="m-sectitle">已过期（{{expiredList.length}}）</div>
@@ -290,32 +312,11 @@ const App = {
           <div class="m-sub" style="text-align:center">临期天数可在电脑端“业务规则”中调整</div>
         </template>
 
-        <!-- 商品 -->
-        <template v-if="goodsSeg==='products'">
-          <label class="m-search">
-            <span style="display:flex" v-html="svg('search')"></span>
-            <input v-model.trim="prodKw" type="search" placeholder="名称 / 助记码 / 条码" @keyup.enter="loadProducts">
-          </label>
-          <div v-if="!prodRows.length" class="m-empty">暂无匹配商品</div>
-          <div v-else class="m-list">
-            <div v-for="p in prodRows.slice(0, 80)" :key="p.id" class="m-item" style="min-height:68px">
-              <div class="m-thumb" :style="p.image ? {backgroundImage:'url(' + JSON.stringify(thumb(p.image, 120)) + ')'} : {}"><template v-if="!p.image"><svg class="ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></template></div>
-              <div class="m-item-main">
-                <span class="m-name">{{p.name}}</span>
-                <button v-if="can('catalog')" type="button" style="text-align:left;color:var(--primary);font-size:14px;font-weight:500" class="num" @click="openPrice(p)">¥{{priceText(p)}} · 改价</button>
-                <span v-else class="m-sub num">¥{{priceText(p)}}</span>
-              </div>
-              <div v-if="can('catalog')" style="display:flex;flex-direction:column;align-items:center;gap:2px">
-                <button type="button" class="m-switch" :class="{on: p.online_visible}" role="switch" :aria-checked="p.online_visible" aria-label="线上可见" @click="toggleOnline(p)"></button>
-                <span class="m-sub" style="font-size:11px">线上</span>
-              </div>
-            </div>
-          </div>
-          <div class="m-sub" style="text-align:center">新增商品、规格和库存品绑定请在电脑端操作</div>
-        </template>
+        <!-- 商品：和“商品档案”同一个列表，点商品进编辑；线上上下架在“线上商品”里管 -->
+        <m-products v-if="goodsSeg==='products'" embedded :ctx="ctx" :active="!pages.length" @open="openPage"></m-products>
       </main>
 
-      <!-- ===== Tab 4：更多 ===== -->
+      <!-- ===== Tab 4：全部功能 ===== -->
       <main v-if="sub==='count' && can('inventory')" class="m-body"><mobile-count/></main>
       <main v-if="sub==='exceptions' && can('reports')" class="m-body">
         <div class="m-card"><input type="date" class="m-inp" v-model="dayCheck" @change="exceptions">
@@ -338,9 +339,9 @@ const App = {
         <section v-for="g in appGroups" :key="g.name" class="m-apps">
           <h3>{{g.name}}</h3>
           <div class="m-apps-grid">
-            <component :is="x.href ? 'a' : 'button'" v-for="x in g.items" :key="x.name" class="m-app" :href="x.href" :type="x.href ? null : 'button'" @click="x.go && x.go()">
-              <span class="m-app-ico" v-html="appIcon(x.icon)"></span>{{x.name}}
-            </component>
+            <button v-for="x in g.items" :key="x.name" type="button" class="m-app" @click="x.go()">
+              <span class="m-app-ico" :class="x.c" v-html="appIcon(x.icon)"></span><span class="m-app-n">{{x.name}}</span>
+            </button>
           </div>
         </section>
 
@@ -444,8 +445,14 @@ const App = {
         <button type="button" class="m-tab" :class="{on: tab==='dash'}" @click="goTab('dash')"><span class="ti" v-html="svg('dash')"></span>看板</button>
         <button type="button" class="m-tab" :class="{on: tab==='orders'}" @click="goTab('orders')"><span class="ti"><span style="display:flex" v-html="svg('orders')"></span><span v-if="ord.counts.pending" class="bdg">{{ord.counts.pending}}</span></span>订单</button>
         <button type="button" class="m-tab" :class="{on: tab==='goods'}" @click="goTab('goods')"><span class="ti"><span style="display:flex" v-html="svg('goods')"></span><span v-if="goodsAlertCount" class="bdg">{{goodsAlertCount}}</span></span>货品</button>
-        <button type="button" class="m-tab" :class="{on: tab==='more'}" @click="goTab('more')"><span class="ti" v-html="svg('more')"></span>更多</button>
+        <button type="button" class="m-tab" :class="{on: tab==='more'}" @click="goTab('more')"><span class="ti" v-html="svg('more')"></span>全部功能</button>
       </nav>
+    </template>
+
+    <!-- 功能页（商品档案、线上商品…）：盖在主界面上，一页叠一页；返回时回到上一页，下面的页面保留滚动位置 -->
+    <template v-if="user && user.is_admin">
+      <component v-for="(pg, i) in pages" :key="pg.key" :is="pg.name" v-show="i === pages.length - 1" v-bind="pg.props" :ctx="ctx" :active="i === pages.length - 1"
+        @back="closePage" @open="openPage"></component>
     </template>
 
     <!-- 门店选择弹窗 -->
@@ -453,10 +460,24 @@ const App = {
       <section class="m-sheet">
         <div class="m-grab"></div>
         <div class="m-list">
-          <button type="button" class="m-item" style="justify-content:center" :style="storeId === null ? 'color:var(--primary);font-weight:600' : ''" @click="pickStore(null)">全部门店</button>
-          <button v-for="s in stores" :key="s.id" type="button" class="m-item" style="justify-content:center" :style="storeId === s.id ? 'color:var(--primary);font-weight:600' : ''" @click="pickStore(s.id)">{{s.name}}</button>
+          <button type="button" class="m-item m-opt" :class="{on: storeId === null}" @click="pickStore(null)"><span>全部门店</span><span class="m-check" aria-hidden="true">✓</span></button>
+          <button v-for="s in stores" :key="s.id" type="button" class="m-item m-opt" :class="{on: storeId === s.id}" @click="pickStore(s.id)"><span>{{s.name}}</span><span class="m-check" aria-hidden="true">✓</span></button>
         </div>
-        <div class="m-list"><button type="button" class="m-item" style="justify-content:center;color:var(--primary);font-weight:600" @click="storeSheet=false">取消</button></div>
+        <div class="m-list"><button type="button" class="m-item m-cancel" @click="storeSheet=false">取消</button></div>
+      </section>
+    </div>
+
+    <!-- 选经办人：订单完成后选经手的员工，本店的排前面 -->
+    <div v-if="hdSheet" class="m-mask" @click.self="hdSheet=false">
+      <section class="m-sheet">
+        <div class="m-grab"></div>
+        <div class="m-h" style="text-align:center">选择经办人</div>
+        <div class="m-list">
+          <div v-if="!hdList.length" class="m-empty">加载中…</div>
+          <button v-for="u in hdList" :key="u.id" type="button" class="m-item" style="justify-content:space-between" :disabled="hdBusy" @click="pickHandler(u)">
+            <span :style="ordDetail && ordDetail.handler_id === u.id ? 'color:var(--primary);font-weight:600' : ''">{{u.name}}</span><span class="m-sub">{{u.here ? '本店' : ''}}</span></button>
+        </div>
+        <div class="m-list"><button type="button" class="m-item m-cancel" @click="hdSheet=false">取消</button></div>
       </section>
     </div>
 
@@ -465,25 +486,9 @@ const App = {
       <section class="m-sheet">
         <div class="m-grab"></div>
         <div class="m-list">
-          <button v-for="l in locations" :key="l.id" type="button" class="m-item" style="justify-content:center" :style="locId === l.id ? 'color:var(--primary);font-weight:600' : ''" @click="locId = l.id; locSheet = false; loadStock()">{{l.name}}</button>
+          <button v-for="l in locations" :key="l.id" type="button" class="m-item m-opt" :class="{on: locId === l.id}" @click="locId = l.id; locSheet = false; loadStock()"><span>{{l.name}}</span><span class="m-check" aria-hidden="true">✓</span></button>
         </div>
-        <div class="m-list"><button type="button" class="m-item" style="justify-content:center;color:var(--primary);font-weight:600" @click="locSheet=false">取消</button></div>
-      </section>
-    </div>
-
-    <!-- 商品改价弹窗 -->
-    <div v-if="priceProd" class="m-mask" @click.self="priceProd=null">
-      <section class="m-sheet">
-        <div class="m-grab"></div>
-        <div style="text-align:center"><b style="font-size:17px">{{priceProd.name}}</b><div class="m-sub">修改售价（元）</div></div>
-        <div class="m-list">
-          <div v-for="s in priceSkus" :key="s.id" class="m-item">
-            <span class="m-name" style="flex:1">{{s.name === '默认' ? '统一售价' : s.name}}</span>
-            <input v-model="s.price_y" inputmode="decimal" class="m-inp num" style="width:120px;height:38px;text-align:right" />
-          </div>
-        </div>
-        <button type="button" class="m-btn pri block" :disabled="saving" @click="savePrice">{{saving ? '正在保存…' : '保存售价'}}</button>
-        <button type="button" class="m-btn block" @click="priceProd=null">取消</button>
+        <div class="m-list"><button type="button" class="m-item m-cancel" @click="locSheet=false">取消</button></div>
       </section>
     </div>
 
@@ -496,7 +501,7 @@ const App = {
           <button type="button" class="m-item" style="justify-content:center;color:var(--primary)" @click="resetUserPw(acctSel)">重置密码</button>
           <button type="button" class="m-item" style="justify-content:center" :style="{color: acctSel.active ? 'var(--danger)' : 'var(--success)'}" @click="toggleUserActive(acctSel)">{{acctSel.active ? '停用账号' : '启用账号'}}</button>
         </div>
-        <div class="m-list"><button type="button" class="m-item" style="justify-content:center;color:var(--primary);font-weight:600" @click="acctSel=null">取消</button></div>
+        <div class="m-list"><button type="button" class="m-item m-cancel" @click="acctSel=null">取消</button></div>
       </section>
     </div>
   </div>`,
@@ -510,8 +515,8 @@ const App = {
     const stores = ref([]), storeId = ref(null), storeSheet = ref(false);
     const locations = ref([]), locId = ref(null), locSheet = ref(false);
     const curStoreName = computed(() => storeId.value == null ? '全部门店' : ((stores.value.find(s => s.id === storeId.value) || {}).name || '门店'));
-    const curLocName = computed(() => (locations.value.find(l => l.id === locId.value) || {}).name || '地点');
-    const dateText = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+    const curLocName = computed(() => (locations.value.find(l => l.id === locId.value) || {}).name || '加载中…');
+    const dateText = (() => { const d = new Date(); return (d.getMonth() + 1) + '月' + d.getDate() + '日 星期' + '日一二三四五六'[d.getDay()]; })();
 
     // 看板数据
     const dash = reactive({ today: {}, yesterday: {}, month: {}, trend: [], alerts: [], expiry: [] });
@@ -522,6 +527,7 @@ const App = {
       const zero = dash.alerts.filter(x => x.qty <= 0);
       if (zero.length) list.push({ key: 'zero', cls: 'red', badge: String(zero.length), text: zero.length + ' 个库存品缺货', go: () => { tab.value = 'goods'; goodsSeg.value = 'stock'; stockFilter.value = 'zero'; loadStock(); } });
       if (ord.counts.pending) list.push({ key: 'pend', cls: 'orange', badge: String(ord.counts.pending), text: ord.counts.pending + ' 笔扫码订单待接单', go: () => { tab.value = 'orders'; ord.status = 'pending'; loadOrders(); } });
+      if (ord.counts.no_handler) list.push({ key: 'hd', cls: 'red', badge: String(ord.counts.no_handler), text: ord.counts.no_handler + ' 笔订单未选经办人', go: () => { tab.value = 'orders'; ord.status = 'handler'; loadOrders(); } });
       return list;
     });
     const todayDelta = computed(() => {
@@ -541,7 +547,7 @@ const App = {
           api.get('/api/orders', { status: 'pending', size: 1, store_id: st }),
         ]);
         dash.today = a.total || {}; dash.yesterday = y.total || {}; dash.month = m.total || {};
-        ord.counts.pending = po.total || 0;
+        ord.counts.pending = po.total || 0; ord.counts.no_handler = (po.counts || {}).no_handler || 0;
         const map = {};
         (tr.rows || []).forEach(r => { map[r.period] = (map[r.period] || 0) + (r.net || 0); });
         const arr = [];
@@ -577,19 +583,34 @@ const App = {
     const openRevenue = () => { sub.value = 'revenue'; loadRevenue(); };
 
     // 订单
-    const ord = reactive({ status: 'all', source: '', kw: '', rows: [], total: 0, counts: {} });
+    const ord = reactive({ status: 'all', source: '', kw: '', rows: [], total: 0, counts: {}, loading: false });
+    let ordSeq = 0;
     const ordDetail = ref(null);
-    const ordFilters = { all: {}, pending: { status: 'pending' }, unpaid: { status: 'accepted', pay_status: 'unpaid' }, completed: { status: 'completed' }, refund: { pay_status: 'partial_refunded,refunded,refunding,refund_failed' } };
+    const ordFilters = { handler: { handler: 'none' }, all: {}, pending: { status: 'pending' }, unpaid: { status: 'accepted', pay_status: 'unpaid' }, completed: { status: 'completed' }, refund: { pay_status: 'partial_refunded,refunded,refunding,refund_failed' } };
     const orderTitle = (o) => o.source === 'online' ? (((o.area_name || '') + ' ' + (o.location_note || '')).trim() || '扫码点单') : '门店收银';
     const ordTagCls = (o) => o.status === 'pending' ? 'm-tr' : (o.status === 'completed' ? 'm-tg' : (o.status === 'cancelled' ? 'm-tn' : 'm-to'));
+    // 切筛选时先清空旧列表进入加载，只认最后一次请求的结果，不会闪上一筛选的订单和计数
     const loadOrders = async () => {
+      const n = ++ordSeq; ord.loading = true; ord.rows = []; syncHash();
       try {
         const r = await api.get('/api/orders', { store_id: storeId.value || undefined, source: ord.source || undefined, keyword: ord.kw || undefined, ...ordFilters[ord.status], page: 1, size: 50 });
+        if (n !== ordSeq) return;
         ord.rows = r.items || []; ord.total = r.total || 0; ord.counts = r.counts || {};
-      } catch (e) { tip(e.message); }
+      } catch (e) { if (n === ordSeq) tip(e.message); } finally { if (n === ordSeq) ord.loading = false; }
     };
     const openOrder = async (o) => {
       try { ordDetail.value = await api.get('/api/orders/' + o.id); sub.value = 'orderDetail'; } catch (e) { tip(e.message); }
+    };
+    const hdSheet = ref(false), hdList = ref([]), hdBusy = ref(false);
+    const openHandlers = async () => {
+      hdSheet.value = true; hdList.value = [];
+      try { hdList.value = await api.get('/api/orders/handlers', { store_id: ordDetail.value.store_id }); } catch (e) { hdSheet.value = false; tip(e.message); }
+    };
+    const pickHandler = async (u) => {
+      if (hdBusy.value) return; hdBusy.value = true;
+      try { await api.post('/api/orders/handler', { order_ids: [ordDetail.value.id], user_id: u.id }); tip('经办人：' + u.name);
+        hdSheet.value = false; ordDetail.value = await api.get('/api/orders/' + ordDetail.value.id); loadOrders(); }
+      catch (e) { tip(e.message); } finally { hdBusy.value = false; }
     };
     const acceptOrd = async () => {
       try { await api.post('/api/orders/' + ordDetail.value.id + '/accept'); tip('已接单'); ordDetail.value = await api.get('/api/orders/' + ordDetail.value.id); loadOrders(); } catch (e) { tip(e.message); }
@@ -602,7 +623,9 @@ const App = {
     };
 
     // 货品（库存 / 临期 / 商品）
-    const goodsSeg = ref('stock'), stockKw = ref(''), stockFilter = ref('low'), stockRows = ref([]), expiryRows = ref([]), prodKw = ref(''), prodRows = ref([]);
+    // 库存默认看全部：只看“低于预警”时，数据多但没有预警的店首屏会是空的
+    const goodsSeg = ref('stock'), stockKw = ref(''), stockFilter = ref('all'), stockRows = ref([]), expiryRows = ref([]);
+    const stockLoaded = ref(false), expiryLoaded = ref(false);
     const goodsAlertCount = computed(() => dash.expiry.filter(x => x.expired).length + dash.alerts.filter(x => x.qty <= 0).length);
     const stockLowCount = computed(() => stockRows.value.filter(r => r.low).length);
     const stockZeroCount = computed(() => stockRows.value.filter(r => r.current <= 0).length);
@@ -621,32 +644,14 @@ const App = {
       if (!locations.value.length && can('inventory')) {
         try { locations.value = await api.get('/api/locations'); if (locations.value.length) locId.value = locations.value[0].id; } catch (e) {}
       }
-      if (!locId.value) return;
-      try { const d = today(); stockRows.value = await api.get('/api/stock-ledger', { location_id: locId.value, begin: d, end: d }); } catch (e) { tip(e.message); }
+      syncHash();
+      if (!locId.value) { stockLoaded.value = true; return; }
+      stockLoaded.value = false;
+      try { const d = today(); stockRows.value = await api.get('/api/stock-ledger', { location_id: locId.value, begin: d, end: d }); } catch (e) { tip(e.message); } finally { stockLoaded.value = true; }
     };
-    const loadExpiry = async () => { try { expiryRows.value = await api.get('/api/expiry-alerts'); dash.expiry = expiryRows.value; } catch (e) { tip(e.message); } };
-    const loadProducts = async () => { try { prodRows.value = await api.get('/api/products', { keyword: prodKw.value || undefined }); } catch (e) { tip(e.message); } };
-    const priceText = (p) => { const ps = (p.skus || []).map(s => s.price); if (!ps.length) return '0.00'; const a = Math.min(...ps), b = Math.max(...ps); return a === b ? yuan(a) : yuan(a) + ' 起'; };
-    const toggleOnline = async (p) => {
-      const next = !p.online_visible;
-      try {
-        await api.put('/api/products/' + p.id, { ...p, online_visible: next });
-        p.online_visible = next; tip(next ? '已设为线上可见' : '已从线上点单下架');
-      } catch (e) { tip(e.message); }
-    };
-    const priceProd = ref(null), priceSkus = ref([]);
-    const openPrice = (p) => { priceProd.value = p; priceSkus.value = (p.skus || []).map(s => ({ ...s, price_y: yuan(s.price) })); };
-    const savePrice = async () => {
-      for (const s of priceSkus.value) { if (parseMoney(s.price_y) === null) return tip('售价请填合法数字，如 12 或 12.5'); }
-      saving.value = true;
-      try {
-        const body = { ...priceProd.value, skus: priceSkus.value.map((s, i) => ({ id: s.id, name: s.name, barcode: s.barcode || '', price: parseMoney(s.price_y), cost: s.cost, stock_item_id: s.stock_item_id || null, deduct_qty: s.deduct_qty || 1, image: s.image || '', active: s.active !== false, sort: i })) };
-        await api.put('/api/products/' + priceProd.value.id, body);
-        tip('售价已更新'); priceProd.value = null; loadProducts();
-      } catch (e) { tip(e.message); } finally { saving.value = false; }
-    };
-
-    // 更多：门店开关 / 交班 / 销售核对 / 日志 / 账号
+    const loadExpiry = async () => { syncHash(); try { expiryRows.value = await api.get('/api/expiry-alerts'); dash.expiry = expiryRows.value; } catch (e) { tip(e.message); } finally { expiryLoaded.value = true; } };
+    const loadProducts = () => syncHash();
+    // 全部功能：门店开关 / 交班 / 销售核对 / 日志 / 账号
     const toggleStoreOnline = async (s) => {
       const next = s.accept_online_orders === false;
       try { await api.put('/api/stores/' + s.id, { ...s, accept_online_orders: next }); s.accept_online_orders = next; tip(next ? '已开启线上接单' : '已关闭线上接单'); } catch (e) { tip(e.message); }
@@ -691,8 +696,45 @@ const App = {
     };
     const subTitle = computed(() => ({ count:'扫码盘点', exceptions:'收款核查', revenue: '营收明细', orderDetail: '订单详情', shifts: '交班记录', sales: '商品销售核对', audit: '操作日志', accounts: '账号管理' }[sub.value] || ''));
     const backSub = () => { sub.value = ''; };
+    // 当前页记在网址 # 后面（#dashboard / #orders / #goods/stock …），刷新或从电脑版页面返回时回到原来的页面。
+    // 第一次打开不写 #，网址保持 /web/m/
+    let hashReady = false;
+    const TAB_HASH = { dash: 'dashboard', orders: 'orders', goods: 'goods', more: 'more' };
+    // 换主标签时新增一条历史（手机返回键回到上一个标签）；同一标签里换子标签只改当前这条
+    let fromPop = false;
+    const syncHash = (push) => {
+      if (!hashReady || !user.value || fromPop) return;
+      let h = TAB_HASH[tab.value] || 'dashboard';
+      if (tab.value === 'goods') h += '/' + goodsSeg.value;
+      if (tab.value === 'orders' && ord.status !== 'all') h += '/' + ord.status;
+      if (location.hash.slice(1) === h) return;
+      const curTab = decodeURIComponent(location.hash.slice(1)).split('/')[0];
+      if (push === true && curTab !== h.split('/')[0]) history.pushState(null, '', '#' + h);
+      else history.replaceState(null, '', '#' + h);
+    };
+    const readHash = () => {
+      const [t, s2] = decodeURIComponent(location.hash.slice(1)).split('/');
+      // 刷新时停在功能页：先回到“全部功能”，再打开这一页（编辑页回到商品档案）
+      if (t === 'p' && MPages.pages[s2]) {
+        const name = ({ productEdit: 'products', stockDoc: 'stockIO', areaRules: 'stores' })[s2] || s2;
+        history.replaceState(null, '', '#more'); goTab('more'); openPage(name); return true;
+      }
+      const k = Object.keys(TAB_HASH).find(x => TAB_HASH[x] === t);
+      if (!k) return false;
+      if (k === 'goods' && ['stock', 'expiry', 'products'].includes(s2)) goodsSeg.value = s2;
+      if (k === 'orders' && s2 && ordFilters[s2]) ord.status = s2;
+      goTab(k); return true;
+    };
+    // 返回 / 前进：按网址切回对应标签，不再写历史；回到第一次打开时（没有 #）就是看板
+    window.addEventListener('popstate', (e) => {
+      if (!user.value || !user.value.is_admin) return;
+      const depth = (e.state && e.state.mp) || 0;
+      if (pages.value.length > depth) { while (pages.value.length > depth) popPage(); return; }
+      fromPop = true;
+      try { if (!readHash()) { tab.value = 'dash'; sub.value = ''; loadDash(); } } finally { fromPop = false; }
+    });
     const goTab = (t) => {
-      tab.value = t; sub.value = '';
+      tab.value = t; sub.value = ''; hashReady = true; syncHash(true);
       if (t === 'dash') loadDash();
       else if (t === 'orders') loadOrders();
       else if (t === 'goods') { if (goodsSeg.value === 'stock') loadStock(); else if (goodsSeg.value === 'expiry') loadExpiry(); else loadProducts(); }
@@ -703,6 +745,7 @@ const App = {
       if (!user.value || !user.value.is_admin) return;
       try { stores.value = await api.get('/api/stores'); } catch (e) {}
       loadDash();
+      if (location.hash.length > 1) readHash();
       if (window.ShouyinAssistant) ShouyinAssistant.mount({ storeId: () => (stores.value.length === 1 ? stores.value[0].id : null) });
     };
     const login = async () => {
@@ -710,41 +753,60 @@ const App = {
       try { const r = await api.post('/api/auth/login', lf); api.setToken(r.token); user.value = r.user; await afterLogin(); }
       catch (e) { tip(e.message); } finally { busy.value = false; }
     };
-    const logout = () => { if (!confirm('确定退出登录？')) return; api.setToken(''); user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
-    window.onUnauthorized = () => { user.value = null; sub.value = ''; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
+    const logout = () => { if (!confirm('确定退出登录？')) return; api.setToken(''); user.value = null; sub.value = ''; pages.value = []; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
+    window.onUnauthorized = () => { user.value = null; sub.value = ''; pages.value = []; window.ShouyinAssistant && ShouyinAssistant.unmount(); };
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await afterLogin(); } catch (e) {} } });
-    // “更多”页：按分类排的功能图标。手机版已有的打开手机页面，其余打开后台对应页（手机排版）；按权限显示
-    const A = (name, icon, perm, k) => ({ name, icon, perm, href: '/web/admin/#' + k });
+    // 功能页：一页叠一页（商品档案 → 编辑商品），每开一页记一条历史，手机返回键回到上一页
+    const pages = ref([]);
+    let pageSeq = 0;
+    const ctx = { can, tip, stores };
+    const openPage = (name, props) => {
+      if (!MPages.pages[name]) return;
+      pages.value.push({ key: ++pageSeq, name, props: props || {} });
+      history.pushState({ mp: pages.value.length }, '', '#p/' + name);
+    };
+    const closePage = () => { if (pages.value.length) history.back(); };
+    const popPage = () => { pages.value.pop(); };
+    watch(() => pages.value.length, (n) => document.body.classList.toggle('mp-open', n > 0));
+    // “全部功能”页：按分类排的功能图标。手机版已有的打开手机页面，其余打开后台对应页（手机排版）；按权限显示
+    const P = (name, icon, perm, k) => ({ name, icon, perm, go: () => openPage(k) });
     const APPS = [
-      ['经营', [{ name: '经营概况', icon: 'home', perm: 'reports', go: () => goTab('dash') }, A('订单管理', 'receipt', 'reports', 'orders'),
-        A('营收报表', 'chart', 'reports', 'revenue'), A('异常中心', 'check', 'reports', 'exceptions'), A('收款对账', 'cash', 'reports', 'dailyFinance'),
+      ['经营', [{ name: '经营概况', icon: 'home', perm: 'reports', go: () => goTab('dash') }, { name: '订单管理', icon: 'receipt', perm: 'reports', go: () => goTab('orders') },
+        P('营收报表', 'chart', 'reports', 'revenue'), P('异常中心', 'alert', 'reports', 'exceptions'), P('收款对账', 'cash', 'reports', 'dailyFinance'),
         { name: '收款异常', icon: 'check', perm: 'reports', go: () => exceptions() },
         { name: '交班记录', icon: 'clock', perm: 'reports', go: () => openShifts() },
-        { name: '销售核对', icon: 'list', perm: 'reports', go: () => openSales() }, A('供应商月结', 'note', 'reports', 'monthlyFinance')]],
-      ['库存', [{ name: '扫码盘点', icon: 'scan', perm: 'inventory', go: () => { sub.value = 'count'; } }, A('库存总览', 'warehouse', 'inventory', 'inventory'), A('入库出库', 'box', 'inventory', 'stockIn'),
-        A('盘点', 'scan', 'inventory', 'stockCount'), A('要货调拨', 'refresh', 'inventory', 'requests'),
-        A('批次效期', 'clock', 'inventory', 'batches'), A('单据台账', 'inbox', 'inventory', 'docs')]],
-      ['商品资料', [A('商品档案', 'package', 'catalog', 'products'), A('商品分类', 'tag', 'catalog', 'categories'),
-        A('库存品', 'layers', 'catalog', 'stockItems'), A('供应商', 'truck', 'catalog', 'suppliers')]],
-      ['门店设置', [A('门店与区域', 'store', 'stores', 'stores'), A('小票设置', 'printer', 'receipt_config', 'receipt'),
-        A('业务规则', 'sliders', 'stores', 'rules')]],
-      ['系统', [{ name: '账号管理', icon: 'users', perm: 'users', go: () => openAccounts() }, A('角色权限', 'lock', 'users', 'accounts'),
-        { name: '操作日志', icon: 'list', perm: 'users', go: () => openAudit() }, A('助手记录', 'note', 'users', 'assistantLogs')]],
+        { name: '销售核对', icon: 'bars', perm: 'reports', go: () => openSales() }, P('供应商月结', 'calendar', 'reports', 'monthlyFinance')]],
+      ['库存', [{ name: '扫码盘点', icon: 'scan', perm: 'inventory', go: () => { sub.value = 'count'; } }, P('库存总览', 'warehouse', 'inventory', 'inventory'), P('入库出库', 'box', 'inventory', 'stockIO'),
+        P('按表盘点', 'list', 'inventory', 'stockCount'), P('要货调拨', 'transfer', 'inventory', 'requests'),
+        P('批次效期', 'hourglass', 'inventory', 'batches'), P('单据台账', 'inbox', 'inventory', 'docs')]],
+      ['商品资料', [P('商品档案', 'package', 'catalog', 'products'), P('线上商品', 'globe', 'catalog', 'online'), P('商品分类', 'tag', 'catalog', 'categories'),
+        P('库存品', 'layers', 'catalog', 'stockItems'), P('供应商', 'truck', 'catalog', 'suppliers')]],
+      ['门店设置', [P('门店与区域', 'store', 'stores', 'stores'), P('小票设置', 'printer', 'receipt_config', 'receipt'),
+        P('业务规则', 'sliders', 'stores', 'rules')]],
+      ['系统', [{ name: '账号管理', icon: 'users', perm: 'users', go: () => openAccounts() }, P('角色权限', 'lock', 'users', 'roles'),
+        { name: '操作日志', icon: 'history', perm: 'users', go: () => openAudit() }, P('助手记录', 'chat', 'users', 'assistantLogs')]],
     ];
+    APPS.forEach(([, items], gi) => items.forEach(x => { x.c = 'c' + (gi + 1); }));  // 每类一种颜色
     const appGroups = computed(() => APPS.map(([name, items]) => ({ name, items: items.filter(x => can(x.perm)) })).filter(g => g.items.length));
-    const appIcon = (n) => Shouyin.icon(n);
+    const appIcon = (n) => n === 'globe'
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>'
+      : Shouyin.icon(n);
+    // 看板上的常用功能：每天要用的放出来，其余进“全部功能”；按权限显示，最多 8 个
+    const COMMON = ['入库出库', '扫码盘点', '要货调拨', '库存总览', '商品档案', '营收报表', '收款对账', '交班记录'];
+    const commonApps = computed(() => { const all = appGroups.value.flatMap(g => g.items); return COMMON.map(n => all.find(x => x.name === n)).filter(Boolean).slice(0, 8); });
 
     return {
-      appGroups, appIcon,
+      appGroups, appIcon, commonApps,
       user, lf, busy, saving, tab, sub, subTitle, toast, can, svg, yuan, wan, shortTime, thumb: Shouyin.thumb, dateText,
       stores, storeId, storeSheet, curStoreName, pickStore, locations, locId, locSheet, curLocName,
       dash, dashAlerts, todayDelta, revPeriod, rev, revRangeText, posPct, openRevenue, loadRevenue,
       ord, ordDetail, orderTitle, ordTagCls, loadOrders, openOrder, acceptOrd, printOrd,
+      hdSheet, hdList, hdBusy, openHandlers, pickHandler,
       goodsSeg, goodsAlertCount, stockKw, stockFilter, stockRows, stockLowCount, stockZeroCount, shownStock, loadStock,
-      expiryRows, expiredList, soonList, loadExpiry, prodKw, prodRows, loadProducts, priceText, toggleOnline, priceProd, priceSkus, openPrice, savePrice,
+      expiryRows, expiredList, soonList, loadExpiry, loadProducts, pages, ctx, openPage, closePage,
       toggleStoreOnline, shiftRows, openShifts, salesPeriod, salesRows, loadSales, openSales, auditRows, openAudit,
       userRows, acctSel, openAccounts, resetUserPw, toggleUserActive, changeMyPw,
-      dayCheck, checkData, exceptions, goTab, backSub, login, logout,
+      dayCheck, checkData, exceptions, goTab, backSub, login, logout, stockLoaded, expiryLoaded,
     };
   },
 };

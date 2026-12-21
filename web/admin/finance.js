@@ -2,43 +2,47 @@
 const FinancePage = (monthly) => ({
   props: ['meta'],
   template: `
-    <section class="panel" v-loading="busy">
-      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:18px">
+    <section class="panel">
+      <div class="toolbar fin-bar">
         <el-date-picker v-model="period" :type="monthly?'month':'date'" :value-format="monthly?'YYYY-MM':'YYYY-MM-DD'" :clearable="false" @change="load" />
         <el-select v-if="monthly" v-model="supplier" clearable placeholder="全部供应商" style="width:200px" @change="load">
           <el-option v-for="s in meta.suppliers" :key="s.id" :value="s.id" :label="s.name"/>
         </el-select>
-        <template v-else>
-          <el-select v-model="channel" style="width:140px"><el-option value="wechat" label="微信支付"/><el-option value="alipay" label="支付宝"/></el-select>
-          <el-button @click="sync()">下载商户账单</el-button>
-          <el-button @click="$refs.bill.click()">导入明细</el-button>
-          <input hidden ref="bill" type="file" accept=".zip,.csv" @change="sync($event.target)">
-        </template>
-        <el-button type="primary" @click="load">刷新</el-button>
-        <el-tag v-if="monthly && data?.locked" type="success">全月已锁账 · {{data.operator}} · {{data.closed_at.replace('T',' ')}}</el-tag>
-        <el-button v-else-if="monthly && data && !supplier" type="warning" :disabled="!!data.missing || period>=today().slice(0,7)" @click="closeMonth">锁定全月</el-button>
-        <el-button @click="download">导出 Excel</el-button>
+        <el-button type="primary" @click="load">查询</el-button>
+        <el-button @click="load">刷新</el-button>
+        <span class="grow"></span>
+        <div class="tb-right">
+          <template v-if="!monthly">
+            <el-select v-model="channel" style="width:120px"><el-option value="wechat" label="微信支付"/><el-option value="alipay" label="支付宝"/></el-select>
+            <el-button @click="sync()">下载商户账单</el-button>
+            <el-button @click="$refs.bill.click()">导入明细</el-button>
+            <input hidden ref="bill" type="file" accept=".zip,.csv" @change="sync($event.target)">
+          </template>
+          <el-tag v-if="monthly && data?.locked" type="success">全月已锁账 · {{data.operator}} · {{data.closed_at.replace('T',' ')}}</el-tag>
+          <el-button v-else-if="monthly && data && !supplier" type="warning" plain class="lock-btn" :disabled="!!data.missing || period>=today().slice(0,7)" @click="closeMonth">锁定全月</el-button>
+          <el-button @click="download">导出 Excel</el-button>
+        </div>
       </div>
       <el-alert v-if="message" :title="message" type="error" :closable="false"/>
-      <template v-if="data">
+      <div v-if="busy && !data" class="data-box" v-loading="true"></div>
+      <div v-if="data" class="data-box" v-loading="busy">
         <div v-if="monthly" class="panel-head">
           <div><div class="muted">已定价结算额</div><h2>¥{{yuan(data.priced_total)}}</h2></div>
           <div>待核对 {{data.missing}} 项 · 净销量 × 扣减量 × 库存单位结算价</div>
         </div>
-        <div v-else class="panel-head">
-          <div v-for="c in data.channels" :key="c.provider">
-            <div class="muted">{{method(c.provider)}} · {{c.source}} {{c.count==null?'':c.count+' 笔'}}</div>
-            <h2>{{cash(c.net)}}</h2>
+        <div v-else class="metric-strip">
+          <div v-for="c in data.channels" :key="c.provider" class="ms">
+            <span>{{method(c.provider)}} · {{c.source}}<template v-if="c.count!=null"> · {{c.count}} 笔</template></span><b>{{cash(c.net)}}</b>
           </div>
-          <div><div class="muted">待核对</div><h2>{{data.issues.length}} 项</h2></div>
+          <div class="ms" :class="{warn: data.issues.length}"><span>待核对</span><b>{{data.issues.length}} 项</b></div>
         </div>
         <p v-if="data.last_auto" class="muted">上次自动核对 {{data.last_auto.checked_at}} · 当时 {{data.last_auto.issues}} 项异常
           <span v-if="data.last_auto.missing.length"> · 账单未取得 {{data.last_auto.missing.map(method).join('、')}}</span> · 下表为实时核对</p>
         <el-tabs v-model="tab" @tab-change="page=1">
           <el-tab-pane v-for="(spec,k) in views" :key="k" :name="k" :label="spec[0]"/>
         </el-tabs>
-        <el-table :data="visible" stripe :key="tab" empty-text="当前条件没有记录">
-          <el-table-column v-for="[key,label,width] in views[tab][1]" :key="key" :label="label" :min-width="width||105" show-overflow-tooltip>
+        <div class="wide-table"><el-table :data="visible" stripe :key="tab" empty-text="当前条件没有记录">
+          <el-table-column v-for="([key,label,width], i) in views[tab][1]" :key="key" :label="label" :min-width="width||105" :fixed="monthly && i < 2 && views[tab][1].length > 8 ? 'left' : false" show-overflow-tooltip>
             <template #default="{row}">
               <el-button v-if="!data.locked && !row.batch_mode && key==='mode' && row.supplier_id && row.sid" link type="primary" @click="owned(row)">{{row.mode==='自购'?'自购':row.mode+' · 设自购'}}</el-button>
               <el-button v-else-if="!data.locked && row.batch_mode!=='owned' && key==='price' && row.supplier_id && row.sid" link type="primary" @click="price(row)">{{row.mode==='自购'?'改为代销':row.price==null?'填写单价':cash(row.price)}}</el-button>
@@ -46,11 +50,11 @@ const FinancePage = (monthly) => ({
               <span v-else :style="warn(key,row[key])?{color:'#b54708',fontWeight:600}:{}">{{format(key,row[key])}}</span>
             </template>
           </el-table-column>
-        </el-table>
-        <el-pagination v-model:current-page="page" :total="data[tab].length" :page-size="50" layout="total, prev, pager, next" style="margin-top:16px"/>
+        </el-table></div>
+        <div v-if="data[tab].length" style="display:flex;justify-content:flex-end;margin-top:16px"><el-pagination v-model:current-page="page" :total="data[tab].length" :page-size="50" layout="total, prev, pager, next"/></div>
         <p class="muted" v-if="monthly">退供、调出按负数列示。优先按实际扣减批次分摊，已指定自购的批次不计应付。未指定供应商沿用销售时归属。筛选仅改变品种和筛选结算数量，库存始终按公司合计核对，跨供应商报表不可重复相加。公司差异为公司销售净出库减公司结算数量，含未付款占用和不回库退货的影响。填价即设为代销，按月、供应商和库存品共用。自购只核数量，未定价不计入结算额。</p>
         <p class="muted" v-else>按营业日核对。账单未取得时不判断为一致。人工记账请核实实际收付，异常记录请先查原交易。</p>
-      </template>
+      </div>
     </section>`,
   setup(props) {
     const period = ref(monthly ? today().slice(0,7) : daysAgo(1)), supplier = ref(null), channel = ref('wechat');

@@ -1,12 +1,12 @@
 // ---------------- 订单 ----------------
 const Orders = {
   props: ['user', 'store', 'storeId', 'settings', 'pendingCount', 'tick', 'agent'],
-  components: { PayDialog, PosKeyboard, PickDialog },
+  components: { PayDialog, PosKeyboard, PickDialog, HandlerDialog },
   template: `
   <div class="ws-body opage">
     <div class="olist-pane">
       <div class="chips">
-        <button v-for="t in statusTabs" :key="t[0]" type="button" class="chip" :class="{on: status === t[0]}" @click="status = t[0]; cur = null; load()">{{t[1]}}<em v-if="t[2]" class="cn">{{t[2]}}</em></button>
+        <button v-for="t in statusTabs" :key="t[0]" type="button" class="chip" :class="{on: status === t[0]}" @click="status = t[0]; cur = null; load()">{{t[1]}}<em v-if="t[2]" class="cn" :class="t[3]">{{t[2]}}</em></button>
       </div>
       <div class="otool">
         <el-select v-model="source" placeholder="全部来源" clearable size="large" style="flex:1 1 120px" @change="load"><el-option label="扫码点单" value="online" /><el-option label="门店收银" value="pos" /></el-select>
@@ -20,7 +20,7 @@ const Orders = {
           <div class="h"><span class="where"><span class="src" :class="o.source">{{o.source === 'online' ? '扫码点单' : '门店收银'}}</span><span v-if="o.source === 'online'" class="loc">{{ ((o.area_name || '') + ' ' + (o.location_note || '')).trim() }}</span></span>
             <b class="money">¥{{yuan(o.payable_amount)}}</b></div>
           <div class="goods">{{o.items.map(i => i.product_name + (i.sku_name !== '默认' ? '(' + i.sku_name + ')' : '') + ' × ' + i.qty).join('，')}}</div>
-          <div class="f"><span class="muted">{{o.created_at.slice(5, 16)}} · {{o.no}}</span><el-tag :type="tagType(o)" effect="light" round>{{o.status_text}} · {{o.pay_status_text}}</el-tag></div>
+          <div class="f"><span class="muted">{{o.created_at.slice(5, 16)}} · {{o.no}}</span><span class="f-r"><span v-if="o.handler_pending" class="hd-miss">未选经办人</span><el-tag :type="tagType(o)" effect="light" round>{{o.status_text}} · {{o.pay_status_text}}</el-tag></span></div>
         </div>
       </div>
     </div>
@@ -40,7 +40,8 @@ const Orders = {
           <div><span>付款时间</span><b>{{ cur.paid_at ? cur.paid_at.slice(5, 16) : '—' }}</b></div>
           <div><span>{{ cur.cancelled_at ? '取消时间' : '完成时间' }}</span><b>{{ (cur.cancelled_at || cur.completed_at || '').slice(5, 16) || '—' }}</b></div>
           <div><span>件数</span><b>{{ cur.items.reduce((n, i) => n + i.qty, 0) }} 件 / {{ cur.items.length }} 种</b></div>
-          <div><span>小票</span><b>{{ cur.print_count ? '已打 ' + cur.print_count + ' 次' : '未打印' }}</b></div>
+          <div class="od-hd"><span>经办人</span><b v-if="cur.handler_name">{{cur.handler_name}}</b><b v-else-if="cur.handler_pending" class="hd-miss">未选</b><b v-else>—</b>
+            <el-button v-if="cur.status === 'completed' && (can('orders') || can('pos'))" size="small" @click="pickHandler">{{cur.handler_name ? '更换' : '选择'}}</el-button></div>
           <div v-if="cur.source === 'online' || cur.area_name || cur.location_note"><span>区域 / 位置</span><b>{{ ((cur.area_name || '') + ' ' + (cur.location_note || '')).trim() || '—' }}</b></div>
           <div v-if="cur.source === 'online' || cur.contact_phone"><span>电话</span><b>{{cur.contact_phone || '—'}}</b></div>
           <div v-if="cur.remark" class="wide"><span>备注</span><b class="neg">{{cur.remark}}</b></div>
@@ -102,6 +103,7 @@ const Orders = {
       <el-timeline class="od-log"><el-timeline-item v-for="(l,i) in cur.logs" :key="i" :timestamp="l.created_at">{{l.action}} {{l.detail}}</el-timeline-item></el-timeline>
     </aside>
     <pay-dialog v-model="payDlg" :user="user" :lines="curLines" title="订单收款" @pay="collect" />
+    <handler-dialog v-model="hdDlg" :store-id="storeId" :orders="cur ? [cur] : []" :me="user.id" @done="refresh" />
     <el-dialog v-model="why.show" title="取消订单" width="min(580px,96vw)" class="touch-dialog">
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <el-button v-for="k in ['顾客不要了','病房没人','缺货','重复下单','其他']" :key="k" :type="why.choice===k?'primary':''" @click="why.choice=why.choice===k?'':k">{{k}}</el-button>
@@ -235,26 +237,31 @@ const Orders = {
       if (status.value === 'refund') q.pay_status = 'partial_refunded,refunded,refunding,refund_failed';
       else if (status.value === 'accepted') Object.assign(q, {status: 'accepted', pay_status: 'unpaid'});
       else if (status.value === 'ready') Object.assign(q, {status: 'accepted', pay_status: 'paid,partial_refunded'});
+      else if (status.value === 'handler') q.handler = 'none';
       else if (status.value) q.status = status.value;
       try { const r = await api.get('/api/orders', q); rows.value = r.items; counts.value = r.counts || {}; } catch (e) { return err(e); }
       // 右边详情：没选中时默认打开第一单（优先待接单）
       if (!cur.value && rows.value.length) open(rows.value.find(o => o.status === 'pending') || rows.value[0]);
     };
     const statusTabs = computed(() => [['', '全部'], ...(showPending.value ? [['pending', '待接单', counts.value.pending]] : []),
-      ...(showUnpaid.value ? [['accepted', '已接单待收款', counts.value.unpaid]] : []), ['ready', '已付待完成'], ['completed', '已完成'], ['cancelled', '已取消'], ['refund', '退款退货']]);
+      ...(showUnpaid.value ? [['accepted', '已接单待收款', counts.value.unpaid]] : []), ['ready', '已付待完成'], ['completed', '已完成'], ...(counts.value.no_handler || status.value === 'handler' ? [['handler', '未选经办人', counts.value.no_handler, 'red']] : []), ['cancelled', '已取消'], ['refund', '退款退货']]);
     watch(() => props.tick, load);
     watch(showPending, (v) => { if (!v && status.value === 'pending') { status.value = ''; load(); } });
     watch(showUnpaid, (v) => { if (!v && status.value === 'accepted') { status.value = ''; load(); } });
     const open = async (o) => { try { cur.value = await api.get('/api/orders/' + o.id); } catch (e) { err(e); } };
     const refresh = async () => { cur.value = await api.get('/api/orders/' + cur.value.id); load(); };
-    const act = async (a) => { try { await api.post('/api/orders/' + cur.value.id + '/' + a); await refresh(); ElMessage.success(a === 'complete' ? '已完成' : '已接单'); } catch (e) { err(e); } };
+    const act = async (a) => { try { await api.post('/api/orders/' + cur.value.id + '/' + a); await refresh(); ElMessage.success(a === 'complete' ? '已完成' : '已接单'); afterDone(); } catch (e) { err(e); } };
+    // 订单完成（交付或收款后）就选经办人；不选也行，会计入未选经办人
+    const hdDlg = ref(false);
+    const pickHandler = () => { hdDlg.value = true; };
+    const afterDone = () => { if (cur.value && cur.value.handler_pending) hdDlg.value = true; };
     const curLines = computed(() => cur.value ? cur.value.items.map(i => ({ sku_id: i.sku_id, qty: i.qty })) : []);
     let collecting = false, collectRid = '';
     watch(payDlg, (v) => { if (v) collectRid = rid(); });  // 每次打开收款框生成新请求号；网络重试沿用同一个
     const collect = async (p) => {
       if (collecting) return;  // 连点只发一次
       collecting = true;
-      try { await api.post('/api/orders/' + cur.value.id + '/collect', { payments: p.payments, discount_rate: p.discount_rate, payable: p.payable, request_id: collectRid || undefined }); payDlg.value = false; await refresh(); ElMessage.success('已收款'); }
+      try { await api.post('/api/orders/' + cur.value.id + '/collect', { payments: p.payments, discount_rate: p.discount_rate, payable: p.payable, request_id: collectRid || undefined }); payDlg.value = false; await refresh(); ElMessage.success('已收款'); afterDone(); }
       catch (e) { err(e); } finally { collecting = false; }
     };
     const why = reactive({show:false, choice:'', text:'', id:null, busy:false});
@@ -563,7 +570,7 @@ const Orders = {
     const batchText = (bs) => { const t = (bs || []).filter(b => b.batch_no || b.expiry).map(b => (b.batch_no ? '批号 ' + b.batch_no : '') + (b.expiry ? ' 效期 ' + b.expiry : '')).join('；'); return t; };
     const print = async () => { try { await printOrder(cur.value.id, cur.value.print_count > 0); } catch (e) { err(e); } try { await refresh(); } catch (e) {} };
     onMounted(load);
-    return { repairRefund, repairing, status, source, day, kw, rows, counts, statusTabs, cur, payDlg, rDlg, rLines, rf, can, tagType, load, open, act, curLines, collect, why, cancelNow, cancel, openRefund, doRefund, refundAll, rBusy, showPending, showUnpaid,
+    return { hdDlg, pickHandler, repairRefund, repairing, status, source, day, kw, rows, counts, statusTabs, cur, payDlg, rDlg, rLines, rf, can, tagType, load, open, act, curLines, collect, why, cancelNow, cancel, openRefund, doRefund, refundAll, rBusy, showPending, showUnpaid,
       xDlg, xBack, xNew, xAlternatives, xSearch, xKw, xOptions, xSearchPanel, xPickDlg, xProduct, xMatches, xBusy, xScanning, xQ, xErr, x, xBody, xOriginal,
       xAmountOpen, xAmountDraft, xPad, PAD, xToggleAmount, xAmountKey, xReasons, xReasonInput, xReasonPanel, xReasonText, xReasonKeys, xPickReason, xReasonKey,
       priceText, xToggleSearch, xConfirmSearch, xSearchKey, xPickProduct, openExchange, xAddLine, xSetNewQty, doExchange, printExchange, xSum, xRefund,

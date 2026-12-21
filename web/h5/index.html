@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>扫码点单</title>
-  <link rel="stylesheet" href="../common/lenso.css?v=2">
+  <link rel="stylesheet" href="../common/lenso.css?v=3">
   <style>
-    /* 病人扫码点单：Lenso UI iOS 27 风格（#F2F2F7 分组底 + #FFFFFF 内容层 + #0A7F79 系统蓝 + Liquid Glass 悬浮结算胶囊与顶栏控件） */
+    /* 病人扫码点单：Lenso UI iOS 27 风格（#F2F2F7 分组底 + #FFFFFF 内容层 + #0285FF 系统蓝 + Liquid Glass 悬浮结算胶囊与顶栏控件） */
     :root {
       --bg: var(--lenso-background-grouped-primary, #F2F2F7);
       --paper: var(--lenso-background-grouped-secondary, #FFFFFF);
@@ -19,10 +19,10 @@
       --ink: var(--lenso-label-primary, #000000);
       --ink-2: var(--lenso-label-secondary, rgba(60, 60, 67, 0.62));
       --ink-3: rgba(60, 60, 67, 0.48);
-      --accent: var(--lenso-tint, #0A7F79);
-      --accent-text: var(--lenso-tint-text, #0A7F79);
-      --accent-press: var(--lenso-tint-hover, #066560);
-      --accent-soft: var(--lenso-tint-soft, rgba(10, 127, 121, 0.11));
+      --accent: var(--lenso-tint, #0285FF);
+      --accent-text: var(--lenso-tint-text, #0285FF);
+      --accent-press: var(--lenso-tint-hover, #0169CC);
+      --accent-soft: var(--lenso-tint-soft, rgba(2, 133, 255, 0.11));
       --danger: var(--lenso-status-error-text, #D22E31);
       --danger-dot: var(--lenso-system-red, #FF383C);
       --danger-soft: var(--lenso-status-error-soft, rgba(255, 56, 60, 0.11));
@@ -123,7 +123,7 @@
       box-shadow: var(--lenso-field-shadow);
       color: var(--ink-3);
     }
-    .head-search:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent), 0 1px 4px rgba(10, 127, 121, 0.12); }
+    .head-search:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent), 0 1px 4px rgba(2, 133, 255, 0.12); }
     .head-search svg { width: 16px; height: 16px; flex-shrink: 0; }
     .head-search input {
       flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
@@ -505,6 +505,20 @@
       .tip-enter-from, .cartbar.off, .item.rv { translate: none; }
       .pop-enter-from, .pop-leave-to { scale: none; }
     }
+    /* ===== 2026-12-20 新风格：蓝色强调、白顶栏、大粗标题、红色价格、圆角大按钮 ===== */
+    :root { --topbar: #FFFFFF; --rail: #F7F8FA; --lenso-shape-pill: 9999px; }
+    .head .loc { font-weight: 700; }
+    .head .mine { border-radius: 9999px; }
+    .head-search { border-radius: 9999px; }
+    .service-bar { background: #EEF6FF; }
+    .cat.on { font-weight: 700; }
+    .item .img { border-radius: 12px; background-color: #EEF6FF; box-shadow: none; }
+    .item .img .ph { color: var(--accent); opacity: .7; }
+    .price { color: #E5484D; font-weight: 700; }
+    .price em { color: var(--ink-3); }
+    .cta { box-shadow: none; }
+    .tag { border-radius: 6px; }
+    .btn { font-weight: 700; }
   </style>
 </head>
 <body>
@@ -647,7 +661,7 @@
 </div>
 <script>window.APP_KIND = 'customer';</script>
 <script src="../vendor/vue.global.prod.js"></script>
-<script src="../common/api.js?v=21"></script>
+<script src="../common/api.js?v=22"></script>
 <script>
 const { createApp, ref, reactive, computed, onMounted, nextTick, watch } = Vue;
 const { api, yuan, rid } = Shouyin;

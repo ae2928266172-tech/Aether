@@ -51,6 +51,7 @@ const App = {
             <div class="muted" style="font-size:12px;margin-top:6px">桌面版 {{desk.version}}<template v-if="settings.keyHints"> · <kbd>F11</kbd> 全屏 · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> 设置 · <kbd>Ctrl</kbd>+<kbd>+</kbd>/<kbd>−</kbd> 缩放</template></div>
           </div>
         </template>
+        <div v-else class="desk-box"><el-button @click="openDisplay">打开顾客副屏</el-button><div class="muted" style="font-size:12px;margin-top:6px">在新窗口打开，拖到顾客那块屏上按 F11 全屏</div></div>
         <div v-if="settings.keyHints" class="muted" style="font-size:12px;margin-top:6px">切换页面：<span v-for="k in tabKeys" :key="k[0]" style="margin-right:6px"><kbd>{{k[0]}}</kbd>{{k[1]}}</span></div>
       </el-popover>
         <a v-if="user.is_admin" class="tb" href="/web/admin/" target="_blank"><span class="ico" v-html="icon('sliders')"></span>后台管理</a>
@@ -103,6 +104,8 @@ const App = {
     const can = (p) => user.value && user.value.permissions.includes(p);
     const cur = computed(() => stores.value.find(s => s.id === storeId.value) || {});
     const storeName = computed(() => cur.value.name || '门店工作台');
+    // 顾客副屏显示门店名；退出登录后副屏回到欢迎画面
+    watch(() => user.value ? [cur.value.name || '', cur.value.address || ''] : ['', ''], ([n, a]) => { if (!window.ShouyinDisplay) return; ShouyinDisplay.sender.setStore(n, a); if (!n) ShouyinDisplay.sender.send({ mode: 'idle' }); }, { immediate: true });
     let lastId = 0, timer = null, printing = Promise.resolve(), polling = false, primed = false, pollStore = null;
     // 会话号：session 在登录、切店、退出、登录失效时加一，在途的轮询发现变了就作废，不再弹提醒。
     // authSes 只在登录、退出、登录失效时加一：已排队的小票切店后照常打完，退出后不再用旧登录打印
@@ -261,12 +264,13 @@ const App = {
     };
     window.addEventListener('keydown', onKey);
     const openDeskSettings = () => desk && desk.openSettings();
+    const openDisplay = () => window.open('/web/display/', 'shouyin-display', 'popup,width=1024,height=768');
     const deskTest = async () => { try { await desk.testPrint(); ElMessage.success('测试页已发送'); } catch (e) { err(e); } };
     const deskDrawer = () => openDrawer(false);
     onMounted(async () => { if (api.token()) { try { user.value = await api.get('/api/auth/me'); await afterLogin(); } catch (e) {} } });
     onUnmounted(() => { clearInterval(timer); clearInterval(clockTimer); window.removeEventListener('keydown', onKey); });
     return { aiOn, openAi, icon, user, lf, busy, stores, storeId, storeName, cur, tab, pending, tick, clock, settings, can, pw, savePw, login, logout, changePw, switchStore, sync, syncN, syncing, meOpen, toasts, toastSub, toastTitle, otherStore, closeToast, goOrders,
-      desk: deskInfo, openDeskSettings, deskTest, deskDrawer, tabKeys: K.TAB_KEYS, toggleOsk };
+      desk: deskInfo, openDeskSettings, openDisplay, deskTest, deskDrawer, tabKeys: K.TAB_KEYS, toggleOsk };
   },
 };
 
