@@ -1,25 +1,38 @@
-:root { --text: #18181b; --text-2: #3f3f46; --muted: #71717a; --border: #e4e4e7; --bg: #f4f4f5; --primary: #2563eb; --danger: #dc2626; --success: #16a34a; }
+/* 桌面收银软件本地页面（设置与离线提示）：与全站浅色蓝白视觉令牌保持统一 */
+:root {
+  --text: #1D2129;
+  --text-2: #4E5969;
+  --muted: #86909C;
+  --border: #E5E6EB;
+  --border-field: #DCDFE5;
+  --bg: #F4F5F7;
+  --primary: #0285FF;
+  --primary-press: #0169CC;
+  --primary-soft: #E8F3FF;
+  --danger: #D93025;
+  --success: #009A5B;
+}
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { font: 14px/1.6 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; color: var(--text); background: var(--bg); }
-.mark { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 9px; background: var(--text); color: #fff; font-weight: 700; font-size: 16px; }
-h1 { font-size: 20px; font-weight: 650; margin: 14px 0 4px; }
+body { font: 14px/1.6 "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; }
+.mark { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 8px; background: var(--primary); color: #fff; font-weight: 700; font-size: 16px; }
+h1 { font-size: 20px; font-weight: 700; margin: 14px 0 4px; color: var(--text); }
 .muted { color: var(--muted); }
-label { display: block; font-weight: 600; margin: 14px 0 6px; }
-input[type=text], select { width: 100%; height: 38px; border: 1px solid var(--border); border-radius: 8px; padding: 0 12px; font: inherit; background: #fff; color: var(--text); }
-input[type=text]:focus, select:focus { outline: none; border-color: var(--text); }
+label { display: block; font-weight: 600; margin: 14px 0 6px; color: var(--text); }
+input[type=text], select { width: 100%; height: 38px; border: 1px solid var(--border-field); border-radius: 6px; padding: 0 12px; font: inherit; background: #fff; color: var(--text); }
+input[type=text]:focus, select:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px rgba(2, 133, 255, 0.12); }
 .row { display: flex; gap: 8px; align-items: center; }
 .row > input, .row > select { flex: 1; }
-button { height: 38px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--border); background: #fff; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; white-space: nowrap; }
-button:hover { background: var(--bg); }
-button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-button.primary:hover { background: #1e4fbc; }
+button { height: 38px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--border-field); background: #fff; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background-color .12s, border-color .12s, color .12s; }
+button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary-press); background: var(--primary-soft); }
+button.primary { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--primary-press); border-color: var(--primary-press); color: #fff; }
 button:disabled { opacity: .55; cursor: default; }
 .radios { display: flex; flex-direction: column; gap: 6px; }
 .radios label, .check { font-weight: 400; margin: 0; display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
-.radios label span, .check span { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.radios input, .check input { margin: 4px 0 0; }
+.radios label span, .check span { display: block; color: var(--text-2); font-size: 12px; line-height: 1.5; }
+.radios input, .check input { margin: 4px 0 0; accent-color: var(--primary); }
 .msg { min-height: 20px; font-size: 13px; margin-top: 6px; }
 .msg.ok { color: var(--success); } .msg.err { color: var(--danger); }
 .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
-kbd { font: 12px/1 Consolas, monospace; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 2px 5px; background: #fff; }
+kbd { font: 12px/1 Consolas, monospace; border: 1px solid var(--border-field); border-bottom-width: 2px; border-radius: 4px; padding: 2px 5px; background: #fff; color: var(--text-2); }
